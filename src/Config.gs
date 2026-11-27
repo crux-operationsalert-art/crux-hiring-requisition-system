@@ -143,7 +143,7 @@ var DEFAULT_SETTINGS = [
   ['REMINDER_DAYS', '1', 'After a TAT breach, repeat the escalation email every N days'],
   ['TAT_EXCLUDE_SUNDAY', 'TRUE', 'TAT clock skips Sundays (weekly off)'],
   ['TAT_DUE_SOON_PCT', '25', 'Send a "due soon" reminder when this % of the stage TAT remains'],
-  ['GITHUB_REPO', '', 'owner/repo used by updateFromGitHub() (editor only)'],
+  ['GITHUB_REPO', 'crux-operationsalert-art/crux-hiring-requisition-system', 'owner/repo used by updateFromGitHub() (editor only)'],
   ['ARCHIVE_AFTER_DAYS', '90', 'Archive closed requisitions after N days'],
   ['BACKUP_KEEP', '30', 'Number of spreadsheet backups to keep'],
   ['REQUIRE_SIGNUP_APPROVAL', 'FALSE', 'TRUE = new signups need HR/Admin activation before submitting'],

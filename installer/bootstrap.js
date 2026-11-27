@@ -1,6 +1,6 @@
 // Fetched and run by the one-line install() stub. Replaces this Apps Script project's files with the repo's src/.
 (function () {
-  var REPO = (typeof CRUX_REPO !== 'undefined' && CRUX_REPO) || 'OWNER/REPO';
+  var REPO = (typeof CRUX_REPO !== 'undefined' && CRUX_REPO) || 'crux-operationsalert-art/crux-hiring-requisition-system';
   var base = 'https://raw.githubusercontent.com/' + REPO + '/main/src/';
   var list = JSON.parse(UrlFetchApp.fetch(base + 'manifest.json').getContentText());
   var files = list.map(function (f) { return { name: f.name, type: f.type, source: UrlFetchApp.fetch(base + f.file).getContentText() }; });
