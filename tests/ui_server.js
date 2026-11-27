@@ -24,7 +24,7 @@ call(A, 'rate.save', { rate: { category: 'Executive', grade_slab: 'Slab A – En
 login('hr', 'hr@cruxindia.co.in', 'HR Team'); login('fin', 'finance@cruxindia.co.in', 'Finance Team'); login('dh', 'dh.ops@cruxindia.co.in', 'Ops Head');
 login('bm', 'branch.pune@cruxindia.co.in', 'Pune BM'); login('ba', 'ba.partner@gmail.com', 'Sai Partner'); login('newbie', 'new.user@gmail.com', 'New User');
 const prof = { name: 'X', mobile: '9822012345', city: 'Pune', state: 'Maharashtra', employee_code: 'C1', designation: 'Branch Manager', department: 'Operations', location: 'Pune – HO', zone: 'West' };
-['admin', 'hr', 'fin', 'dh', 'bm'].forEach(k => call(T[k], 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: k.toUpperCase() + ' User' }) }));
+['admin', 'hr', 'fin', 'dh', 'bm'].forEach(k => call(T[k], 'me.saveProfile', { profile: Object.assign({ user_type: ['admin', 'hr', 'fin'].indexOf(k) >= 0 ? 'CRUX_STAFF' : 'CRUX_BM' }, prof, { name: k.toUpperCase() + ' User' }) }));
 call(T.ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Sai Partner', mobile: '9876543210', city: 'Nagpur', state: 'Maharashtra', ba_firm: 'Sai Associates', designation: 'Proprietor', ba_location: 'Nagpur Unit 2', address: 'MG Road' } });
 
 const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');

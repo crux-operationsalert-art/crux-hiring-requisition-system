@@ -84,6 +84,14 @@ function authSignIn_(idToken) {
     return u;
   });
   if (String(user.status).toUpperCase() === 'INACTIVE') throw new Error('Your account has been deactivated. Contact HR.');
+  // Direct login: accounts that already hold Admin / HR / Finance skip the "Who are you?" signup step.
+  if (String(user.profile_complete).toUpperCase() !== 'TRUE' && effectiveRoles_(user, c.hd).some(r => PRIVILEGED.indexOf(r) >= 0)) {
+    user = withLock_(() => {
+      const u = findBy_('Users', 'user_id', c.sub);
+      audit_({ email: c.email, sub: c.sub }, 'STAFF_DIRECT_LOGIN', 'Users', c.sub, '', 'user_type', u.user_type, USER_TYPES.STAFF, 'Admin/HR/Finance account – signup step skipped');
+      return writeRow_('Users', u, { user_type: u.user_type || USER_TYPES.STAFF, name: u.name || c.name, profile_complete: 'TRUE', status: 'ACTIVE' });
+    });
+  }
   const token = Utilities.getUuid() + Utilities.getUuid();
   CacheService.getScriptCache().put('S:' + token, JSON.stringify({ sub: c.sub, hd: c.hd }), APP.SESSION_HOURS * 3600);
   return { token: token, me: meView_(ctxFromUser_(user, c.hd)) };
@@ -132,29 +140,32 @@ function meView_(ctx) {
  *  CRUX_BM   – "Crux – Branch Manager" (and other Crux staff)
  *  BA_PARTNER – "Business Associate / Partner"
  */
+/* Kept deliberately short: name + mobile + where you are. Everything else is optional or captured per request. */
 const PROFILE_FIELDS_ = {
-  common: ['name', 'mobile', 'city', 'state'],
-  CRUX_BM: ['employee_code', 'designation', 'department', 'location', 'zone', 'reporting_manager', 'reporting_manager_email'],
-  BA_PARTNER: ['ba_firm', 'ba_code', 'designation', 'ba_location', 'address', 'gstin', 'zone']
+  common: ['name', 'mobile'],
+  CRUX_BM: ['location', 'department'],
+  BA_PARTNER: ['ba_firm', 'ba_location'],
+  CRUX_STAFF: ['department']
 };
 const PROFILE_REQUIRED_ = {
-  common: ['name', 'mobile', 'city', 'state'],
-  CRUX_BM: ['employee_code', 'designation', 'department', 'location', 'zone'],
-  BA_PARTNER: ['ba_firm', 'designation', 'ba_location', 'address']
+  common: ['name', 'mobile'],
+  CRUX_BM: ['location'],
+  BA_PARTNER: ['ba_firm', 'ba_location'],
+  CRUX_STAFF: []
 };
 
 function saveProfile_(ctx, p) {
   const type = String(p.user_type || ctx.user.user_type || '');
-  if ([USER_TYPES.CRUX, USER_TYPES.BA].indexOf(type) < 0) throw new Error('Please choose "Business Associate / Partner" or "Crux – Branch Manager".');
-  if (ctx.user.user_type && ctx.user.user_type !== type && !has_(ctx, 'ADMIN'))
+  if ([USER_TYPES.CRUX, USER_TYPES.BA, USER_TYPES.STAFF].indexOf(type) < 0) throw new Error('Please choose "Business Associate / Partner", "Crux – Branch Manager" or "Admin / HR / Finance".');
+  if (type === USER_TYPES.STAFF && !ctx.roles.some(r => PRIVILEGED.indexOf(r) >= 0)) throw new Error('Your email is not registered as Admin, HR or Finance. Ask the Admin to add it, or choose another option.');
+  if (ctx.user.user_type && ctx.user.user_type !== type && !has_(ctx, 'ADMIN') && String(ctx.user.profile_complete).toUpperCase() === 'TRUE')
     throw new Error('Account type can only be changed by Admin.');
   const patch = { user_type: type };
-  PROFILE_FIELDS_.common.concat(PROFILE_FIELDS_[type]).forEach(f => { patch[f] = str_(p[f], 300); });
-  const missing = PROFILE_REQUIRED_.common.concat(PROFILE_REQUIRED_[type]).filter(f => !patch[f]);
+  PROFILE_FIELDS_.common.concat(PROFILE_FIELDS_[type]).forEach(f => { if (p[f] !== undefined) patch[f] = str_(p[f], 300); });
+  const req = type === USER_TYPES.STAFF ? ['name'] : PROFILE_REQUIRED_.common.concat(PROFILE_REQUIRED_[type]);
+  const missing = req.filter(f => !patch[f]);
   if (missing.length) throw new Error('Please complete: ' + missing.join(', ').replace(/_/g, ' '));
-  if (!/^[6-9]\d{9}$/.test(patch.mobile.replace(/\D/g, '').slice(-10))) throw new Error('Enter a valid 10-digit mobile number.');
-  if (patch.reporting_manager_email && !isEmail_(patch.reporting_manager_email)) throw new Error('Reporting manager email is invalid.');
-  if (patch.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/i.test(patch.gstin)) throw new Error('GSTIN must be 15 characters.');
+  if (patch.mobile && !/^[6-9]\d{9}$/.test(patch.mobile.replace(/\D/g, '').slice(-10))) throw new Error('Enter a valid 10-digit mobile number.');
   patch.profile_complete = 'TRUE';
   return withLock_(() => {
     const u = findBy_('Users', 'user_id', ctx.sub);

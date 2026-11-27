@@ -101,7 +101,8 @@ function loginView() {
   render(h('div', { class: 'login card' }, h('div', { class: 'logo' }, 'Crux India'), h('div', { class: 'muted' }, 'Hiring Requisition & Approval System'),
     BOOT.page === 'und' ? h('div', { class: 'alert info', style: 'margin-top:14px' }, 'Sign in with the Google account at which you received the undertaking email.') : null,
     h('div', { style: 'margin:26px 0' }, h('button', { class: 'primary', style: 'padding:12px 26px;border-radius:24px;font-size:15px', onclick: startSignIn }, 'Sign in with Google')),
-    h('div', { class: 'small muted' }, 'Use any Google account (Gmail or company Google Workspace). No separate password is needed. A small Google sign-in window will open.')));
+    h('div', { class: 'small muted' }, 'Use any Google account (Gmail or company Google Workspace). No separate password is needed. A small Google sign-in window will open.'),
+    h('div', { class: 'small muted', style: 'margin-top:8px' }, 'Admin, HR and Finance: just sign in – you go straight to the dashboard.')));
 }
 function onCredential(resp) {
   render(h('div', { class: 'boot' }, h('span', { class: 'spin' }), ' Verifying your Google account…'));
@@ -139,7 +140,7 @@ function shell(content) {
   const side = h('nav', { class: 'side', id: 'side' }, navItems().map(i => h('a', { class: S.view === i[0] || (i[0] === 'new' && S.view === 'wizard' && !S.params.id) ? 'on' : '', onclick: () => { $('#side').classList.remove('open'); go(i[0]); } }, i[1], i[2] ? h('span', { class: 'count' }, i[2]) : null)));
   return h('div', {}, h('div', { class: 'top' }, h('button', { class: 'menu-btn sm', onclick: () => $('#side').classList.toggle('open') }, '☰'),
     h('div', { class: 'brand' }, 'Crux India', h('small', {}, 'Hiring Requisitions')), h('div', { class: 'sp' }),
-    h('div', { class: 'user' }, S.me.name, h('div', { style: 'opacity:.75' }, S.me.email + ' · ' + S.me.roles.filter(r => r !== 'REQUESTER').concat(S.me.user_type === 'BA_PARTNER' ? ['BA Partner'] : ['Requester']).join(', '))),
+    h('div', { class: 'user' }, S.me.name, h('div', { style: 'opacity:.75' }, S.me.email + ' · ' + S.me.roles.filter(r => r !== 'REQUESTER').concat(S.me.user_type === 'BA_PARTNER' ? ['BA Partner'] : S.me.user_type === 'CRUX_STAFF' ? [] : ['Requester']).join(', '))),
     h('button', { class: 'sm', onclick: signOut }, 'Sign out')), h('div', { class: 'shell' }, side, h('main', { class: 'main', id: 'main' }, content)));
 }
 const VIEWS = {};
@@ -181,25 +182,26 @@ function missing(defs, model) { return defs.filter(d => d.req && (!d.show || d.s
 
 /* ============ signup / profile ============ */
 function profileDefs(type) {
-  const common = [{ k: 'name', l: 'Full name', req: 1 }, { k: 'email', l: 'Google email (verified)', ro: 1 }, { k: 'mobile', l: 'Mobile number', t: 'tel', req: 1, ph: '10-digit mobile' },
-    { k: 'state', l: 'State', t: 'select', o: 'STATE', req: 1 }, { k: 'city', l: 'City', req: 1 }];
-  if (type === 'CRUX_BM') return common.concat([{ k: 'employee_code', l: 'Employee code', req: 1 }, { k: 'designation', l: 'Designation', t: 'select', o: 'CRUX_DESIGNATION', req: 1 },
-    { k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT', req: 1 }, { k: 'location', l: 'Branch / location', o: 'LOCATION', req: 1, help: 'Pick from the list or type your branch' },
-    { k: 'zone', l: 'Zone', t: 'select', o: 'ZONE', req: 1 }, { k: 'reporting_manager', l: 'Reporting manager name' }, { k: 'reporting_manager_email', l: 'Reporting manager email', t: 'email' }]);
-  if (type === 'BA_PARTNER') return common.concat([{ k: 'ba_firm', l: 'Business Associate / partner firm name', req: 1 }, { k: 'ba_code', l: 'BA code (if issued by Crux)' },
-    { k: 'designation', l: 'Your role in the firm', t: 'select', o: 'BA_CONTACT_DESIGNATION', req: 1 }, { k: 'ba_location', l: 'BA location / unit', req: 1 },
-    { k: 'zone', l: 'Crux zone (if known)', t: 'select', o: 'ZONE' }, { k: 'gstin', l: 'GSTIN (optional)', ph: '15 characters' }, { k: 'address', l: 'Business address', t: 'textarea', req: 1, full: 1 }]);
+  const common = [{ k: 'name', l: 'Full name', req: 1 }, { k: 'mobile', l: 'Mobile number', t: 'tel', req: 1, ph: '10-digit mobile' }];
+  if (type === 'CRUX_BM') return common.concat([{ k: 'location', l: 'Branch / location', o: 'LOCATION', req: 1, help: 'Pick or type your branch' }, { k: 'department', l: 'Department (optional)', t: 'select', o: 'DEPARTMENT' }]);
+  if (type === 'BA_PARTNER') return common.concat([{ k: 'ba_firm', l: 'BA / partner firm name', req: 1 }, { k: 'ba_location', l: 'BA location / unit', req: 1 }]);
+  if (type === 'CRUX_STAFF') return [{ k: 'name', l: 'Full name', req: 1 }, { k: 'mobile', l: 'Mobile number (optional)', t: 'tel' }, { k: 'department', l: 'Department (optional)', t: 'select', o: 'DEPARTMENT' }];
   return [];
 }
 function profileForm(isSignup) {
   const m = Object.assign({}, S.me), wrap = h('div', {});
+  const priv = (S.me.roles || []).filter(r => ['ADMIN', 'HR', 'FINANCE'].indexOf(r) >= 0);
   const draw = () => {
     wrap.innerHTML = '';
     const locked = !isSignup && m.user_type && !has('ADMIN');
     wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, isSignup ? 'Who are you?' : 'Account type'),
-      h('div', { class: 'choice' }, [['BA_PARTNER', 'Business Associate / Partner', 'BA firms and partner locations requesting staff deployment or hiring assistance from Crux'],
-        ['CRUX_BM', 'Crux – Branch Manager', 'Crux India branch managers and employees (including department heads, HR and finance)']].map(c =>
-        h('div', { class: 'c' + (m.user_type === c[0] ? ' on' : ''), onclick: () => { if (locked) return toast('Only Admin can change account type.', true); m.user_type = c[0]; draw(); } }, h('b', {}, c[1]), h('span', {}, c[2]))))));
+      h('div', { class: 'choice' }, [['BA_PARTNER', 'Business Associate / Partner', 'BA firms requesting staff deployment or hiring help'],
+        ['CRUX_BM', 'Crux – Branch Manager', 'Crux branch managers, department heads and employees'],
+        ['CRUX_STAFF', 'Admin / HR / Finance', priv.length ? 'Direct login – you are registered as ' + priv.join(', ') : 'Direct login for registered Admin, HR and Finance emails']].map(c =>
+        h('div', { class: 'c' + (m.user_type === c[0] ? ' on' : ''), style: c[0] === 'CRUX_STAFF' && !priv.length ? 'opacity:.6' : '', onclick: () => {
+          if (locked) return toast('Only Admin can change account type.', true);
+          if (c[0] === 'CRUX_STAFF' && !priv.length) return toast(S.me.email + ' is not registered as Admin, HR or Finance. Ask the Admin to add it, or choose another option.', true);
+          m.user_type = c[0]; draw(); } }, h('b', {}, c[1]), h('span', {}, c[2]))))));
     if (!m.user_type) return;
     const defs = profileDefs(m.user_type);
     const btn = h('button', { class: 'primary', onclick: e => { const miss = missing(defs, m); if (miss.length) return toast('Please complete: ' + miss.join(', '), true);
@@ -210,7 +212,7 @@ function profileForm(isSignup) {
 }
 function vSignup() {
   return h('div', {}, h('div', { class: 'top' }, h('div', { class: 'brand' }, 'Crux India', h('small', {}, 'Hiring Requisitions')), h('div', { class: 'sp' }), h('button', { class: 'sm', onclick: signOut }, 'Sign out')),
-    h('div', { class: 'main', style: 'margin:0 auto;max-width:900px' }, h('h1', {}, 'Welcome, ' + S.me.name), h('p', { class: 'muted' }, 'Signed in as ' + S.me.email + '. Tell us who you are – this is asked only once.'),
+    h('div', { class: 'main', style: 'margin:0 auto;max-width:900px' }, h('h1', {}, 'Welcome, ' + S.me.name), h('p', { class: 'muted' }, 'Signed in as ' + S.me.email + '. Pick one – it takes 10 seconds and is asked only once.'),
       S.me.status === 'PENDING' ? h('div', { class: 'alert info' }, 'After registration HR/Admin will activate your account before you can submit requests.') : null, profileForm(true)));
 }
 VIEWS.profile = async () => h('div', {}, h('h1', {}, 'My profile'), S.me.status !== 'ACTIVE' ? h('div', { class: 'alert' }, 'Account status: ' + S.me.status) : null, profileForm(false));

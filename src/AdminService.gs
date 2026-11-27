@@ -87,7 +87,7 @@ function userUpdate_(ctx, key, p) {
       if (u.user_id === ctx.sub && roles.indexOf('ADMIN') < 0 && emails_(setting_('ADMIN_EMAILS')).indexOf(ctx.email) < 0) throw new Error('You cannot remove your own Admin role.');
       patch.roles = Array.from(new Set(['REQUESTER'].concat(roles))).join(',');
     }
-    if (p.user_type !== undefined) { requireRole_(ctx, ['ADMIN']); if ([USER_TYPES.CRUX, USER_TYPES.BA].indexOf(p.user_type) < 0) throw new Error('Invalid type.'); patch.user_type = p.user_type; }
+    if (p.user_type !== undefined) { requireRole_(ctx, ['ADMIN']); if ([USER_TYPES.CRUX, USER_TYPES.BA, USER_TYPES.STAFF].indexOf(p.user_type) < 0) throw new Error('Invalid type.'); patch.user_type = p.user_type; }
     if (p.notes !== undefined) patch.notes = str_(p.notes, 500);
     auditDiff_(ctx, 'USER_ADMIN', 'Users', u.user_id || u.email, '', u, patch);
     writeRow_('Users', u, patch);

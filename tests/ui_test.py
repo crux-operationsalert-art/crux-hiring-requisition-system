@@ -44,14 +44,15 @@ with sync_playwright() as p:
 
     # signup screen – two buttons + profile
     open_as(page, 'newbie')
-    ok('Signup shows the two account-type buttons', page.locator('.choice .c', has_text='Business Associate / Partner').count() == 1 and page.locator('.choice .c', has_text='Crux – Branch Manager').count() == 1)
+    ok('Signup shows the three account-type buttons', all(page.locator('.choice .c', has_text=t).count() == 1 for t in ['Business Associate / Partner', 'Crux – Branch Manager', 'Admin / HR / Finance']))
+    page.locator('.choice .c', has_text='Admin / HR / Finance').click(); page.wait_for_timeout(300)
+    ok('Admin/HR/Finance option refused for unregistered email', page.locator('.toast', has_text='not registered as Admin').count() == 1)
     page.locator('.choice .c', has_text='Crux – Branch Manager').click()
-    ok('Crux form asks employee code, branch, zone', page.locator('label.f', has_text='Employee code').count() == 1 and page.locator('label.f', has_text='Branch / location').count() == 1)
+    ok('Crux form is basic (no employee code)', page.locator('label.f', has_text='Employee code').count() == 0 and page.locator('label.f', has_text='Branch / location').count() == 1)
     page.locator('.choice .c', has_text='Business Associate / Partner').click()
-    for lab, v in [('Mobile number', '9876501234'), ('City', 'Nashik'), ('Business Associate / partner firm name', 'Om Services'), ('BA location / unit', 'Nashik Road'), ('Business address', 'Plot 4, MIDC')]:
+    ok('BA form has only 4 fields', page.locator('#app label.f').count() == 4)
+    for lab, v in [('Mobile number', '9876501234'), ('BA / partner firm name', 'Om Services'), ('BA location / unit', 'Nashik Road')]:
         page.locator('div', has=page.locator('label.f', has_text=re.compile('^' + re.escape(lab)))).last.locator('input, textarea').first.fill(v)
-    page.locator('div', has=page.locator('label.f', has_text=re.compile('^State'))).last.locator('select').select_option('Maharashtra')
-    page.locator('div', has=page.locator('label.f', has_text=re.compile('^Your role in the firm'))).last.locator('select').select_option('Proprietor')
     page.screenshot(path=f'{SHOTS}/01_signup.png', full_page=True)
     page.get_by_role('button', name='Complete registration').click(); wait_idle(page)
     ok('Signup completes and lands on dashboard', page.locator('h1', has_text='Welcome').count() == 1)
@@ -179,6 +180,8 @@ with sync_playwright() as p:
     open_as(page, 'fin'); nav(page, 'BA receivables')
     ok('Finance sees committed BA receivable', page.locator('td', has_text='Hiring fee').count() >= 1 and page.locator('.badge', has_text='COMMITTED').count() >= 1)
     page.screenshot(path=f'{SHOTS}/15_receivables.png', full_page=True)
+    open_as(page, 'hr')
+    ok('HR goes straight to dashboard (no sign-up)', page.locator('h1', has_text='Welcome').count() == 1 and page.locator('.choice').count() == 0)
     # admin tabs
     open_as(page, 'admin'); nav(page, 'Admin')
     for tab in ['Settings', 'Users & roles', 'Master data & routing', 'BA Commercials & Rate Card', 'Undertaking templates', 'Email', 'Storage, Ownership & Migration', 'Audit log']:

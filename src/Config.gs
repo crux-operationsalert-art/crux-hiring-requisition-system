@@ -17,7 +17,7 @@ var APP = {
 
 var ROLES = { REQUESTER: 'REQUESTER', HR: 'HR', FINANCE: 'FINANCE', ADMIN: 'ADMIN' };
 var PRIVILEGED = ['HR', 'FINANCE', 'ADMIN'];
-var USER_TYPES = { CRUX: 'CRUX_BM', BA: 'BA_PARTNER' };
+var USER_TYPES = { CRUX: 'CRUX_BM', BA: 'BA_PARTNER', STAFF: 'CRUX_STAFF' };
 
 var TRACKS = {
   COMPANY: 'COMPANY',       // Company employee – company location

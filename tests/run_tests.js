@@ -48,12 +48,16 @@ call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Operations
 call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ba@cruxindia.co.in' } });
 call(admin, 'rate.save', { rate: { category: 'Executive roles', grade_slab: 'Slab A – Entry / Executive', fee: 15000, tax_name: 'GST', tax_pct: 18, effective_from: '2026-01-01', expenses: 'Job portal ads at actuals', payment_terms: '15 days from joining' } });
 const hr = login('hr@cruxindia.co.in', 'HR Team'), fin = login('finance@cruxindia.co.in', 'Finance'), dh = login('dh.ops@cruxindia.co.in', 'Ops Head'), dhba = login('dh.ba@cruxindia.co.in', 'BA Head');
+ok('Admin/HR/Finance accounts skip signup (direct login)', ['admin', 'hr', 'fin'].every(k => ({ admin, hr, fin })[k] && call(({ admin, hr, fin })[k], 'me.get').me.profile_complete === 'TRUE'));
 ok('HR role granted after confirmation', call(hr, 'me.get').me.roles.indexOf('HR') >= 0);
 ok('Finance role granted from FINANCE_EMAILS', call(fin, 'me.get').me.roles.indexOf('FINANCE') >= 0);
 
 // 1–2 signup
 const ba = login('ba.partner@gmail.com', 'BA Partner');
 ok('1. Personal Gmail signs up (auto-registered, profile pending)', call(ba, 'me.get').me.profile_complete === 'FALSE');
+ok('   Non-staff cannot pick Admin/HR/Finance', /not registered as Admin/.test(callErr(ba, 'me.saveProfile', { profile: { user_type: 'CRUX_STAFF', name: 'X' } }) || ''));
+ok('   Basic profile: name + mobile + firm + location is enough', (() => { const t = login('quick.ba@gmail.com', 'Quick'); return call(t, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Quick', mobile: '9876500000', ba_firm: 'Q Firm', ba_location: 'Pune' } }).profile_complete === 'TRUE'; })());
+ok('   Gmail account cannot choose Admin/HR/Finance login', /not registered as Admin|only for cruxindia/.test(callErr(ba, 'me.saveProfile', { profile: { user_type: 'CRUX_STAFF', name: 'x', department: 'HR' } }) || ''));
 ok('   signup rejects missing type', /choose/i.test(callErr(ba, 'me.saveProfile', { profile: {} }) || ''));
 call(ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'BA Partner', mobile: '9876543210', city: 'Nagpur', state: 'Maharashtra', ba_firm: 'Sai Associates', designation: 'Proprietor', ba_location: 'Nagpur Unit 2', address: '12 MG Road, Nagpur', zone: 'West' } });
 ok('   BA partner profile saved with location details', rows('Users').find(u => u.email === 'ba.partner@gmail.com').ba_location === 'Nagpur Unit 2');
