@@ -2,17 +2,24 @@
  * Database.gs — Google Sheets data access, locking, sanitising and audit logging.
  * All functions are private (trailing underscore) so the browser cannot call them directly.
  */
-const DB_ = { ss: null, cache: {} };
+const DB_ = { ss: null, ssId: '', cache: {}, head: {}, pending: {}, dirty: {}, props: null, locked: false };
+/* Speed: sheet reads are shared between requests through CacheService, keyed by a per-tab version that every
+ * write bumps (Script Properties, so it never silently expires). Log tabs are written in one batch per request.
+ * Large append-only logs are never cached. */
+const NOCACHE_ = { Activity_Log: 1, Email_Log: 1, Migration_Log: 1 };
+const BUFFER_ = { Activity_Log: 1, Conversation: 1, Email_Log: 1 };
 
 function props_() { return PropertiesService.getScriptProperties(); }
+function allProps_() { if (!DB_.props) DB_.props = props_().getProperties() || {}; return DB_.props; }
 
 function ss_() {
   if (DB_.ss) return DB_.ss;
   const id = props_().getProperty('ACTIVE_SS_ID');
   if (!id) throw new Error('System not initialised. Admin must run setup() from the Apps Script editor.');
-  DB_.ss = SpreadsheetApp.openById(id);
+  DB_.ss = SpreadsheetApp.openById(id); DB_.ssId = id;
   return DB_.ss;
 }
+function ssKey_() { if (!DB_.ssId) { try { DB_.ssId = DB_.ss ? DB_.ss.getId() : (props_().getProperty('ACTIVE_SS_ID') || ''); } catch (e) { DB_.ssId = ''; } } return String(DB_.ssId).slice(-8); }
 
 function sheet_(name) {
   const sh = ss_().getSheetByName(name);
@@ -21,19 +28,17 @@ function sheet_(name) {
 }
 
 function headers_(name) {
+  if (DB_.head[name] && DB_.head[name].length) return DB_.head[name];
   const sh = sheet_(name);
-  return sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  return (DB_.head[name] = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String));
 }
 
-/** Read every row of a tab as objects. Cached per execution; invalidated on write. */
-function readAll_(name) {
-  if (DB_.cache[name]) return DB_.cache[name];
+function readSheet_(name) {
   const sh = sheet_(name);
   const lastRow = sh.getLastRow(), lastCol = sh.getLastColumn();
-  if (lastRow < 2) return (DB_.cache[name] = []);
-  const values = sh.getRange(1, 1, lastRow, lastCol).getValues();
-  const head = values[0].map(String);
-  const out = [];
+  if (!lastCol) return { h: [], rows: [] };
+  const values = sh.getRange(1, 1, Math.max(lastRow, 1), lastCol).getValues();
+  const head = values[0].map(String), out = [];
   for (let r = 1; r < values.length; r++) {
     const row = values[r];
     if (row.every(v => v === '' || v === null)) continue;
@@ -41,7 +46,42 @@ function readAll_(name) {
     head.forEach((h, i) => { o[h] = fromCell_(row[i]); });
     out.push(o);
   }
-  return (DB_.cache[name] = out);
+  return { h: head, rows: out };
+}
+
+function dataKey_(name, v) { return 'D:' + ssKey_() + ':' + name + ':' + v; }
+function cacheGet_(name) {
+  if (NOCACHE_[name] || DB_.dirty[name]) return null;
+  const v = allProps_()['V:' + name]; if (!v) return null;
+  try {
+    const c = CacheService.getScriptCache(), k = dataKey_(name, v), n = Number(c.get(k));
+    if (!n) return null;
+    const keys = []; for (let i = 0; i < n; i++) keys.push(k + ':' + i);
+    const got = c.getAll(keys) || {}; let s = '';
+    for (let i = 0; i < n; i++) { if (got[keys[i]] === undefined || got[keys[i]] === null) return null; s += got[keys[i]]; }
+    return JSON.parse(s);
+  } catch (e) { return null; }
+}
+function cachePut_(name, pack) {
+  if (NOCACHE_[name] || DB_.dirty[name]) return;
+  const v = allProps_()['V:' + name]; if (!v) return;
+  try {
+    const s = JSON.stringify(pack); if (s.length > 1500000) return;
+    const k = dataKey_(name, v), put = {}, size = 30000; let n = 0;
+    for (let i = 0; i < s.length; i += size) put[k + ':' + (n++)] = s.slice(i, i + size);
+    put[k] = String(n);
+    CacheService.getScriptCache().putAll(put, 21600);
+  } catch (e) { /* cache is best-effort */ }
+}
+
+/** Read every row of a tab as objects. Cached per execution and across requests; invalidated on write. */
+function readAll_(name) {
+  if (DB_.pending[name] && DB_.pending[name].length) flushPending_();
+  if (DB_.cache[name]) return DB_.cache[name];
+  let pack = cacheGet_(name);
+  if (!pack) { pack = readSheet_(name); cachePut_(name, pack); }
+  if (pack.h && pack.h.length) DB_.head[name] = pack.h;
+  return (DB_.cache[name] = pack.rows);
 }
 
 function fromCell_(v) {
@@ -50,6 +90,7 @@ function fromCell_(v) {
     const t = Utilities.formatDate(v, 'Asia/Kolkata', 'HH:mm:ss');
     return t === '00:00:00' ? Utilities.formatDate(v, 'Asia/Kolkata', 'yyyy-MM-dd') : v.toISOString();
   }
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'; // a cell Sheets turned into a checkbox value
   if (typeof v === 'string' && v.length > 1 && v[0] === "'" && /^[=+\-@]/.test(v[1])) return v.slice(1);
   return v;
 }
@@ -68,20 +109,50 @@ function toCell_(v) {
 
 function rowFromObj_(head, obj) { return head.map(h => toCell_(obj[h])); }
 
-function invalidate_(name) { delete DB_.cache[name]; }
+function invalidate_(name) { delete DB_.cache[name]; DB_.dirty[name] = 1; if (name === 'Settings') delete DB_.cache._settings; }
+
+/** Write rows at the end of a tab as plain text cells (keeps IDs, phone numbers and TRUE/FALSE exactly as written). */
+function writeRows_(name, objs) {
+  if (!objs.length) return;
+  const head = headers_(name), sh = sheet_(name);
+  if (!DB_.locked && objs.length === 1) { sh.appendRow(rowFromObj_(head, objs[0])); invalidate_(name); return; }
+  const rg = sh.getRange(sh.getLastRow() + 1, 1, objs.length, head.length);
+  rg.setNumberFormat('@');
+  rg.setValues(objs.map(o => rowFromObj_(head, o)));
+  invalidate_(name);
+}
 
 function append_(name, obj) {
-  const head = headers_(name);
-  sheet_(name).appendRow(rowFromObj_(head, obj));
-  invalidate_(name);
+  if (BUFFER_[name]) { (DB_.pending[name] = DB_.pending[name] || []).push(obj); return obj; }
+  writeRows_(name, [obj]);
   return obj;
 }
 
-function appendMany_(name, objs) {
-  if (!objs.length) return;
-  const head = headers_(name), sh = sheet_(name);
-  sh.getRange(sh.getLastRow() + 1, 1, objs.length, head.length).setValues(objs.map(o => rowFromObj_(head, o)));
-  invalidate_(name);
+function appendMany_(name, objs) { writeRows_(name, objs || []); }
+
+/** Write all buffered log rows (one sheet write per tab). Must run under the script lock. */
+function flushPending_() {
+  const names = Object.keys(DB_.pending).filter(n => DB_.pending[n].length);
+  if (!names.length) return;
+  if (!DB_.locked) { withLock_(() => 0); return; } // withLock_ flushes on release
+  names.forEach(n => { const rows = DB_.pending[n]; DB_.pending[n] = []; writeRows_(n, rows); });
+}
+
+/** Publish this request's writes to other requests (bump the version of every changed tab). */
+function commit_() {
+  const names = Object.keys(DB_.dirty); if (!names.length) return;
+  try { SpreadsheetApp.flush(); } catch (e) { }
+  const upd = {}; names.forEach(n => upd['V:' + n] = Utilities.getUuid().slice(0, 8));
+  try { props_().setProperties(upd); Object.assign(allProps_(), upd); } catch (e) { console.error('version bump failed', e); }
+  DB_.dirty = {};
+}
+
+/** End of every request / job: write buffered rows and publish versions. */
+function finish_() {
+  try {
+    if (Object.keys(DB_.pending).some(n => DB_.pending[n].length)) withLock_(() => 0);
+    else commit_();
+  } catch (e) { console.error('finish failed', e); }
 }
 
 function findBy_(name, field, value) {
@@ -113,10 +184,15 @@ function updateWhere_(name, pred, patch) {
 }
 
 function withLock_(fn) {
+  if (DB_.locked) return fn(); // already inside the lock in this execution
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) throw new Error('System busy – please retry in a few seconds.');
-  DB_.cache = {}; // always read fresh data once we hold the lock (never nest withLock_)
-  try { return fn(); } finally { lock.releaseLock(); }
+  DB_.locked = true;
+  DB_.cache = {}; // always read fresh data once we hold the lock
+  try { return fn(); } finally {
+    try { Object.keys(DB_.pending).forEach(n => { const rows = DB_.pending[n]; DB_.pending[n] = []; if (rows.length) writeRows_(n, rows); }); commit_(); }
+    finally { DB_.locked = false; lock.releaseLock(); }
+  }
 }
 
 function now_() { return new Date().toISOString(); }

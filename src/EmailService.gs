@@ -29,7 +29,7 @@ function recipients_(tokens, r, extra) {
   return out;
 }
 
-/** Fire-and-forget notification. Never throws into the business transaction. */
+/** Queue a notification (sent by the background job within about a minute). Never throws into the business transaction. */
 function notify_(event, r, extra) {
   extra = extra || {};
   try {
@@ -44,42 +44,109 @@ function notify_(event, r, extra) {
     if (extra.excludeEmail) { const i = to.indexOf(extra.excludeEmail); if (i >= 0) to.splice(i, 1); }
     const cc = emails_(c.cc + ',' + setting_('EMAIL_GLOBAL_CC')).filter(e => to.indexOf(e) < 0);
     if (!to.length) return logEmail_(event, r.req_id, [], cc, subject, 'SKIPPED', 'No valid recipient', null);
-    const rows = [['Requisition ID', m.reqId], ['Designation', m.designation], ['Requester', m.requester], ['Current status', m.status], ['Action required', action]];
+    const rows = r.req_id ? [['Requisition', m.reqId + (m.designation ? ' – ' + m.designation : '')], ['Raised by', m.requester], ['Current status', m.status]] : [];
     if (m.comments && action.indexOf(m.comments) < 0) rows.push(['Comments', m.comments]);
-    const co = companyInfo_();
-    const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f1f3d;max-width:620px;border:1px solid #e3e8f2;border-radius:10px;overflow:hidden">' +
-      '<div style="padding:14px 18px;border-bottom:3px solid #05247a">' + (co.logo_url ? '<img src="' + esc_(co.logo_url) + '" alt="' + esc_(co.name) + '" height="34" style="vertical-align:middle">' : '<b>' + esc_(co.name) + '</b>') +
-      '<span style="float:right;color:#5b6b85;font-size:12px;line-height:34px">Hiring Requisitions</span></div><div style="padding:6px 18px 2px">' +
-      '<table style="border-collapse:collapse;width:100%;margin:12px 0">' + rows.map(x => '<tr><td style="padding:6px 8px;background:#f1f5fb;border:1px solid #dfe6f1;width:35%"><b>' + esc_(x[0]) + '</b></td><td style="padding:6px 8px;border:1px solid #dfe6f1;white-space:pre-wrap">' + linkify_(x[1]) + '</td></tr>').join('') + '</table>' +
-      (link ? '<p><a href="' + esc_(link) + '" style="background:#1d4ed8;color:#fff;padding:10px 16px;text-decoration:none;border-radius:4px">Open in Hiring Requisition System</a></p>' : '') +
-      '<p style="color:#666;font-size:12px">Sign in with your Google account to act. Reply to this email to reach Crux HR (' + esc_(co.hr_email) + ').</p></div>' +
-      '<div style="background:#f5f7fb;padding:10px 18px;font-size:11px;color:#5b6b85">' + esc_(co.name) + ' · ' + esc_(co.tagline) + ' · ' + esc_(co.ho) + (co.website ? ' · ' + esc_(co.website) : '') + '</div></div>';
-    const plain = rows.map(x => x[0] + ': ' + x[1]).join('\n') + '\n\nOpen: ' + link;
+    const html = emailHtml_(action, rows, link, extra.cta || (r.req_id ? 'Open requisition' : 'Open the app'), signer_());
+    const plain = action + '\n\n' + rows.map(x => x[0] + ': ' + x[1]).join('\n') + '\n\nOpen: ' + link + '\n\n' + signaturePlain_(signer_());
     const payload = { to: to, cc: cc, subject: subject, html: html, plain: plain };
     if (!c.enabled) return logEmail_(event, r.req_id, to, cc, subject, 'DISABLED_TYPE', 'Notification type disabled', payload);
     if (!(settingBool_('EMAIL_ENABLED') && settingBool_('HR_EMAIL_CONFIRMED')))
       return logEmail_(event, r.req_id, to, cc, subject, 'HELD', 'Outbound email off (confirm HR address and enable EMAIL_ENABLED)', payload);
-    return sendLogged_(event, r.req_id, payload, 1);
+    logEmail_(event, r.req_id, to, cc, subject, 'QUEUED', '', payload);
+    enqueue_('MAIL', '');
+    return 'QUEUED';
   } catch (e) { console.error('notify failed', event, e); }
+}
+
+/** Who signs the email: the HR person who acted, otherwise the default HR signatory from Settings. */
+function signer_() {
+  const ctx = DB_.actor, d = { name: setting_('SIGNATURE_NAME', 'Crux India HR'), designation: setting_('SIGNATURE_DESIGNATION', 'Human Resources') };
+  if (ctx && (has_(ctx, 'HR')) && ctx.user && str_(ctx.user.name) && str_(ctx.user.designation)) return { name: str_(ctx.user.name), designation: str_(ctx.user.designation) };
+  return d;
+}
+function signatureHtml_(sg) {
+  const co = companyInfo_(), mob = setting_('SIGNATURE_MOBILE'), mail = setting_('HR_EMAIL');
+  return '<table cellpadding="0" cellspacing="0" style="font-family:Arial,sans-serif;margin-top:22px;border-collapse:collapse"><tr>' +
+    '<td style="padding-right:22px;vertical-align:top;font-size:15px;color:#111">Thank you,<br>Regards,<br><br>' +
+    '<div style="font-size:24px;font-weight:bold;color:#1f2a5a;margin-bottom:4px">' + esc_(sg.name) + '</div>' +
+    '<div style="font-size:16px;font-weight:bold;color:#111;margin-bottom:16px">' + esc_(sg.designation) + '</div>' +
+    (mob ? '<div style="font-size:14px;color:#333;margin-bottom:4px"><b style="color:#1f2a5a">Mobile:</b> ' + esc_(mob) + '</div>' : '') +
+    '<div style="font-size:14px;color:#333"><b style="color:#1f2a5a">Email:</b> <a href="mailto:' + esc_(mail) + '" style="color:#1a8ce0;text-decoration:none">' + esc_(mail) + '</a></div></td>' +
+    '<td style="border-left:2px solid #b30000;padding-left:22px;vertical-align:top">' +
+    (co.logo_url ? '<img src="' + esc_(co.logo_url) + '" alt="' + esc_(co.name) + '" width="220" style="display:block;margin-bottom:12px">' : '') +
+    (co.website ? '<div style="margin-bottom:8px"><a href="' + esc_(co.website) + '" style="color:#1a8ce0;font-weight:bold;font-size:15px;text-decoration:none">' + esc_(co.website.replace(/^https?:\/\//, '').replace(/^(?!www\.)/, 'www.')) + '</a></div>' : '') +
+    '<div style="font-weight:bold;color:#1f2a5a;font-size:15px;margin-bottom:3px">' + esc_(setting_('COMPANY_LEGAL_NAME', co.name)) + '</div>' +
+    '<div style="color:#555;font-size:13px;line-height:1.5;max-width:300px">' + esc_(co.address || '') + '</div></td></tr></table>';
+}
+function signaturePlain_(sg) {
+  const co = companyInfo_();
+  return 'Thank you,\nRegards,\n' + sg.name + '\n' + sg.designation + '\nMobile: ' + setting_('SIGNATURE_MOBILE') + '\nEmail: ' + setting_('HR_EMAIL') + '\n' +
+    (co.website || '') + '\n' + setting_('COMPANY_LEGAL_NAME', co.name) + '\n' + (co.address || '');
+}
+function emailHtml_(action, rows, link, cta, sg) {
+  return '<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f1f3d;max-width:640px">' +
+    '<p style="margin:0 0 12px">Hello,</p><p style="font-size:15px;margin:0 0 14px;white-space:pre-wrap">' + linkify_(action) + '</p>' +
+    (rows.length ? '<table style="border-collapse:collapse;width:100%;margin:0 0 16px">' + rows.map(x => '<tr><td style="padding:7px 10px;background:#f1f5fb;border:1px solid #dfe6f1;width:32%;color:#5b6b85">' + esc_(x[0]) +
+      '</td><td style="padding:7px 10px;border:1px solid #dfe6f1;white-space:pre-wrap">' + linkify_(x[1]) + '</td></tr>').join('') + '</table>' : '') +
+    (link ? '<p style="margin:0 0 6px"><a href="' + esc_(link) + '" style="background:#05247a;color:#fff;padding:11px 18px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">' + esc_(cta) + '</a></p>' : '') +
+    '<p style="color:#8a94a6;font-size:12px;margin:8px 0 0">Sign in with your Google account to act. Just reply to this email to reach HR.</p>' +
+    signatureHtml_(sg) + '</div>';
 }
 
 function linkify_(s) {
   return esc_(s).replace(/(https:\/\/[^\s<]+)/g, '<a href="$1">$1</a>');
 }
 
+/** Background job: send every queued email (from hr@ through the relay when configured). */
+function processMailQueue_() {
+  const rows = tailRows_('Email_Log', 300).filter(e => e.status === 'QUEUED');
+  let sent = 0;
+  rows.forEach(e => {
+    const p = J_(e.payload, null);
+    if (!p) return withLock_(() => writeRow_('Email_Log', e, { status: 'FAILED', error: 'Payload missing' }));
+    sendLogged_(e.event, e.req_id, p, num_(e.attempts) + 1, e); sent++;
+  });
+  return sent;
+}
+
+/** Last n data rows of a large tab, read directly (no full-sheet read). */
+function tailRows_(name, n) {
+  flushPending_();
+  const sh = sheet_(name), last = sh.getLastRow(), head = headers_(name);
+  if (last < 2) return [];
+  const start = Math.max(2, last - n + 1), vals = sh.getRange(start, 1, last - start + 1, head.length).getValues();
+  return vals.map((row, i) => { const o = { _row: start + i }; head.forEach((h, j) => o[h] = fromCell_(row[j])); return o; });
+}
+
+/** Send through the hr@ mail relay (installer/mail-relay.gs). The relay trusts this app's Google identity (same Workspace domain). */
+function relaySend_(p, opts) {
+  const url = setting_('MAIL_RELAY_URL'); if (!url) return null;
+  const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: p.to.join(','), cc: (p.cc || []).join(','), subject: p.subject, html: p.html, plain: p.plain, name: opts.name }) });
+  const o = J_(res.getContentText(), {});
+  if (res.getResponseCode() !== 200 || !o.ok) throw new Error('Relay: ' + (o.error || ('HTTP ' + res.getResponseCode())));
+  return o;
+}
+
 function sendLogged_(event, reqId, p, attempts, existingRow) {
+  const opts = { htmlBody: p.html, name: setting_('EMAIL_SENDER_NAME', APP.NAME) };
+  if (p.cc && p.cc.length) opts.cc = p.cc.join(',');
+  let relayErr = '';
   try {
-    const opts = { htmlBody: p.html, name: setting_('EMAIL_SENDER_NAME', APP.NAME) };
-    if (p.cc && p.cc.length) opts.cc = p.cc.join(',');
+    const o = relaySend_(p, opts);
+    if (o) return logEmail_(event, reqId, p.to, p.cc, p.subject, 'SENT', '', p, o.id || 'relay', '', attempts, existingRow, 'from ' + setting_('HR_EMAIL'));
+  } catch (e) { relayErr = String(e.message || e).slice(0, 200); }
+  try {
     const alias = String(setting_('EMAIL_FROM_ALIAS')).toLowerCase(), me = String(Session.getEffectiveUser().getEmail()).toLowerCase();
     if (alias && alias !== me) {
       if (GmailApp.getAliases().map(a => String(a).toLowerCase()).indexOf(alias) >= 0) opts.from = alias;
-      else opts.replyTo = alias; // alias not yet verified: send from the deploying account, replies go to HR
+      else opts.replyTo = alias; // alias not verified: sent by the deploying account, replies go to HR
     }
     const msg = GmailApp.createDraft(p.to.join(','), p.subject, p.plain, opts).send();
-    return logEmail_(event, reqId, p.to, p.cc, p.subject, 'SENT', '', p, msg.getId(), msg.getThread().getId(), attempts, existingRow);
+    return logEmail_(event, reqId, p.to, p.cc, p.subject, 'SENT', relayErr ? 'Relay failed, sent directly: ' + relayErr : '', p, msg.getId(), msg.getThread().getId(), attempts, existingRow);
   } catch (e) {
-    return logEmail_(event, reqId, p.to, p.cc, p.subject, 'FAILED', String(e.message || e).slice(0, 500), p, '', '', attempts, existingRow);
+    return logEmail_(event, reqId, p.to, p.cc, p.subject, attempts >= 3 ? 'FAILED' : 'QUEUED', String(e.message || e).slice(0, 500), p, '', '', attempts, existingRow);
   }
 }
 
@@ -87,8 +154,8 @@ function logEmail_(event, reqId, to, cc, subject, status, error, payload, msgId,
   const rec = { at: now_(), event: event, req_id: reqId || '', to: (to || []).join(','), cc: (cc || []).join(','), subject: subject,
     status: status, error: error || '', message_id: msgId || '', thread_id: threadId || '', attempts: attempts || 0, payload: payload || '' };
   try {
-    if (reqId && status !== 'SKIPPED') { const rr = findById_('Requests', reqId); if (rr) convAdd_(null, rr, 'EMAIL', (status === 'SENT' ? 'Email sent' : 'Email ' + status) + ': "' + subject + '" → ' + (to || []).join(', ') + (error ? ' (' + error + ')' : ''), 'ALL'); }
-    if (existingRow) withLock_(() => writeRow_('Email_Log', findById_('Email_Log', existingRow.email_id), rec));
+    if (reqId && status !== 'SKIPPED' && status !== 'QUEUED') { const rr = findById_('Requests', reqId); if (rr) convAdd_(null, rr, 'EMAIL', (status === 'SENT' ? 'Email sent' : 'Email ' + status) + ': "' + subject + '" → ' + (to || []).join(', ') + (error ? ' (' + error + ')' : ''), 'ALL'); }
+    if (existingRow) withLock_(() => writeRow_('Email_Log', existingRow, rec));
     else append_('Email_Log', Object.assign({ email_id: uid_('E') }, rec));
   } catch (e) { console.error('email log failed', e); }
   return status;
@@ -110,14 +177,17 @@ function emailRetry_(ctx, emailId) {
   const p = J_(row.payload, null);
   if (!p) throw new Error('Original message content not available.');
   audit_(ctx, 'EMAIL_RETRY', 'Email_Log', emailId, row.req_id);
-  return sendLogged_(row.event, row.req_id, p, num_(row.attempts) + 1, row);
+  withLock_(() => writeRow_('Email_Log', findById_('Email_Log', emailId), { status: 'QUEUED', error: '' }));
+  enqueue_('MAIL', '');
+  return 'QUEUED';
 }
 
 function emailTest_(ctx, to) {
   requireRole_(ctx, ['HR', 'ADMIN']);
   const target = to && isEmail_(to) ? to : ctx.email;
   if (!(settingBool_('EMAIL_ENABLED') && settingBool_('HR_EMAIL_CONFIRMED'))) throw new Error('Outbound email is off. Confirm HR_EMAIL and set EMAIL_ENABLED=TRUE first.');
-  const status = notify_('TEST', { status: 'TEST' }, { to: target });
+  notify_('TEST', { status: 'TEST' }, { to: target });
+  const status = processMailQueue_() ? 'SENT' : 'QUEUED';
   return { to: target, status: status };
 }
 

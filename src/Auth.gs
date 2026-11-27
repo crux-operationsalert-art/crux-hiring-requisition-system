@@ -129,35 +129,38 @@ function meView_(ctx) {
   const u = ctx.user, out = {};
   SCHEMA.Users.forEach(k => { if (k !== 'notes') out[k] = u[k]; });
   out.roles = ctx.roles;
+  out.profile_complete = String(u.profile_complete).toUpperCase() === 'TRUE' ? 'TRUE' : 'FALSE';
+  out.status = String(u.status || '').toUpperCase();
   out.isDeptHead = readAll_('Lookup_Master').some(r => r.category === 'ROUTING' && bool_(r.active) &&
     (String(r.label).toLowerCase() === ctx.email || String(r.extra).toLowerCase() === ctx.email)) ||
+    readAll_('Users').some(x => String(x.reporting_manager_email).toLowerCase() === ctx.email) ||
     String(setting_('ESCALATION_APPROVER')).toLowerCase() === ctx.email;
   return out;
 }
 
 /**
  * Signup / profile. Two account types chosen on the signup screen:
- *  CRUX_BM   – "Crux – Branch Manager" (and other Crux staff)
+ *  CRUX_BM   – "Crux – Internal" (all Crux employees)
  *  BA_PARTNER – "Business Associate / Partner"
  */
 /* Kept deliberately short: name + mobile + where you are. Everything else is optional or captured per request. */
 const PROFILE_FIELDS_ = {
   common: ['name', 'mobile'],
-  CRUX_BM: ['location', 'department'],
+  CRUX_BM: ['location', 'department', 'designation', 'reporting_manager_email'],
   BA_PARTNER: ['ba_firm', 'ba_location'],
-  CRUX_STAFF: ['department']
+  CRUX_STAFF: ['department', 'designation']
 };
 const PROFILE_REQUIRED_ = {
   common: ['name', 'mobile'],
-  CRUX_BM: ['location'],
+  CRUX_BM: ['location', 'reporting_manager_email'],
   BA_PARTNER: ['ba_firm', 'ba_location'],
   CRUX_STAFF: []
 };
 
 function saveProfile_(ctx, p) {
   const type = String(p.user_type || ctx.user.user_type || '');
-  if ([USER_TYPES.CRUX, USER_TYPES.BA, USER_TYPES.STAFF].indexOf(type) < 0) throw new Error('Please choose "Business Associate / Partner", "Crux – Branch Manager" or "Admin / HR / Finance".');
-  if (type === USER_TYPES.STAFF && !ctx.roles.some(r => PRIVILEGED.indexOf(r) >= 0)) throw new Error('Your email is not registered as Admin, HR or Finance. Ask the Admin to add it, or choose another option.');
+  if ([USER_TYPES.CRUX, USER_TYPES.BA, USER_TYPES.STAFF].indexOf(type) < 0) throw new Error('Please choose "Business Associate / Partner", "Crux – Internal" or "Admin / HR / Finance".');
+  if (type === USER_TYPES.STAFF && !ctx.roles.some(r => PRIVILEGED.indexOf(r) >= 0)) throw new Error('Your email is not registered as Admin, HR or Finance. Ask the Admin to add it, or choose "Crux – Internal".');
   if (ctx.user.user_type && ctx.user.user_type !== type && !has_(ctx, 'ADMIN') && String(ctx.user.profile_complete).toUpperCase() === 'TRUE')
     throw new Error('Account type can only be changed by Admin.');
   const patch = { user_type: type };
@@ -166,11 +169,19 @@ function saveProfile_(ctx, p) {
   const missing = req.filter(f => !patch[f]);
   if (missing.length) throw new Error('Please complete: ' + missing.join(', ').replace(/_/g, ' '));
   if (patch.mobile && !/^[6-9]\d{9}$/.test(patch.mobile.replace(/\D/g, '').slice(-10))) throw new Error('Enter a valid 10-digit mobile number.');
+  if (patch.reporting_manager_email !== undefined) {
+    patch.reporting_manager_email = patch.reporting_manager_email.toLowerCase();
+    if (patch.reporting_manager_email && !isEmail_(patch.reporting_manager_email)) throw new Error("Enter your reporting manager's email address.");
+    if (patch.reporting_manager_email === ctx.email) throw new Error('Your reporting manager must be someone else.');
+  }
   patch.profile_complete = 'TRUE';
-  return withLock_(() => {
+  const me = withLock_(() => {
     const u = findBy_('Users', 'user_id', ctx.sub);
     auditDiff_(ctx, u.profile_complete === 'TRUE' ? 'PROFILE_UPDATE' : 'SIGNUP', 'Users', ctx.sub, '', u, patch);
     writeRow_('Users', u, patch);
     return meView_(ctxFromUser_(findBy_('Users', 'user_id', ctx.sub), ctx.hd));
   });
+  // invite the reporting manager if they are not using the tool yet
+  if (patch.reporting_manager_email) try { me.manager_state = userInvite_(ctx, patch.reporting_manager_email, '', 'reporting manager (approver) for ' + (patch.name || ctx.name)); } catch (e) { console.error(e); }
+  return me;
 }

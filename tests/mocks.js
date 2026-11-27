@@ -82,7 +82,7 @@ function wrapSS(id) {
     insertSheet: n => { o.sheets[n] = { data: [], maxCols: 26, prot: [] }; return wrapSheet(o, n); }, deleteSheet: sh => { delete o.sheets[sh.getName()]; } };
   return w;
 }
-const SpreadsheetApp = {
+const SpreadsheetApp = { flush: () => { },
   ProtectionType: { SHEET: 'SHEET' },
   create: name => { const f = mkFile({ type: 'ss', name: name, parents: [DriveApp.getRootFolder().getId()] }); state.ss[f.id] = { id: f.id, name: name, sheets: { Sheet1: { data: [], maxCols: 26, prot: [] } } }; return wrapSS(f.id); },
   openById: id => { if (!state.drive[id] || state.drive[id].trashed) throw new Error('No spreadsheet ' + id); return wrapSS(id); }
@@ -101,14 +101,22 @@ const Utilities = {
   newBlob: (data, mime, name) => blob(typeof data === 'string' ? Array.from(Buffer.from(data)) : data, mime, name)
 };
 const MimeType = { HTML: 'text/html', PDF: 'application/pdf' };
-const PropertiesService = { getScriptProperties: () => ({ getProperty: k => state.props[k] === undefined ? null : state.props[k], setProperty: (k, v) => { state.props[k] = String(v); }, deleteProperty: k => { delete state.props[k]; } }) };
-const CacheService = { getScriptCache: () => ({ get: k => state.cache[k] || null, put: (k, v) => { state.cache[k] = v; }, remove: k => { delete state.cache[k]; } }) };
+const PropertiesService = { getScriptProperties: () => ({ getProperty: k => state.props[k] === undefined ? null : state.props[k], setProperty: (k, v) => { state.props[k] = String(v); }, deleteProperty: k => { delete state.props[k]; },
+  getProperties: () => Object.assign({}, state.props), setProperties: o => { Object.keys(o).forEach(k => state.props[k] = String(o[k])); } }) };
+const CacheService = { getScriptCache: () => ({ get: k => state.cache[k] || null, put: (k, v) => { state.cache[k] = v; }, remove: k => { delete state.cache[k]; },
+  getAll: ks => { const o = {}; ks.forEach(k => { if (state.cache[k] !== undefined) o[k] = state.cache[k]; }); return o; }, putAll: o => { Object.assign(state.cache, o); } }) };
 const LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => { } }) };
 const Session = { getActiveUser: () => ({ getEmail: () => state.activeUser === undefined ? OWNER : state.activeUser }), getEffectiveUser: () => ({ getEmail: () => OWNER }) };
-const ScriptApp = { getProjectTriggers: () => state.triggers, deleteTrigger: t => { state.triggers = state.triggers.filter(x => x !== t); }, getScriptId: () => 'SCRIPT1',
+const ScriptApp = { getProjectTriggers: () => state.triggers, deleteTrigger: t => { state.triggers = state.triggers.filter(x => x !== t); }, getScriptId: () => 'SCRIPT1', getOAuthToken: () => 'OAUTH-TOKEN',
   getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }),
-  newTrigger: fn => { const t = { fn: fn, getHandlerFunction: () => fn, getUniqueId: () => 'T1' }; const c = { timeBased: () => c, everyDays: () => c, everyHours: () => c, atHour: () => c, inTimezone: () => c, create: () => { state.triggers.push(t); return t; } }; return c; } };
-const UrlFetchApp = { fetch: (url, opt) => { if (/generativelanguage/.test(url)) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt }]);
+  newTrigger: fn => { const t = { fn: fn, getHandlerFunction: () => fn, getUniqueId: () => 'T1' }; const c = { timeBased: () => c, everyDays: () => c, everyHours: () => c, everyMinutes: () => c, atHour: () => c, inTimezone: () => c, create: () => { state.triggers.push(t); return t; } }; return c; } };
+const UrlFetchApp = { fetch: (url, opt) => { if (/mail-relay/.test(url)) { const b = JSON.parse(opt.payload); state.relay = (state.relay || []).concat([{ url, auth: (opt.headers || {}).Authorization, body: b }]);
+    state.mails.push({ to: b.to, subject: b.subject, body: b.plain, opts: { htmlBody: b.html, name: b.name, from: 'hr@cruxindia.co.in' }, relay: true });
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, id: 'R1' }) }; }
+  if (/generativelanguage/.test(url)) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt }]);
+    const pr = JSON.parse(opt.payload).contents[0].parts[0].text;
+    if (/"text"/.test(pr)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ text: 'We need more people to clear the growing case volume within TAT.' }) }] } }] }) };
+    if (/"sal_min"/.test(pr)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ sal_min: 16234, sal_max: 21890, reason: 'Typical Mumbai range' }) }] } }] }) };
     const out = { role_summary: 'Handles back-office processing for verification cases.', responsibilities: '• Process files\n• Update MIS', qualifications: 'Graduate', min_experience: '1', essential_skills: 'MS Excel', bogus_field: '=HACK()' };
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] }) }; }
   const tok = decodeURIComponent(url.split('id_token=')[1]);

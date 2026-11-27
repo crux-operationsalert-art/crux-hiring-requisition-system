@@ -2,7 +2,7 @@
  * Code.gs — web app entry, single authenticated API router, setup and scheduled jobs.
  *
  * SECURITY: google.script.run can call ANY top-level function without a trailing underscore.
- * The only such functions are: doGet, include, api, setup, runDailyJobs, runHourlyJobs, updateFromGitHub. Everything else is private (name_).
+ * The only such functions are: doGet, include, api, setup, runDailyJobs, runHourlyJobs, runQueue, updateFromGitHub. Everything else is private (name_).
  * api() verifies the server session on every call; setup()/runDailyJobs() refuse to run for web users.
  */
 function doGet(e) {
@@ -25,6 +25,13 @@ function include(name) {
 const API_ = {
   'auth.start': { pub: true, fn: () => authStart_() },
   'ai.jd': { fn: (ctx, a) => aiJd_(ctx, a) },
+  'ai.suggest': { fn: (ctx, a) => aiSuggest_(ctx, a) },
+  'ai.salary': { fn: (ctx, a) => aiSalary_(ctx, a) },
+  'rate.suggest': { fn: (ctx, a) => rateSuggest_(a) },
+  'rate.multipliers': { fn: (ctx, a) => multipliersSave_(ctx, a || {}) },
+  'admin.routing': { fn: ctx => routingList_(ctx) },
+  'admin.routingSave': { fn: (ctx, a) => routingSave_(ctx, a) },
+  'admin.invite': { fn: (ctx, a) => inviteApi_(ctx, a) },
   'auth.signIn': { pub: true, fn: a => authSignIn_(a.idToken) },
   'me.get': { fn: ctx => ({ me: meView_(ctx), lookups: lookupsPublic_(ctx), queue: myQueue_(ctx), warnings: has_(ctx, 'ADMIN') ? setupWarnings_() : [],
     tracks: TRACK_LABEL, statuses: ST_LABEL, reports: isStaff_(ctx) || has_(ctx, 'FINANCE') ? REPORTS_ : {}, emailEvents: Object.keys(EMAIL_EVENTS) }) },
@@ -102,6 +109,7 @@ const API_ = {
 
 /** The single browser entry point. Returns a JSON string {ok, data} | {ok:false, error, auth}. */
 function api(token, method, args) {
+  DB_.actor = null;
   try {
     const def = API_[method];
     if (!def) throw new Error('Unknown action.');
@@ -110,6 +118,7 @@ function api(token, method, args) {
     else if (method === 'auth.signOut') data = authSignOut_(token);
     else {
       const ctx = requireSession_(token);
+      DB_.actor = ctx;
       if (def.w && settingBool_('MAINTENANCE') && !has_(ctx, 'ADMIN')) throw new Error('The system is in maintenance mode (storage migration). Please try again later.');
       data = def.fn(ctx, args || {});
     }
@@ -118,7 +127,7 @@ function api(token, method, args) {
     const msg = String(e && e.message || e);
     if (!/^AUTH:/.test(msg)) console.error(method, msg, e && e.stack);
     return JSON.stringify({ ok: false, error: msg.replace(/^AUTH:\s*/, ''), auth: /^AUTH:/.test(msg) });
-  }
+  } finally { finish_(); }
 }
 API_['auth.signOut'] = {};
 
@@ -170,10 +179,12 @@ function setup() {
     });
   });
   installTriggers_();
-  log.push('Triggers installed: daily 07:00 IST (backup, archive) and hourly (TAT due-soon / breach / escalation emails).');
+  log.push('Triggers installed: every minute (send emails, build PDFs), hourly (TAT reminders in shift hours), daily 07:00 IST (backup, archive).');
   if (!clientId_()) log.push('ACTION: add Script Property GIS_CLIENT_ID (OAuth web client ID) – see SETUP_GUIDE.');
   setupWarnings_().forEach(w => log.push('WARNING: ' + w));
   audit_(null, 'SETUP', 'System', '', '', '', '', log.join(' | '));
+  Object.keys(SCHEMA).forEach(n => DB_.dirty[n] = 1); // publish fresh versions so every cache refreshes
+  finish_();
   console.log(log.join('\n'));
   return log;
 }
@@ -182,14 +193,22 @@ function setup() {
 function runDailyJobs(e) {
   const fromTrigger = e && e.triggerUid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === String(e.triggerUid));
   if (!fromTrigger) assertOwner_();
-  return dailyJobs_();
+  try { return dailyJobs_(); } finally { finish_(); }
 }
 
 /** Hourly trigger: TAT due-soon reminders, breach alerts and escalations. */
 function runHourlyJobs(e) {
   const fromTrigger = e && e.triggerUid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === String(e.triggerUid));
   if (!fromTrigger) assertOwner_();
-  return hourlyJobs_();
+  try { return hourlyJobs_(); } finally { finish_(); }
+}
+
+/** Every-minute trigger: sends queued emails and builds PDFs. Exits immediately when there is nothing to do. */
+function runQueue(e) {
+  const fromTrigger = e && e.triggerUid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === String(e.triggerUid));
+  if (!fromTrigger) assertOwner_();
+  if (!props_().getProperty('JOBS')) return { jobs: 0 };
+  try { return queueJobs_(); } finally { finish_(); }
 }
 
 /**
@@ -213,6 +232,17 @@ function updateFromGitHub() {
 
 /** Adds new default master data to an existing database without touching what Admin has edited. */
 function upgradeSeeds_() {
+  // settings that were blank in earlier versions
+  [['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in'], ['COMPANY_ADDRESS', '#301, Surya Sadan, Ram Maruti Road, Naupada, Thane (W), Maharashtra 400602'], ['COMPANY_PHONE', '+91 77100 77167']]
+    .forEach(x => { if (!setting_(x[0])) putSetting_(null, x[0], x[1]); });
+  // TAT hours become WORKING hours (10 AM – 7 PM, Mon–Sat): convert an existing matrix once
+  if (!setting_('TAT_CONVERTED')) {
+    readAll_('Lookup_Master').filter(r => r.category === 'TAT').forEach(r => { const h = num_(r.label); if (h) writeRow_('Lookup_Master', r, { label: String(Math.max(2, Math.round(h / 24 * 9))) }); });
+    putSetting_(null, 'TAT_CONVERTED', 'TRUE', 'TAT matrix is in working hours');
+  }
+  const shift = readAll_('Lookup_Master').find(r => r.category === 'SHIFT' && /^General \(9:30/.test(r.value));
+  if (shift) writeRow_('Lookup_Master', shift, { value: 'General (10 AM – 7 PM)', label: 'General (10 AM – 7 PM)' });
+  seedRates_();
   const rows = readAll_('Lookup_Master'), have = {};
   rows.forEach(r => have[r.category + '|' + r.value + '|' + (r.parent || '')] = 1);
   const oldHo = rows.find(r => r.category === 'LOCATION' && r.value === 'Pune – HO');

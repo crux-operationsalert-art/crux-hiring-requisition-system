@@ -4,8 +4,8 @@
 const BOOL_KEYS_ = ['HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE', 'EMAIL_ALWAYS_REQUESTER', 'AI_ENABLED', 'TAT_EXCLUDE_SUNDAY'];
 const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_APPROVER', 'EMAIL_GLOBAL_CC', 'EMAIL_FROM_ALIAS'];
 const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
-  'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT'];
-const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC', 'COMPANY_ADDRESS', 'COMPANY_PHONE'];
+  'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT', 'WORK_START', 'WORK_END', 'BA_FEE_PCT'];
+const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_EMAIL', 'SIGNATURE_NAME', 'SIGNATURE_DESIGNATION', 'SIGNATURE_MOBILE'];
 const HIDDEN_KEYS_ = /^(EMAIL_TPL_|UND_TEMPLATE_)/;
 
 function settingsGet_(ctx) {
@@ -40,6 +40,10 @@ function settingSave_(ctx, key, value) {
   value = str_(value, 2000);
   if (BOOL_KEYS_.indexOf(key) >= 0) { value = String(value).toUpperCase(); if (['TRUE', 'FALSE'].indexOf(value) < 0) throw new Error('Use TRUE or FALSE.'); }
   if (NUM_KEYS_.indexOf(key) >= 0 && (value === '' || isNaN(Number(value)) || Number(value) < 0)) throw new Error('Enter a non-negative number.');
+  if ((key === 'WORK_START' || key === 'WORK_END') && Number(value) > 24) throw new Error('Hour must be 0–24.');
+  if (key === 'WORK_DAYS' && !/^[1-7](,[1-7])*$/.test(String(value).replace(/\s/g, ''))) throw new Error('Use day numbers 1–7 separated by commas (1 = Monday).');
+  if (['EXP_MULT', 'QUAL_MULT', 'CITY_MULT'].indexOf(key) >= 0 && (!J_(value, null) || typeof J_(value, null) !== 'object')) throw new Error('Enter valid JSON, e.g. {"Graduate":1}.');
+  if (key === 'APPROVAL_ROUTE' && ['DEPT_HEAD_FIRST', 'MANAGER_FIRST'].indexOf(String(value)) < 0) throw new Error('Use DEPT_HEAD_FIRST or MANAGER_FIRST.');
   if (EMAIL_KEYS_.indexOf(key) >= 0 && value) {
     const parts = value.split(/[,;\s]+/).filter(Boolean);
     parts.forEach(e => { if (!isEmail_(e)) throw new Error('Invalid email: ' + e); });
@@ -113,7 +117,11 @@ function userAdd_(ctx, email, roles, name) {
 function lookupsPublic_(ctx) {
   const g = {};
   lookups_().forEach(r => { if (r.category === 'ROUTING') return; (g[r.category] = g[r.category] || []).push({ value: r.value, label: r.label, parent: r.parent }); });
-  g.GRADE_SLAB_RATES = rateList_(ctx, false).map(r => ({ grade_slab: r.grade_slab, ba_code: r.ba_code, fee: r.fee, tax_pct: r.tax_pct, tax_name: r.tax_name, rate_id: r.rate_id, version: r.version }));
+  // Position pay bands (for instant salary suggestions). Not sent to Business Associates – they get a server-side suggestion.
+  g.RATES = ctx.user.user_type === USER_TYPES.BA && !isStaff_(ctx) ? [] : rateList_(ctx, false).filter(r => !r.ba_code && num_(r.sal_max))
+    .map(r => ({ p: r.grade_slab, d: r.department, e: num_(r.exp_base), a: num_(r.sal_min), b: num_(r.sal_max), f: num_(r.fee) }));
+  g.MULT = { exp: J_(setting_('EXP_MULT'), {}), qual: J_(setting_('QUAL_MULT'), {}), city: J_(setting_('CITY_MULT'), {}), feePct: num_(setting_('BA_FEE_PCT', 8.33)) };
+  g.WORK = { start: num_(setting_('WORK_START', 10)), end: num_(setting_('WORK_END', 19)) };
   g.HR_USERS = !isStaff_(ctx) ? [] : readAll_('Users').filter(u => /HR|ADMIN/.test(effectiveRoles_(u, '').join(','))).map(u => ({ value: String(u.email).toLowerCase(), label: u.name }));
   g.COMPANY = companyInfo_();
   g.AI = settingBool_('AI_ENABLED') && !!props_().getProperty('GEMINI_API_KEY');
@@ -179,7 +187,54 @@ function auditList_(ctx, f) {
 /** Public company details for header, footer, Help page and emails. */
 function companyInfo_() {
   const o = {};
-  ['COMPANY_NAME', 'COMPANY_TAGLINE', 'COMPANY_HO', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_WEBSITE', 'LOGO_URL', 'LOGO_WHITE_URL', 'HR_EMAIL']
+  ['COMPANY_NAME', 'COMPANY_TAGLINE', 'COMPANY_HO', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_EMAIL', 'COMPANY_LEGAL_NAME', 'COMPANY_WEBSITE', 'LOGO_URL', 'LOGO_WHITE_URL', 'HR_EMAIL', 'SIGNATURE_MOBILE']
     .forEach(k => o[k.replace('COMPANY_', '').toLowerCase()] = setting_(k));
   return o;
 }
+
+/* ---------- Approvers (Department Heads) & invitations ---------- */
+function routingList_(ctx) {
+  requireRole_(ctx, ['ADMIN', 'HR']);
+  const users = readAll_('Users'), reg = e => { const u = users.find(x => String(x.email).toLowerCase() === e); return !e ? '' : !u ? 'NOT_INVITED' : u.user_id ? 'ACTIVE' : 'INVITED'; };
+  const routes = lookups_('ROUTING');
+  return { route: setting_('APPROVAL_ROUTE', 'DEPT_HEAD_FIRST'), escalation: setting_('ESCALATION_APPROVER'), finance: setting_('FINANCE_EMAILS'),
+    departments: lookups_('DEPARTMENT').map(d => { const r = routes.find(x => String(x.value).toLowerCase() === String(d.value).toLowerCase() && (!x.parent || x.parent === '*')) || {};
+      const head = String(r.label || '').toLowerCase(), alt = String(r.extra || '').toLowerCase();
+      return { department: d.value, head: head, head_state: reg(head), alt: alt, alt_state: reg(alt) }; }),
+    managers: users.filter(u => u.reporting_manager_email).map(u => ({ user: u.name + ' <' + u.email + '>', manager: String(u.reporting_manager_email).toLowerCase(), state: reg(String(u.reporting_manager_email).toLowerCase()) })) };
+}
+
+function routingSave_(ctx, a) {
+  requireRole_(ctx, ['ADMIN']);
+  const dept = str_(a.department, 200), head = str_(a.head, 200).toLowerCase(), alt = str_(a.alt, 200).toLowerCase();
+  if (!dept) throw new Error('Department is required.');
+  if (head && !isEmail_(head)) throw new Error('Department Head email is not valid.');
+  if (alt && !isEmail_(alt)) throw new Error('Alternate approver email is not valid.');
+  if (alt && alt === head) throw new Error('Alternate approver must be a different person.');
+  withLock_(() => {
+    const row = readAll_('Lookup_Master').find(x => x.category === 'ROUTING' && String(x.value).toLowerCase() === dept.toLowerCase() && (!x.parent || x.parent === '*'));
+    if (row) { audit_(ctx, 'ROUTING_CHANGE', 'Lookup_Master', 'ROUTING:' + dept, '', 'approver', row.label + ' / ' + row.extra, head + ' / ' + alt); writeRow_('Lookup_Master', row, { label: head, extra: alt, active: head ? 'TRUE' : 'FALSE' }); }
+    else if (head) { append_('Lookup_Master', { category: 'ROUTING', value: dept, label: head, parent: '*', extra: alt, sort: 0, active: 'TRUE' }); audit_(ctx, 'ROUTING_CHANGE', 'Lookup_Master', 'ROUTING:' + dept, '', 'approver', '', head + ' / ' + alt); }
+  });
+  if (a.invite !== false) [head, alt].filter(Boolean).forEach(e => userInvite_(ctx, e, '', 'Department Head approver for ' + dept));
+  return routingList_(ctx);
+}
+
+/** Register an email (bound on first Google sign-in) and email an invitation if they are not using the tool yet. */
+function userInvite_(ctx, email, name, why) {
+  email = String(email || '').trim().toLowerCase();
+  if (!isEmail_(email)) throw new Error('Invalid email: ' + email);
+  const existing = readAll_('Users').find(u => String(u.email).toLowerCase() === email);
+  if (existing && existing.user_id) return 'ACTIVE'; // already uses the tool
+  if (!existing) withLock_(() => {
+    if (readAll_('Users').some(u => String(u.email).toLowerCase() === email)) return;
+    append_('Users', { user_id: '', email: email, name: str_(name, 120) || email.split('@')[0], roles: 'REQUESTER', status: 'ACTIVE', user_type: staffEligible_(email, email.split('@')[1]) ? USER_TYPES.CRUX : '',
+      profile_complete: 'FALSE', created_at: now_(), invited_by: ctx ? ctx.email : 'system', invited_at: now_(), notes: 'Invited: ' + str_(why, 200) });
+    audit_(ctx, 'USER_INVITED', 'Users', email, '', '', '', email, why);
+  });
+  else withLock_(() => writeRow_('Users', readAll_('Users').find(u => String(u.email).toLowerCase() === email), { invited_by: ctx ? ctx.email : 'system', invited_at: now_() }));
+  notify_('INVITE', {}, { to: email, inviter: ctx ? ctx.name || ctx.email : 'Crux HR', inviteRole: why || 'a user', cta: 'Sign in to Crux Hiring' });
+  return 'INVITED';
+}
+function inviteApi_(ctx, a) { requireRole_(ctx, ['ADMIN', 'HR']); return { state: userInvite_(ctx, a.email, a.name, a.why || 'a user of the hiring requisition system') }; }
+

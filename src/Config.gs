@@ -37,10 +37,10 @@ var ST = {
   FILLED: 'FILLED', CLOSED_UNFILLED: 'CLOSED_UNFILLED', ON_HOLD: 'ON_HOLD', REJECTED: 'REJECTED', CANCELLED: 'CANCELLED'
 };
 var ST_LABEL = {
-  DRAFT: 'Draft', PENDING_DEPT_HEAD: 'Pending Department Head', PENDING_FINANCE: 'Pending Finance',
-  PENDING_BA_UNDERTAKING: 'Pending BA undertaking', RETURNED: 'Returned for clarification',
-  APPROVED: 'Approved – ready to source', SOURCING: 'Sourcing', SCREENING: 'Screening', INTERVIEWS: 'Interviews',
-  OFFER_RELEASED: 'Offer released', FILLED: 'Filled / Joined', CLOSED_UNFILLED: 'Closed – unfilled',
+  DRAFT: 'Draft – not sent yet', PENDING_DEPT_HEAD: 'Waiting for Department Head', PENDING_FINANCE: 'Waiting for Finance',
+  PENDING_BA_UNDERTAKING: 'Waiting for BA to accept', RETURNED: 'Sent back for changes',
+  APPROVED: 'Approved – HR to start hiring', SOURCING: 'Finding candidates', SCREENING: 'Shortlisting', INTERVIEWS: 'Interviews',
+  OFFER_RELEASED: 'Offer made', FILLED: 'Joined', CLOSED_UNFILLED: 'Closed – not filled',
   ON_HOLD: 'On hold', REJECTED: 'Rejected', CANCELLED: 'Cancelled'
 };
 var RECRUITMENT_STATUSES = ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED', 'CLOSED_UNFILLED'];
@@ -51,7 +51,7 @@ var TERMINAL = ['FILLED', 'CLOSED_UNFILLED', 'REJECTED', 'CANCELLED'];
 var SCHEMA = {
   Users: ['user_id', 'email', 'name', 'picture', 'user_type', 'roles', 'status', 'mobile', 'employee_code',
     'designation', 'department', 'location', 'zone', 'city', 'state', 'reporting_manager', 'reporting_manager_email',
-    'ba_firm', 'ba_code', 'ba_location', 'address', 'gstin', 'profile_complete', 'created_at', 'last_login', 'notes'],
+    'ba_firm', 'ba_code', 'ba_location', 'address', 'gstin', 'profile_complete', 'created_at', 'last_login', 'notes', 'invited_by', 'invited_at'],
   Requests: ['req_id', 'status', 'track', 'request_type', 'prev_ref', 'requester_sub', 'requester_email',
     'requester_name', 'requester_type', 'requester_phone', 'created_at', 'submitted_at', 'updated_at', 'status_since', 'cycle',
     'designation', 'positions', 'department', 'location', 'city', 'zone', 'reporting_to', 'employment_type',
@@ -67,7 +67,7 @@ var SCHEMA = {
     'hr_received_at', 'hr_checks', 'recruiter_email', 'sourcing_plan', 'hr_target_date', 'hr_remarks',
     'interview_log', 'candidate_name', 'offer_date', 'joining_date', 'closure_outcome', 'closed_at',
     'folder_id', 'pdf_file_id', 'attachments', 'checklist', 'special_instructions', 'archived', 'row_version',
-    'pending_with', 'stage_due_at', 'fill_target_at', 'positions_filled'],
+    'pending_with', 'stage_due_at', 'fill_target_at', 'positions_filled', 'experience_years', 'education', 'pay_source'],
   Approvals: ['appr_id', 'req_id', 'cycle', 'stage', 'decision', 'approver_email', 'approver_sub', 'approver_name',
     'comments', 'data', 'at'],
   Activity_Log: ['log_id', 'at', 'actor_email', 'actor_sub', 'action', 'entity', 'entity_id', 'req_id', 'field',
@@ -77,7 +77,8 @@ var SCHEMA = {
     'pref_experience', 'essential_skills', 'preferred_skills', 'certifications', 'other_requirements', 'file_id',
     'source', 'created_by', 'created_at', 'notes'],
   BA_Rate_Card: ['rate_id', 'version', 'category', 'grade_slab', 'ba_code', 'fee', 'currency', 'tax_name', 'tax_pct',
-    'expenses', 'payment_terms', 'effective_from', 'effective_to', 'active', 'created_by', 'created_at', 'change_note'],
+    'expenses', 'payment_terms', 'effective_from', 'effective_to', 'active', 'created_by', 'created_at', 'change_note',
+    'department', 'exp_base', 'sal_min', 'sal_max'],
   BA_Undertakings: ['und_id', 'req_id', 'type', 'template_version', 'ba_email', 'ba_name', 'token_hash',
     'token_expires', 'status', 'terms_text', 'rate_id', 'rate_version', 'fee', 'tax_pct', 'created_at', 'sent_at',
     'accepted_by_email', 'accepted_by_sub', 'accepted_by_name', 'accepted_at', 'decline_reason', 'doc_file_id',
@@ -130,7 +131,7 @@ var DEFAULT_SETTINGS = [
   ['HR_EMAIL_CONFIRMED', 'TRUE', 'TRUE once HR_EMAIL is confirmed. Email stays off while FALSE.'],
   ['EMAIL_ENABLED', 'TRUE', 'Master switch for outbound email (needs HR_EMAIL_CONFIRMED=TRUE)'],
   ['ADMIN_EMAILS', 'operations.alert@cruxindia.co.in', 'Comma-separated. Bootstrap admins.'],
-  ['FINANCE_EMAILS', '', 'Comma-separated Finance approver emails (required for company hiring)'],
+  ['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in', 'Comma-separated Finance approver emails (required for company hiring)'],
   ['STAFF_DOMAINS', 'cruxindia.co.in', 'Only these email domains may hold HR/Finance/Admin roles'],
   ['STAFF_REQUIRE_HD', 'FALSE', 'TRUE if cruxindia.co.in is Google Workspace: staff tokens must carry hd claim'],
   ['GIS_CLIENT_ID', '', 'OAuth 2.0 Web client ID for Google Sign-In (also kept in Script Properties)'],
@@ -142,8 +143,22 @@ var DEFAULT_SETTINGS = [
   ['COMPANY_NAME', 'Crux India', 'Shown in the app header, footer and emails'],
   ['COMPANY_TAGLINE', 'You can bank on us', 'Brand tagline'],
   ['COMPANY_HO', 'Mumbai (Head Office)', 'Head office'],
-  ['COMPANY_ADDRESS', '', 'Registered / HO address shown on the Help page'],
-  ['COMPANY_PHONE', '', 'HR helpline / board number shown on the Help page'],
+  ['COMPANY_ADDRESS', '#301, Surya Sadan, Ram Maruti Road, Naupada, Thane (W), Maharashtra 400602', 'Office address (Help page, email signature)'],
+  ['COMPANY_PHONE', '+91 77100 77167', 'Company phone (from cruxindia.co.in)'],
+  ['COMPANY_EMAIL', 'info@cruxindia.co.in', 'General company email'],
+  ['COMPANY_LEGAL_NAME', 'Crux Risk Management Pvt Ltd', 'Legal name in the email signature'],
+  ['SIGNATURE_NAME', 'Mohini Ghadge', 'Default name in the email signature (HR users who act sign with their own name and designation)'],
+  ['SIGNATURE_DESIGNATION', 'Assistant Manager HR', 'Default designation in the email signature'],
+  ['SIGNATURE_MOBILE', '+91 95946 17454', 'HR mobile in the email signature'],
+  ['MAIL_RELAY_URL', '', 'Web app URL of the hr@ mail relay (installer/mail-relay.gs). When set, all mail is sent from hr@. Secret: Script Property MAIL_RELAY_SECRET'],
+  ['WORK_START', '10', 'Shift start hour (IST) – TAT counts only working hours'],
+  ['WORK_END', '19', 'Shift end hour (IST)'],
+  ['WORK_DAYS', '1,2,3,4,5,6', 'Working days (1=Mon … 6=Sat, 7=Sun)'],
+  ['APPROVAL_ROUTE', 'DEPT_HEAD_FIRST', 'Who approves first: DEPT_HEAD_FIRST (department head set by Admin, else the requester\'s reporting manager) or MANAGER_FIRST'],
+  ['EXP_MULT', '{"0-1":1,"1-3":1.12,"3-5":1.28,"5-8":1.5,"8+":1.75}', 'Salary multiplier by years of experience above the position\'s base experience'],
+  ['QUAL_MULT', '{"10th / 12th pass":0.92,"Graduate":1,"Post-graduate":1.12,"Professional (CA / MBA / B.E.)":1.2}', 'Salary multiplier by education'],
+  ['CITY_MULT', '{"Mumbai – HO":1,"Delhi NCR":1,"Bengaluru":1,"Pune":0.95,"Hyderabad":0.95,"Chennai":0.95,"Ahmedabad":0.9,"Kolkata":0.9,"*":0.88}', 'Salary multiplier by work location (* = other)'],
+  ['BA_FEE_PCT', '8.33', 'Default BA hiring-assistance fee = this % of the annual gross (8.33% = one month) when the position has no fixed fee'],
   ['COMPANY_WEBSITE', 'https://cruxindia.co.in', 'Company website'],
   ['LOGO_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo.png', 'Company logo (PNG on a white background)'],
   ['LOGO_WHITE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo-white.png', 'White logo for dark backgrounds'],
@@ -154,7 +169,7 @@ var DEFAULT_SETTINGS = [
   ['FINANCE_NOTIFY_BA_INFO', 'TRUE', 'Notify Finance of each new BA receivable (to adjust against the BA claim). Information only – never an approval'],
   ['ESCALATION_APPROVER', 'operations.alert@cruxindia.co.in', 'Used when Dept Head would self-approve and no alternate exists'],
   ['REMINDER_DAYS', '1', 'After a TAT breach, repeat the escalation email every N days'],
-  ['TAT_EXCLUDE_SUNDAY', 'TRUE', 'TAT clock skips Sundays (weekly off)'],
+  ['TAT_EXCLUDE_SUNDAY', 'TRUE', 'TAT clock skips Sundays (weekly off) – superseded by WORK_DAYS'],
   ['TAT_DUE_SOON_PCT', '25', 'Send a "due soon" reminder when this % of the stage TAT remains'],
   ['GITHUB_REPO', 'crux-operationsalert-art/crux-hiring-requisition-system', 'owner/repo used by updateFromGitHub() (editor only)'],
   ['ARCHIVE_AFTER_DAYS', '90', 'Archive closed requisitions after N days'],
@@ -200,6 +215,7 @@ var EMAIL_EVENTS = {
   COMMENT: { to: 'PARTICIPANTS', subject: '[{{reqId}}] New message from {{author}}', action: '{{comments}}' },
   TAT_DUE_SOON: { to: 'OWNER', subject: '[{{reqId}}] Due soon: {{stage}} (due {{due}})', action: 'This stage is due by {{due}} IST (TAT {{tat}} h). Please act in the application.' },
   TAT_BREACH: { to: 'OWNER,ESCALATION', subject: '[{{reqId}}] TAT BREACHED: {{stage}} – overdue {{overdue}} h', action: 'Stage owner: {{owner}}. Due {{due}} IST (TAT {{tat}} h). Please act immediately.' },
+  INVITE: { to: 'APPROVER', subject: 'You are invited to Crux Hiring Requisitions', action: '{{inviter}} has added you as {{inviteRole}}.\nClick the button below and sign in with your Google account ({{to}}). You will see anything waiting for you on your dashboard.' },
   TEST: { to: 'SELF', subject: 'Test email – Crux Hiring Requisition System', action: 'Email delivery is working.' }
 };
 
@@ -212,7 +228,7 @@ var LOOKUP_SEED = (function () {
   add('SENIORITY', ['Entry', 'Junior', 'Mid', 'Senior', 'Lead / Manager', 'Head']);
   add('EMPLOYMENT_TYPE', ['Permanent', 'Fixed-term', 'Contract', 'Other']);
   add('WORK_ARRANGEMENT', ['On-site', 'Hybrid', 'Remote']);
-  add('SHIFT', ['General (9:30–18:30)', 'Morning', 'Evening', 'Night', 'Rotational']);
+  add('SHIFT', ['General (10 AM – 7 PM)', 'Morning', 'Evening', 'Night', 'Rotational']);
   add('PRIORITY', ['Critical', 'High', 'Normal']);
   add('REASON', ['Replacement', 'Workload increase', 'New business / project', 'Expansion', 'Other']);
   add('BUDGET_PERIOD', ['Current FY', 'Next FY', 'Project period']);
@@ -239,10 +255,11 @@ var LOOKUP_SEED = (function () {
     'Management': ['Branch Manager', 'Zonal Manager', 'General Manager'] };
   Object.keys(desig).forEach(function (d) { add('DESIGNATION', desig[d], d); });
   // TAT matrix: value=stage, parent=priority or *, label=hours, extra=escalate-to (roles or emails)
-  [['PENDING_DEPT_HEAD', '*', 24, 'HR,ESCALATION'], ['PENDING_DEPT_HEAD', 'Critical', 8, 'HR,ESCALATION'], ['PENDING_FINANCE', '*', 48, 'HR,ADMIN'],
-    ['PENDING_FINANCE', 'Critical', 24, 'HR,ADMIN'], ['PENDING_BA_UNDERTAKING', '*', 72, 'HR,REQUESTER'], ['RETURNED', '*', 72, 'HR'],
-    ['APPROVED', '*', 24, 'HR,ADMIN'], ['SOURCING', '*', 168, 'HR,DEPT_HEAD'], ['SOURCING', 'Critical', 72, 'HR,DEPT_HEAD'], ['SCREENING', '*', 120, 'HR'],
-    ['INTERVIEWS', '*', 168, 'HR,DEPT_HEAD'], ['OFFER_RELEASED', '*', 336, 'HR']].forEach((t, i) => rows.push(['TAT', t[0], String(t[2]), t[1], t[3], i + 1, 'TRUE']));
+  // Hours are WORKING hours (shift 10 AM – 7 PM, Mon–Sat = 9 h per working day)
+  [['PENDING_DEPT_HEAD', '*', 9, 'HR,ESCALATION'], ['PENDING_DEPT_HEAD', 'Critical', 4, 'HR,ESCALATION'], ['PENDING_FINANCE', '*', 18, 'HR,ADMIN'],
+    ['PENDING_FINANCE', 'Critical', 9, 'HR,ADMIN'], ['PENDING_BA_UNDERTAKING', '*', 27, 'HR,REQUESTER'], ['RETURNED', '*', 27, 'HR'],
+    ['APPROVED', '*', 9, 'HR,ADMIN'], ['SOURCING', '*', 63, 'HR,DEPT_HEAD'], ['SOURCING', 'Critical', 27, 'HR,DEPT_HEAD'], ['SCREENING', '*', 45, 'HR'],
+    ['INTERVIEWS', '*', 63, 'HR,DEPT_HEAD'], ['OFFER_RELEASED', '*', 126, 'HR']].forEach((t, i) => rows.push(['TAT', t[0], String(t[2]), t[1], t[3], i + 1, 'TRUE']));
   // Overall time-to-fill target in days from approval: value=priority, label=days
   [['Critical', 15], ['High', 30], ['Normal', 45]].forEach((t, i) => rows.push(['TAT_FILL', t[0], String(t[1]), '', '', i + 1, 'TRUE']));
   // Escalation matrix (Help page): value=level, label=contact / role, parent=email, extra=when to escalate
@@ -275,3 +292,28 @@ var JD_SEED = [
   ['Sales', 'Sales', 'Relationship Manager', 'Mid', 2, 6, 'Builds and grows relationships with banks, NBFCs and corporates for Crux services.', 'Acquire new client mandates\nGrow business from existing clients\nCoordinate onboarding and service delivery\nNegotiate commercials within approved limits\nTrack collections and receivables', 'Graduate; MBA preferred', 'BFSI network, negotiation, presentation, follow-up'],
   ['Risk Operations', 'Operations', 'Collection Executive', 'Junior', 0, 3, 'Follows up on overdue accounts through calls and field visits in line with regulations and client policy.', 'Contact customers for overdue payments\nVisit customers where required\nRecord commitments and collections accurately\nFollow the fair practices code\nSubmit daily collection reports', '12th pass / Graduate; two-wheeler preferred', 'Communication, negotiation, local language, persistence']
 ];
+
+/**
+ * Position rate card seed – proposed monthly GROSS (₹) for a Graduate at the position's base experience in Mumbai/Thane.
+ * Proposed by the system from Nov-2026 job-board and salary-survey ranges (Naukri/JobHai, Apna, Indeed, AmbitionBox) and the
+ * Maharashtra Zone I minimum wage (~₹13.9k–15.5k). Admin reviews and edits under Admin → Rate card.
+ * Experience above base, education and city adjust it (EXP_MULT, QUAL_MULT, CITY_MULT settings).
+ * [department, position, base experience (years), gross min, gross max]
+ */
+var RATE_SEED = [
+  ['Operations', 'Field Executive', 0, 14000, 18000], ['Operations', 'Field Verification Executive', 0, 15000, 20000],
+  ['Operations', 'Verification Officer', 1, 17000, 22000], ['Operations', 'Operations Executive', 1, 17000, 23000],
+  ['Operations', 'Quality Analyst', 2, 22000, 30000], ['Operations', 'Team Leader – Operations', 3, 28000, 38000], ['Operations', 'Operations Manager', 6, 45000, 65000],
+  ['Back Office', 'Back Office Executive', 0, 16000, 21000], ['Back Office', 'Data Entry Operator', 0, 14000, 18000],
+  ['Back Office', 'MIS Executive', 1, 18000, 26000], ['Back Office', 'Back Office Team Leader', 3, 26000, 35000],
+  ['Client Servicing', 'Client Coordinator', 1, 20000, 28000], ['Client Servicing', 'Client Servicing Executive', 1, 20000, 27000], ['Client Servicing', 'Key Account Manager', 4, 40000, 60000],
+  ['Risk Operations', 'Tele-verification Executive', 0, 14000, 18000], ['Risk Operations', 'Risk Analyst', 2, 25000, 35000], ['Risk Operations', 'Collection Executive', 0, 15000, 20000],
+  ['Sales', 'Sales Executive', 1, 18000, 25000], ['Sales', 'Business Development Executive', 1, 20000, 30000], ['Sales', 'Relationship Manager', 2, 30000, 45000], ['Sales', 'Area Sales Manager', 5, 50000, 75000],
+  ['Customer Support', 'Customer Support Executive', 0, 16000, 21000], ['Customer Support', 'Customer Support Team Leader', 3, 26000, 35000],
+  ['HR', 'HR Executive', 1, 20000, 28000], ['HR', 'Talent Acquisition Executive', 1, 20000, 30000], ['HR', 'HR Manager', 6, 50000, 75000],
+  ['Finance and Accounts', 'Accounts Executive', 1, 20000, 28000], ['Finance and Accounts', 'Accountant', 3, 28000, 40000], ['Finance and Accounts', 'Finance Manager', 6, 60000, 90000],
+  ['Administration', 'Office Assistant', 0, 14000, 16000], ['Administration', 'Admin Executive', 1, 18000, 25000], ['Administration', 'Admin Manager', 6, 45000, 65000],
+  ['IT', 'IT Support Engineer', 1, 20000, 28000], ['IT', 'Software Developer', 2, 40000, 65000], ['IT', 'IT Manager', 7, 70000, 110000],
+  ['Management', 'Branch Manager', 5, 40000, 60000], ['Management', 'Zonal Manager', 8, 70000, 100000], ['Management', 'General Manager', 12, 120000, 180000]
+];
+

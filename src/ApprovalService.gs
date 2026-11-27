@@ -61,10 +61,12 @@ function finDecide_(ctx, id, decision, data) {
     const patch = { fin_decision: d, fin_by: ctx.user.name + ' <' + ctx.email + '>', fin_at: now_(), fin_conditions: comments };
     if (d === 'APPROVED') {
       ['fin_ctc_min', 'fin_ctc_max', 'fin_budget_monthly', 'fin_budget_annual', 'fin_recruit_cost'].forEach(k => patch[k] = num_(data[k]));
-      patch.fin_cost_centre = str_(data.fin_cost_centre, 200);
+      patch.fin_cost_centre = str_(data.fin_cost_centre, 200) || str_(r0.cost_centre, 200) || (r0.department + ' budget');
+      if (!patch.fin_ctc_min) patch.fin_ctc_min = num_(r0.ctc_min);
+      if (!patch.fin_ctc_max) patch.fin_ctc_max = num_(r0.ctc_max);
       if (!patch.fin_ctc_min || !patch.fin_ctc_max || patch.fin_ctc_min > patch.fin_ctc_max) throw new Error('Enter a valid approved CTC range.');
-      if (!patch.fin_budget_annual) throw new Error('Enter the approved annual budget.');
-      if (!patch.fin_cost_centre) throw new Error('Enter the approved cost centre / funding source.');
+      if (!patch.fin_budget_annual) patch.fin_budget_annual = num_(r0.total_annual_cost) || patch.fin_ctc_max * Math.max(1, num_(r0.positions));
+      if (!patch.fin_budget_monthly) patch.fin_budget_monthly = Math.round(patch.fin_budget_annual / 12);
     }
     recordApproval_(ctx, r0, 'FINANCE', d, comments, d === 'APPROVED' ? { ctc: [patch.fin_ctc_min, patch.fin_ctc_max], budget: patch.fin_budget_annual, cost_centre: patch.fin_cost_centre } : {});
     if (d === 'REJECTED') return setStatus_(ctx, r0, ST.REJECTED, Object.assign(patch, { closed_at: now_(), closure_outcome: 'Rejected by Finance' }));

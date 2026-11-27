@@ -5,8 +5,9 @@ const EDITABLE_ = ['track', 'request_type', 'prev_ref', 'designation', 'position
   'reporting_to', 'employment_type', 'work_arrangement', 'shift', 'target_join_date', 'priority', 'required_by', 'reason',
   'incumbent_name', 'vacancy_date', 'justification', 'manpower_plan', 'manpower_ref', 'jd_id', 'jd_version', 'jd_snapshot',
   'interview_panel', 'assessment_stages', 'sal_min', 'sal_max', 'ctc_min', 'ctc_max', 'variable_pay', 'allowances',
-  'recruit_cost', 'cost_centre', 'budget_period', 'budget_confirmed', 'ba_details', 'checklist', 'special_instructions'];
-const NUMERIC_ = ['positions', 'sal_min', 'sal_max', 'ctc_min', 'ctc_max', 'variable_pay', 'allowances', 'recruit_cost'];
+  'recruit_cost', 'cost_centre', 'budget_period', 'budget_confirmed', 'ba_details', 'checklist', 'special_instructions',
+  'experience_years', 'education', 'pay_source'];
+const NUMERIC_ = ['positions', 'sal_min', 'sal_max', 'ctc_min', 'ctc_max', 'variable_pay', 'allowances', 'recruit_cost', 'experience_years'];
 const JD_FIELDS_ = ['title', 'role_summary', 'responsibilities', 'qualifications', 'min_experience', 'pref_experience',
   'essential_skills', 'preferred_skills', 'certifications', 'other_requirements'];
 const BA_FIELDS_ = {
@@ -30,7 +31,7 @@ function calcCost_(d) {
   const sMin = num_(d.sal_min), sMax = num_(d.sal_max) || sMin, varPay = num_(d.variable_pay), allw = num_(d.allowances);
   const statMin = statMonthly_(sMin), statMax = statMonthly_(sMax);
   const ctcMin = sMin ? sMin * 12 + statMin * 12 + varPay + allw : 0, ctcMax = sMax ? sMax * 12 + statMax * 12 + varPay + allw : 0;
-  const ctcUse = num_(d.ctc_max) || ctcMax;
+  const ctcUse = ctcMax || num_(d.ctc_max);
   return { employer_stat_monthly: statMax, employer_stat_annual: statMax * 12, ctc_min_suggested: ctcMin, ctc_max_suggested: ctcMax,
     total_annual_cost: Math.round(ctcUse * Math.max(1, num_(d.positions)) + num_(d.recruit_cost)) };
 }
@@ -121,7 +122,10 @@ function myQueue_(ctx) {
   return {
     deptHead: all.filter(r => r.status === ST.PENDING_DEPT_HEAD && String(r.dept_head_email).toLowerCase() === ctx.email && !isOwner_(ctx, r)).map(summary_),
     finance: has_(ctx, 'FINANCE') ? all.filter(r => r.status === ST.PENDING_FINANCE && r.track === TRACKS.COMPANY && !isOwner_(ctx, r)).map(summary_) : [],
-    returned: all.filter(r => isOwner_(ctx, r) && r.status === ST.RETURNED).map(summary_)
+    returned: all.filter(r => isOwner_(ctx, r) && r.status === ST.RETURNED).map(summary_),
+    drafts: all.filter(r => isOwner_(ctx, r) && r.status === ST.DRAFT).map(summary_),
+    hr: isStaff_(ctx) ? all.filter(r => r.status === ST.APPROVED || (r.recruiter_email && String(r.recruiter_email).toLowerCase() === ctx.email && [ST.SOURCING, ST.SCREENING, ST.INTERVIEWS, ST.OFFER_RELEASED].indexOf(r.status) >= 0)).map(summary_) : [],
+    ba: all.filter(r => r.status === ST.PENDING_BA_UNDERTAKING && String(J_(r.ba_details, {}).ba_signatory_email).toLowerCase() === ctx.email).map(summary_)
   };
 }
 
@@ -178,64 +182,58 @@ function saveDraft_(ctx, d) {
 
 function calcCostFields_(input, existing) {
   const m = Object.assign({}, existing || {}, input), c = calcCost_(m);
-  const out = { employer_stat_monthly: c.employer_stat_monthly, employer_stat_annual: c.employer_stat_annual, total_annual_cost: c.total_annual_cost };
-  if (input.ctc_min === '' || (input.ctc_min === undefined && !m.ctc_min)) out.ctc_min = c.ctc_min_suggested || '';
-  if (input.ctc_max === '' || (input.ctc_max === undefined && !m.ctc_max)) out.ctc_max = c.ctc_max_suggested || '';
-  return out;
+  // Annual CTC is always calculated from the monthly gross (+ employer PF/ESIC/gratuity + variable pay) – never typed.
+  return { employer_stat_monthly: c.employer_stat_monthly, employer_stat_annual: c.employer_stat_annual, total_annual_cost: c.total_annual_cost,
+    ctc_min: c.ctc_min_suggested || '', ctc_max: c.ctc_max_suggested || '' };
 }
 
 // ---------- validation ----------
 function validateForSubmit_(ctx, r) {
   const e = [], ba = J_(r.ba_details, {}), jd = J_(r.jd_snapshot, {}), need = (k, label) => { if (!str_(r[k])) e.push(label); };
-  if (!TRACKS[r.track]) e.push('Hiring track');
+  if (!TRACKS[r.track]) e.push('Who will employ this person');
   if (r.requester_type === USER_TYPES.BA && r.track === TRACKS.COMPANY) e.push('Business Associates can raise BA requests only');
-  if (REQUEST_TYPES_.indexOf(r.request_type) < 0) e.push('Request type');
-  if (r.request_type === 'Reinitiation of earlier request') need('prev_ref', 'Previous requisition ID / email reference');
-  need('designation', 'Designation'); need('department', 'Department'); need('location', 'Work location');
-  need('employment_type', 'Employment type'); need('work_arrangement', 'Work arrangement'); need('target_join_date', 'Target joining date');
-  need('priority', 'Priority'); need('reason', 'Reason for request'); need('manpower_plan', 'Manpower plan confirmation');
-  const pos = num_(r.positions); if (pos < 1 || pos > 500 || Math.floor(pos) !== pos) e.push('Number of positions (1–500)');
-  if (str_(r.justification).length < 20) e.push('Business justification (at least 20 characters)');
-  if (r.reason === 'Replacement' || r.request_type === 'Replacement') { need('incumbent_name', 'Incumbent name'); need('vacancy_date', 'Vacancy / last working date'); }
-  if (!r.jd_file_id && (!str_(jd.role_summary) || !str_(jd.responsibilities))) e.push('Job description (role summary and responsibilities, or attach a JD)');
-  if (r.track === TRACKS.COMPANY) {
-    if (!num_(r.sal_min) || !num_(r.sal_max)) e.push('Monthly gross salary range');
-    if (num_(r.sal_min) > num_(r.sal_max)) e.push('Salary minimum must not exceed maximum');
-    if (!num_(r.ctc_min) || !num_(r.ctc_max) || num_(r.ctc_min) > num_(r.ctc_max)) e.push('Annual CTC range');
-    need('cost_centre', 'Cost centre / budget code'); need('budget_period', 'Budget period'); need('budget_confirmed', 'Budget availability confirmation');
+  if (REQUEST_TYPES_.indexOf(r.request_type) < 0) e.push('Type of request');
+  if (r.request_type === 'Reinitiation of earlier request') need('prev_ref', 'Earlier requisition number');
+  need('designation', 'Position'); need('department', 'Department'); need('location', 'Work location');
+  need('target_join_date', 'Needed by (date)'); need('priority', 'How urgent'); need('reason', 'Reason');
+  const pos = num_(r.positions); if (pos < 1 || pos > 500 || Math.floor(pos) !== pos) e.push('How many people (1–500)');
+  if (str_(r.justification).length < 15) e.push('Why you need this person (a sentence or two)');
+  if (r.reason === 'Replacement' || r.request_type === 'Replacement') need('incumbent_name', 'Name of the person leaving');
+  if (!r.jd_file_id && (!str_(jd.role_summary) || !str_(jd.responsibilities))) e.push('Job description (what they will do and main tasks)');
+  if (r.track === TRACKS.COMPANY || r.track === TRACKS.BA_DEPLOY) {
+    if (!num_(r.sal_min) || !num_(r.sal_max)) e.push('Monthly salary range');
+    if (num_(r.sal_min) > num_(r.sal_max)) e.push('Minimum salary must not be more than maximum');
   }
   if (r.track === TRACKS.BA_DEPLOY) {
-    ['ba_firm', 'ba_location', 'deploy_start', 'attendance_approver', 'claim_ref', 'claim_owner', 'claim_frequency', 'ba_signatory_name']
-      .forEach(k => { if (!str_(ba[k])) e.push('BA deployment: ' + k.replace(/_/g, ' ')); });
-    if (!num_(ba.monthly_recovery)) e.push('BA deployment: expected monthly salary recovery');
-    if (!(ba.components || []).length) e.push('BA deployment: recoverable components');
-    if (!isEmail_(ba.ba_signatory_email)) e.push('BA deployment: BA signatory email');
-    if (!num_(r.sal_min) || !num_(r.sal_max)) e.push('Monthly gross salary range (needed for recovery)');
+    ['ba_firm', 'ba_location', 'deploy_start', 'ba_signatory_name'].forEach(k => { if (!str_(ba[k])) e.push('BA details: ' + ({ ba_firm: 'BA firm', ba_location: 'BA location', deploy_start: 'start date', ba_signatory_name: 'BA signatory name' })[k]); });
+    if (!num_(ba.monthly_recovery)) e.push('BA details: monthly amount to recover');
+    if (!isEmail_(ba.ba_signatory_email)) e.push('BA details: BA signatory email');
   }
   if (r.track === TRACKS.BA_ASSIST) {
-    ['ba_firm', 'ba_contact_name', 'ba_location', 'employer', 'offer_by', 'payroll_by', 'grade_slab']
-      .forEach(k => { if (!str_(ba[k])) e.push('BA hiring assistance: ' + k.replace(/_/g, ' ')); });
-    if (!(ba.support || []).length) e.push('BA hiring assistance: HR support required');
-    if (!isEmail_(ba.ba_signatory_email)) e.push('BA hiring assistance: BA authorised contact email');
-    if (ba.grade_slab && !rateFor_(ba.grade_slab, ba.ba_code)) e.push('No active BA rate configured for grade slab "' + ba.grade_slab + '" – ask Admin');
+    ['ba_firm', 'ba_contact_name', 'ba_location'].forEach(k => { if (!str_(ba[k])) e.push('BA details: ' + ({ ba_firm: 'BA firm', ba_contact_name: 'BA contact name', ba_location: 'BA location' })[k]); });
+    if (!isEmail_(ba.ba_signatory_email)) e.push('BA details: BA contact email');
+    if (num_(r.sal_min) > num_(r.sal_max) && num_(r.sal_max)) e.push('Minimum salary must not be more than maximum');
+    if (!baFee_(r)) e.push('Expected monthly salary (the hiring fee is worked out from it)');
   }
   const ck = J_(r.checklist, {});
-  if (!ck.confirm) e.push('Submission checklist confirmation');
+  if (!ck.confirm) e.push('Tick "I confirm the details are correct"');
   return e;
 }
 
-/** Department Head routing with self-approval prevention. */
+/** First approver: Department Head (Admin → Approvers) and/or the requester's reporting manager; never the requester. */
 function routeDeptHead_(r) {
   const req = String(r.requester_email).toLowerCase();
   const routes = lookups_('ROUTING').filter(x => String(x.value).toLowerCase() === String(r.department).toLowerCase());
-  const row = routes.find(x => x.parent && String(x.parent).toLowerCase() === String(r.zone).toLowerCase()) ||
-    routes.find(x => !x.parent || x.parent === '*');
-  const esc = String(setting_('ESCALATION_APPROVER')).toLowerCase();
-  const primary = row ? String(row.label).toLowerCase() : '', alt = row ? String(row.extra).toLowerCase() : '';
-  if (primary && primary !== req) return { email: primary, note: '' };
-  if (alt && alt !== req) return { email: alt, note: primary ? 'Requester is the Department Head – routed to alternate approver' : 'Alternate approver' };
-  if (isEmail_(esc) && esc !== req) return { email: esc, note: row ? 'Self-approval prevented – routed to escalation approver' : 'No routing configured for department – escalation approver' };
-  throw new Error('No independent Department Head approver is configured for "' + r.department + '". Ask Admin to set approval routing.');
+  const row = routes.find(x => x.parent && String(x.parent).toLowerCase() === String(r.zone).toLowerCase()) || routes.find(x => !x.parent || x.parent === '*');
+  const u = readAll_('Users').find(x => String(x.email).toLowerCase() === req) || {};
+  const mgr = String(u.reporting_manager_email || '').toLowerCase(), esc = String(setting_('ESCALATION_APPROVER')).toLowerCase();
+  const head = row ? String(row.label).toLowerCase() : '', alt = row ? String(row.extra).toLowerCase() : '';
+  const order = setting_('APPROVAL_ROUTE', 'DEPT_HEAD_FIRST') === 'MANAGER_FIRST'
+    ? [[mgr, 'Reporting manager'], [head, 'Department Head'], [alt, 'Alternate approver']]
+    : [[head, 'Department Head'], [alt, 'Routed to alternate approver – requester is the Department Head'], [mgr, 'Reporting manager (no Department Head set for ' + r.department + ')']];
+  for (let i = 0; i < order.length; i++) if (isEmail_(order[i][0]) && order[i][0] !== req) return { email: order[i][0], note: i === 0 && order[i][1] === 'Department Head' ? '' : order[i][1] };
+  if (isEmail_(esc) && esc !== req) return { email: esc, note: 'No Department Head or reporting manager on record – escalation approver' };
+  throw new Error('No approver found for "' + r.department + '". Add your reporting manager in My profile, or ask Admin to set the Department Head.');
 }
 
 function nextReqId_() {
@@ -254,6 +252,8 @@ function submit_(ctx, id) {
     if (!r || !isOwner_(ctx, r)) throw new Error('Requisition not found.');
     if ([ST.DRAFT, ST.RETURNED].indexOf(r.status) < 0) throw new Error('Only drafts or returned requisitions can be submitted.');
     if (settingBool_('MAINTENANCE')) throw new Error('System is in maintenance (data migration). Please try later.');
+    const fill = {}; [['employment_type', 'Permanent'], ['work_arrangement', 'On-site'], ['shift', 'General (10 AM – 7 PM)']].forEach(x => { if (!str_(r[x[0]])) fill[x[0]] = x[1]; });
+    if (Object.keys(fill).length) r = writeRow_('Requests', r, fill);
     const errs = validateForSubmit_(ctx, r);
     if (errs.length) throw new Error('Please complete: \n• ' + errs.join('\n• '));
     const patch = { updated_at: now_(), status_since: now_(), submitted_at: now_(), cycle: num_(r.cycle) + 1, row_version: num_(r.row_version) + 1,
@@ -268,8 +268,8 @@ function submit_(ctx, id) {
     // supersede any undertaking from an earlier cycle – never carried forward
     if (r.und_id) { const u = findById_('BA_Undertakings', r.und_id); if (u && u.status !== 'SUPERSEDED') writeRow_('BA_Undertakings', u, { status: 'SUPERSEDED' }); patch.und_id = ''; patch.und_status = ''; }
     if (r.track === TRACKS.BA_ASSIST) {
-      const ba = J_(r.ba_details, {}), rate = rateFor_(ba.grade_slab, ba.ba_code);
-      Object.assign(patch, { rate_id: rate.rate_id, rate_version: rate.version, fee: num_(rate.fee), tax_name: rate.tax_name, tax_pct: num_(rate.tax_pct) });
+      const rate = baFee_(r);
+      Object.assign(patch, { rate_id: rate.rate_id, rate_version: rate.version, fee: rate.fee, tax_name: rate.tax_name, tax_pct: rate.tax_pct });
     } else Object.assign(patch, { rate_id: '', rate_version: '', fee: '', tax_name: '', tax_pct: '' });
     const route = routeDeptHead_(r);
     Object.assign(patch, { dept_head_email: route.email, dept_head_route_note: route.note, recruiter_email: r.status === ST.RETURNED ? r.recruiter_email : '' });
@@ -293,8 +293,13 @@ function submit_(ctx, id) {
   return fullView_(ctx, r);
 }
 
-/** (Re)generate the requisition PDF (and JD snapshot) in the requisition's Drive folder. */
+/** Queue the requisition PDF (and JD snapshot) – generated in the background within a minute. */
 function refreshDocs_(r, withJd) {
+  try { if (r && r.req_id) enqueue_('DOCS', r.req_id + '|' + (withJd ? 1 : 0)); } catch (e) { console.error(e); }
+  return r;
+}
+/** (Re)generate the requisition PDF (and JD snapshot) in the requisition's Drive folder now. */
+function refreshDocsNow_(r, withJd) {
   try {
     const f = reqFolder_(r), patch = { folder_id: f.getId() };
     patch.pdf_file_id = htmlToPdf_(requisitionHtml_(r), r.req_id + '_Requisition', f, r.pdf_file_id);
@@ -381,7 +386,7 @@ function downloadPdf_(ctx, id) {
     const blob = Utilities.newBlob(requisitionHtml_(r), MimeType.HTML, 'x.html').getAs(MimeType.PDF);
     return { name: r.req_id + '_Draft.pdf', mime: 'application/pdf', base64: Utilities.base64Encode(blob.getBytes()) };
   }
-  r = refreshDocs_(r);
+  r = refreshDocsNow_(r);
   return streamFile_(r.pdf_file_id);
 }
 

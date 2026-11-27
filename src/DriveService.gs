@@ -118,7 +118,7 @@ function requisitionHtml_(r) {
       : { title: 'H. Company employee deployed at BA location', na: 'Not applicable for this hiring track.' },
     r.track === TRACKS.BA_ASSIST ? { title: 'I. BA-location hiring assistance', rows: [['BA contact', (ba.ba_contact_name || '') + ' – ' + (ba.ba_contact_designation || '') + ' <' + (ba.ba_signatory_email || '') + '>'],
       ['BA firm / location', ba.ba_firm + ' / ' + ba.ba_location], ['Intended employing entity', ba.employer], ['Offer issued by / payroll by', (ba.offer_by || '') + ' / ' + (ba.payroll_by || '')],
-      ['HR support requested', (ba.support || []).join(', ')], ['Grade slab', ba.grade_slab], ['One-time fee per position', inr_(r.fee) + ' + ' + r.tax_name + ' ' + r.tax_pct + '%'],
+      ['HR support requested', (ba.support || []).join(', ')], ['Position', ba.grade_slab || r.designation], ['One-time fee per position', inr_(r.fee) + ' + ' + r.tax_name + ' ' + r.tax_pct + '%'],
       ['Rate card', r.rate_id + ' v' + r.rate_version], ['Undertaking', (r.und_id || '') + ' ' + (r.und_status || '')]] }
       : { title: 'I. BA-location hiring assistance', na: 'Not applicable for this hiring track.' },
     { title: 'J. HR review and tracking', rows: [['Date received', d_(r.hr_received_at)], ['Checks', Object.keys(hr).filter(k => hr[k] === true).join(', ')],

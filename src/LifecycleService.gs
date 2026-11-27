@@ -14,14 +14,21 @@ function tatHours_(stage, priority) {
   const row = rows.find(t => String(t.parent).toLowerCase() === String(priority || '').toLowerCase()) || rows.find(t => !t.parent || t.parent === '*');
   return row ? { hours: num_(row.label), escalate: String(row.extra || '') } : { hours: 0, escalate: '' };
 }
+/** Working-time clock: TAT hours count only inside shift hours (default 10:00–19:00 IST, Monday–Saturday). */
+function workCfg_() {
+  const days = String(setting_('WORK_DAYS', '1,2,3,4,5,6')).split(',').map(Number).filter(n => n >= 0 && n <= 7).map(n => n % 7);
+  return { start: num_(setting_('WORK_START', 10)), end: num_(setting_('WORK_END', 19)), days: days.length ? days : [1, 2, 3, 4, 5, 6] };
+}
+function inWorkHours_(t, cfg) {
+  cfg = cfg || workCfg_();
+  const d = new Date(t + 19800000), h = d.getUTCHours() + d.getUTCMinutes() / 60; // IST = UTC+5:30
+  return cfg.days.indexOf(d.getUTCDay()) >= 0 && h >= cfg.start && h < cfg.end;
+}
 function addHours_(fromIso, hours) {
-  let t = new Date(fromIso).getTime(), left = hours;
-  const skipSun = settingBool_('TAT_EXCLUDE_SUNDAY');
-  while (left > 0) {
-    t += 3600000;
-    if (skipSun && Utilities.formatDate(new Date(t), 'Asia/Kolkata', 'u') === '7') continue; // Sunday
-    left--;
-  }
+  const cfg = workCfg_(), step = 900000; // 15 minutes
+  let t = new Date(fromIso).getTime(), left = hours * 4, guard = 0;
+  while (left > 0 && guard++ < 20000) { if (inWorkHours_(t, cfg)) left--; t += step; }
+  while (!inWorkHours_(t - 1, cfg) && guard++ < 20000) t -= step; // end exactly when the last working slot ends
   return new Date(t).toISOString();
 }
 function hoursBetween_(a, b) { return Math.round((new Date(b || new Date()) - new Date(a)) / 36e5 * 10) / 10; }
@@ -164,6 +171,7 @@ function convPost_(ctx, id, text, internal) {
 
 // ---------- TAT scan (hourly trigger) ----------
 function tatScan_() {
+  if (!inWorkHours_(Date.now())) return { skipped: 'outside working hours' }; // reminders go out only during shift hours
   const pct = num_(setting_('TAT_DUE_SOON_PCT', 25)) / 100, repeatH = Math.max(1, num_(setting_('REMINDER_DAYS', 1))) * 24;
   const out = { dueSoon: 0, breached: 0, escalated: 0 };
   readAll_('Stage_Log').filter(s => !s.exited_at && s.due_at).forEach(s => {

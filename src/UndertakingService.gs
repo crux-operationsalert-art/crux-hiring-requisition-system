@@ -19,7 +19,7 @@ function undTerms_(r) {
     reqId: r.req_id, designation: r.designation, positions: r.positions, baFirm: ba.ba_firm, baLocation: ba.ba_location,
     deployStart: ba.deploy_start, deployEnd: ba.deploy_end || 'until further notice', components: comps.map(c => ' - ' + c).join('\n'),
     monthlyRecovery: num_(ba.monthly_recovery).toLocaleString('en-IN'), claimRef: ba.claim_ref, claimFrequency: ba.claim_frequency,
-    claimOwner: ba.claim_owner, attendanceApprover: ba.attendance_approver, gradeSlab: ba.grade_slab, employer: ba.employer,
+    claimOwner: ba.claim_owner, attendanceApprover: ba.attendance_approver, gradeSlab: ba.grade_slab || r.designation, employer: ba.employer || ba.ba_firm,
     offerBy: ba.offer_by, payrollBy: ba.payroll_by, support: (ba.support || []).concat(ba.support_other ? [ba.support_other] : []).join(', '),
     fee: num_(r.fee).toLocaleString('en-IN'), feeWords: 'Rupees ' + num_(r.fee).toLocaleString('en-IN') + ' only', taxName: r.tax_name || 'GST',
     taxPct: r.tax_pct, expenses: rate ? rate.expenses : '', paymentTerms: rate ? rate.payment_terms : '', rateId: r.rate_id, rateVersion: r.rate_version
@@ -43,7 +43,8 @@ function createUndertaking_(ctx, r, overrideEmail) {
   return { und_id: u.und_id, ba_email: email, link: appUrl_() + '?page=und&t=' + token };
 }
 
-function renderUndertakingDoc_(undId) {
+function renderUndertakingDoc_(undId) { try { enqueue_('UND', undId); } catch (e) { console.error(e); } }
+function renderUndertakingDocNow_(undId) {
   try {
     const u = findById_('BA_Undertakings', undId), r = findById_('Requests', u.req_id);
     const accepted = u.accepted_at ? [['Accepted by', u.accepted_by_name + ' <' + u.accepted_by_email + '>'], ['Google account ID', u.accepted_by_sub],

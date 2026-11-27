@@ -47,7 +47,21 @@ Until email is enabled, notifications are logged as **HELD** and can be retried 
 ## 5a. AI JD drafting (optional)
 Apps Script editor → Project Settings → Script Properties → add `GEMINI_API_KEY` = your Gemini key. Never put the key in GitHub or in the Settings sheet. Admin → Settings → `AI_ENABLED` turns the "✨ Draft with AI" button on/off; `AI_DAILY_LIMIT` caps drafts per user per day.
 
-## 5b. Sending email from hr@cruxindia.co.in
+## 5b. Sending email from hr@cruxindia.co.in (mail relay)
+Gmail's "Send mail as" for another Workspace mailbox needs that mailbox's SMTP password, so the app uses a tiny relay that runs inside hr@ instead:
+1. Signed in as hr@cruxindia.co.in, open script.google.com → New project → name "Crux HR Mail Relay" → paste `installer/mail-relay.gs`.
+2. Run `authorize` once and allow Gmail.
+3. Deploy → New deployment → Web app → Execute as **Me** → Who has access **Anyone within cruxindia.co.in** → Deploy → copy the URL.
+4. In the hiring app: Admin → Settings → `MAIL_RELAY_URL` = that URL. From the next email on, mail is sent from hr@.
+The relay only accepts calls signed in as operations.alert@ (the account that runs the app). If the relay is down, mail falls back to operations.alert@ with Reply-To hr@.
+
+## 5c. Approvers, rate card and shift hours
+* Admin → **Approvers**: Finance approver (default sneha.radhe@), a Department Head per department (Save & invite emails them), and the reporting managers people gave at signup.
+* Admin → **Rate card**: monthly pay per position (proposed values marked "proposed"); experience / education / city adjustments and the BA fee %.
+* Settings `WORK_START`, `WORK_END`, `WORK_DAYS` (default 10, 19, Mon–Sat): TAT counts working hours only; reminders go out only in those hours.
+
+## 5d. (old) Gmail alias
+
 Mail goes out from the account that deployed the app, named "Crux India HR", with Reply-To hr@cruxindia.co.in. To make hr@ the actual sender: in that account's Gmail → Settings → Accounts → "Send mail as" → add hr@cruxindia.co.in and confirm the verification mail. The app picks it up automatically.
 
 ## 6. Day-to-day
