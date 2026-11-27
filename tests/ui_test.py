@@ -44,10 +44,10 @@ with sync_playwright() as p:
 
     # signup screen – two buttons + profile
     open_as(page, 'newbie')
-    ok('Signup shows the three account-type buttons', all(page.locator('.choice .c', has_text=t).count() == 1 for t in ['Business Associate / Partner', 'Crux – Branch Manager', 'Admin / HR / Finance']))
+    ok('Signup shows the three account-type buttons', all(page.locator('.choice .c', has_text=t).count() == 1 for t in ['Business Associate / Partner', 'Crux – Internal', 'Admin / HR / Finance']))
     page.locator('.choice .c', has_text='Admin / HR / Finance').click(); page.wait_for_timeout(300)
     ok('Admin/HR/Finance option refused for unregistered email', page.locator('.toast', has_text='not registered as Admin').count() == 1)
-    page.locator('.choice .c', has_text='Crux – Branch Manager').click()
+    page.locator('.choice .c', has_text='Crux – Internal').click()
     ok('Crux form is basic (no employee code)', page.locator('label.f', has_text='Employee code').count() == 0 and page.locator('label.f', has_text='Branch / location').count() == 1)
     page.locator('.choice .c', has_text='Business Associate / Partner').click()
     ok('BA form has only 4 fields', page.locator('#app label.f').count() == 4)
@@ -55,7 +55,7 @@ with sync_playwright() as p:
         page.locator('div', has=page.locator('label.f', has_text=re.compile('^' + re.escape(lab)))).last.locator('input, textarea').first.fill(v)
     page.screenshot(path=f'{SHOTS}/01_signup.png', full_page=True)
     page.get_by_role('button', name='Complete registration').click(); wait_idle(page)
-    ok('Signup completes and lands on dashboard', page.locator('h1', has_text='Welcome').count() == 1)
+    ok('Signup completes and lands on dashboard', page.locator('.hero h1', has_text=re.compile('^Good (morning|afternoon|evening)')).count() == 1)
 
     # BM creates a company requisition through the wizard
     open_as(page, 'bm')
@@ -181,7 +181,15 @@ with sync_playwright() as p:
     ok('Finance sees committed BA receivable', page.locator('td', has_text='Hiring fee').count() >= 1 and page.locator('.badge', has_text='COMMITTED').count() >= 1)
     page.screenshot(path=f'{SHOTS}/15_receivables.png', full_page=True)
     open_as(page, 'hr')
-    ok('HR goes straight to dashboard (no sign-up)', page.locator('h1', has_text='Welcome').count() == 1 and page.locator('.choice').count() == 0)
+    ok('Header shows Crux logo, footer shows company details', page.locator('.top img.logo').count() == 1 and page.locator('.foot', has_text='Mumbai').count() == 1)
+    page.locator('.side a', has_text='Help & escalation').click(); wait_idle(page)
+    ok('Help page shows escalation matrix (3 levels) and TAT table', page.locator('.esc .lv').count() >= 3 and page.locator('td', has_text='Department Head approval').count() >= 1)
+    page.screenshot(path=f'{SHOTS}/17_help.png', full_page=True)
+    page.locator('.side a', has_text='New requisition').click(); wait_idle(page)
+    ok('Company track pre-selected for internal users (no "complete hiring track" error)', page.locator('.choice .c.on').count() == 1)
+    page.screenshot(path=f'{SHOTS}/18_wizard.png', full_page=True)
+    page.locator('.side a', has_text='Dashboard').click(); wait_idle(page)
+    ok('HR goes straight to dashboard (no sign-up)', page.locator('.hero h1', has_text=re.compile('^Good (morning|afternoon|evening)')).count() == 1 and page.locator('.choice').count() == 0)
     # admin tabs
     open_as(page, 'admin'); nav(page, 'Admin')
     for tab in ['Settings', 'Users & roles', 'Master data & routing', 'BA Commercials & Rate Card', 'Undertaking templates', 'Email', 'Storage, Ownership & Migration', 'Audit log']:

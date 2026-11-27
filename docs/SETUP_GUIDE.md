@@ -44,6 +44,12 @@ Do this signed in as **operations.alert@cruxindia.co.in** (initial technical adm
 
 Until email is enabled, notifications are logged as **HELD** and can be retried from Admin → Email.
 
+## 5a. AI JD drafting (optional)
+Apps Script editor → Project Settings → Script Properties → add `GEMINI_API_KEY` = your Gemini key. Never put the key in GitHub or in the Settings sheet. Admin → Settings → `AI_ENABLED` turns the "✨ Draft with AI" button on/off; `AI_DAILY_LIMIT` caps drafts per user per day.
+
+## 5b. Sending email from hr@cruxindia.co.in
+Mail goes out from the account that deployed the app, named "Crux India HR", with Reply-To hr@cruxindia.co.in. To make hr@ the actual sender: in that account's Gmail → Settings → Accounts → "Send mail as" → add hr@cruxindia.co.in and confirm the verification mail. The app picks it up automatically.
+
 ## 6. Day-to-day
 - Daily trigger (07:00 IST): approver reminders, spreadsheet backup (keeps 30), archive closed requisitions after 90 days.
 - Code update: paste changed files → run `setup` once → **Deploy → Manage deployments → Edit → New version** (keeps the same URL).

@@ -1,107 +1,112 @@
 [
- {
-  "name": "Config",
-  "type": "SERVER_JS",
-  "file": "Config.gs"
- },
- {
-  "name": "Database",
-  "type": "SERVER_JS",
-  "file": "Database.gs"
- },
- {
-  "name": "Auth",
-  "type": "SERVER_JS",
-  "file": "Auth.gs"
- },
- {
-  "name": "DriveService",
-  "type": "SERVER_JS",
-  "file": "DriveService.gs"
- },
- {
-  "name": "RequestService",
-  "type": "SERVER_JS",
-  "file": "RequestService.gs"
- },
- {
-  "name": "ApprovalService",
-  "type": "SERVER_JS",
-  "file": "ApprovalService.gs"
- },
- {
-  "name": "UndertakingService",
-  "type": "SERVER_JS",
-  "file": "UndertakingService.gs"
- },
- {
-  "name": "LifecycleService",
-  "type": "SERVER_JS",
-  "file": "LifecycleService.gs"
- },
- {
-  "name": "ReceivableService",
-  "type": "SERVER_JS",
-  "file": "ReceivableService.gs"
- },
- {
-  "name": "JDService",
-  "type": "SERVER_JS",
-  "file": "JDService.gs"
- },
- {
-  "name": "RateCardService",
-  "type": "SERVER_JS",
-  "file": "RateCardService.gs"
- },
- {
-  "name": "EmailService",
-  "type": "SERVER_JS",
-  "file": "EmailService.gs"
- },
- {
-  "name": "AdminService",
-  "type": "SERVER_JS",
-  "file": "AdminService.gs"
- },
- {
-  "name": "MigrationService",
-  "type": "SERVER_JS",
-  "file": "MigrationService.gs"
- },
- {
-  "name": "BackupService",
-  "type": "SERVER_JS",
-  "file": "BackupService.gs"
- },
- {
-  "name": "ReportService",
-  "type": "SERVER_JS",
-  "file": "ReportService.gs"
- },
- {
-  "name": "Code",
-  "type": "SERVER_JS",
-  "file": "Code.gs"
- },
- {
-  "name": "Index",
-  "type": "HTML",
-  "file": "Index.html"
- },
- {
-  "name": "CSS",
-  "type": "HTML",
-  "file": "CSS.html"
- },
- {
-  "name": "JavaScript",
-  "type": "HTML",
-  "file": "JavaScript.html"
- },
- {
-  "name": "appsscript",
-  "type": "JSON",
-  "file": "appsscript.json"
- }
+  {
+    "name": "Config",
+    "type": "SERVER_JS",
+    "file": "Config.gs"
+  },
+  {
+    "name": "Database",
+    "type": "SERVER_JS",
+    "file": "Database.gs"
+  },
+  {
+    "name": "Auth",
+    "type": "SERVER_JS",
+    "file": "Auth.gs"
+  },
+  {
+    "name": "DriveService",
+    "type": "SERVER_JS",
+    "file": "DriveService.gs"
+  },
+  {
+    "name": "RequestService",
+    "type": "SERVER_JS",
+    "file": "RequestService.gs"
+  },
+  {
+    "name": "AiService",
+    "type": "SERVER_JS",
+    "file": "AiService.gs"
+  },
+  {
+    "name": "ApprovalService",
+    "type": "SERVER_JS",
+    "file": "ApprovalService.gs"
+  },
+  {
+    "name": "UndertakingService",
+    "type": "SERVER_JS",
+    "file": "UndertakingService.gs"
+  },
+  {
+    "name": "LifecycleService",
+    "type": "SERVER_JS",
+    "file": "LifecycleService.gs"
+  },
+  {
+    "name": "ReceivableService",
+    "type": "SERVER_JS",
+    "file": "ReceivableService.gs"
+  },
+  {
+    "name": "JDService",
+    "type": "SERVER_JS",
+    "file": "JDService.gs"
+  },
+  {
+    "name": "RateCardService",
+    "type": "SERVER_JS",
+    "file": "RateCardService.gs"
+  },
+  {
+    "name": "EmailService",
+    "type": "SERVER_JS",
+    "file": "EmailService.gs"
+  },
+  {
+    "name": "AdminService",
+    "type": "SERVER_JS",
+    "file": "AdminService.gs"
+  },
+  {
+    "name": "MigrationService",
+    "type": "SERVER_JS",
+    "file": "MigrationService.gs"
+  },
+  {
+    "name": "BackupService",
+    "type": "SERVER_JS",
+    "file": "BackupService.gs"
+  },
+  {
+    "name": "ReportService",
+    "type": "SERVER_JS",
+    "file": "ReportService.gs"
+  },
+  {
+    "name": "Code",
+    "type": "SERVER_JS",
+    "file": "Code.gs"
+  },
+  {
+    "name": "Index",
+    "type": "HTML",
+    "file": "Index.html"
+  },
+  {
+    "name": "CSS",
+    "type": "HTML",
+    "file": "CSS.html"
+  },
+  {
+    "name": "JavaScript",
+    "type": "HTML",
+    "file": "JavaScript.html"
+  },
+  {
+    "name": "appsscript",
+    "type": "JSON",
+    "file": "appsscript.json"
+  }
 ]

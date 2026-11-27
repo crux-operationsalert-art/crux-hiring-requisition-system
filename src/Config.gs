@@ -136,8 +136,20 @@ var DEFAULT_SETTINGS = [
   ['GIS_CLIENT_ID', '', 'OAuth 2.0 Web client ID for Google Sign-In (also kept in Script Properties)'],
   ['LOGIN_PAGE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/login.html', 'Sign-in relay page (GitHub Pages). Its ALLOWED_ORIGINS must list this app\'s sandbox origin'],
   ['APP_URL', '', 'Deployed web app /exec URL (used in email links)'],
-  ['EMAIL_FROM_ALIAS', '', 'Optional verified Gmail send-as alias'],
-  ['EMAIL_SENDER_NAME', 'Crux India HR Requisitions', 'Display name on outbound mail'],
+  ['EMAIL_FROM_ALIAS', 'hr@cruxindia.co.in', 'All mail is sent as this address when it is a verified Gmail "Send mail as" alias of the deploying account; otherwise it is sent by the deploying account with Reply-To set to it'],
+  ['EMAIL_SENDER_NAME', 'Crux India HR', 'Display name on outbound mail'],
+  ['EMAIL_ALWAYS_REQUESTER', 'TRUE', 'Copy the requester on every email about their requisition (internal HR/Finance notes excepted)'],
+  ['COMPANY_NAME', 'Crux India', 'Shown in the app header, footer and emails'],
+  ['COMPANY_TAGLINE', 'You can bank on us', 'Brand tagline'],
+  ['COMPANY_HO', 'Mumbai (Head Office)', 'Head office'],
+  ['COMPANY_ADDRESS', '', 'Registered / HO address shown on the Help page'],
+  ['COMPANY_PHONE', '', 'HR helpline / board number shown on the Help page'],
+  ['COMPANY_WEBSITE', 'https://cruxindia.co.in', 'Company website'],
+  ['LOGO_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo.png', 'Company logo (PNG on a white background)'],
+  ['LOGO_WHITE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo-white.png', 'White logo for dark backgrounds'],
+  ['AI_ENABLED', 'TRUE', 'AI-assisted JD drafting (Gemini). The API key is kept only in Script Properties as GEMINI_API_KEY'],
+  ['AI_MODEL', 'gemini-flash-latest', 'Gemini model used for JD drafting'],
+  ['AI_DAILY_LIMIT', '25', 'AI drafts per user per day'],
   ['EMAIL_GLOBAL_CC', '', 'Comma-separated CC on every notification'],
   ['FINANCE_NOTIFY_BA_INFO', 'TRUE', 'Notify Finance of each new BA receivable (to adjust against the BA claim). Information only – never an approval'],
   ['ESCALATION_APPROVER', 'operations.alert@cruxindia.co.in', 'Used when Dept Head would self-approve and no alternate exists'],
@@ -195,7 +207,7 @@ var EMAIL_EVENTS = {
 var LOOKUP_SEED = (function () {
   var rows = [];
   function add(cat, list, parent) { list.forEach(function (v, i) { rows.push([cat, v, v, parent || '', '', i + 1, 'TRUE']); }); }
-  add('DEPARTMENT', ['Operations', 'Sales', 'Customer Support', 'HR', 'Finance and Accounts', 'Administration', 'IT', 'Management', 'Risk Operations', 'Business Associates']);
+  add('DEPARTMENT', ['Operations', 'Back Office', 'Client Servicing', 'Sales', 'Customer Support', 'HR', 'Finance and Accounts', 'Administration', 'IT', 'Management', 'Risk Operations', 'Business Associates']);
   add('JOB_FAMILY', ['Operations', 'Sales', 'Customer Support', 'HR', 'Finance and Accounts', 'Administration', 'IT', 'Management']);
   add('SENIORITY', ['Entry', 'Junior', 'Mid', 'Senior', 'Lead / Manager', 'Head']);
   add('EMPLOYMENT_TYPE', ['Permanent', 'Fixed-term', 'Contract', 'Other']);
@@ -207,15 +219,18 @@ var LOOKUP_SEED = (function () {
   add('GRADE_SLAB', ['Slab A – Entry / Executive', 'Slab B – Senior Executive / Officer', 'Slab C – Assistant Manager / Manager', 'Slab D – Senior Manager & above']);
   add('ZONE', ['North', 'South', 'East', 'West', 'Central', 'HO']);
   add('STATE', ['Andhra Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Delhi', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Odisha', 'Punjab', 'Rajasthan', 'Tamil Nadu', 'Telangana', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Other']);
-  add('LOCATION', ['Pune – HO', 'Mumbai', 'Delhi NCR', 'Bengaluru', 'Hyderabad', 'Chennai', 'Kolkata', 'Ahmedabad']);
+  add('LOCATION', ['Mumbai – HO', 'Pune', 'Delhi NCR', 'Bengaluru', 'Hyderabad', 'Chennai', 'Kolkata', 'Ahmedabad', 'Nagpur', 'Nashik']);
   add('CLAIM_FREQUENCY', ['Monthly', 'Quarterly', 'Other']);
   add('RECOVERABLE_COMPONENT', ['Salary', 'Employer statutory cost', 'Approved allowances', 'Other']);
   add('BA_SUPPORT', ['Role briefing', 'Sourcing', 'Screening', 'Interview coordination', 'Other']);
   add('ASSESSMENT_STAGE', ['HR screen', 'Technical', 'Functional', 'Final / leadership', 'Other']);
   add('CRUX_DESIGNATION', ['Branch Manager', 'Zonal Manager', 'Process Head', 'Department Head', 'Team Leader', 'Executive', 'Other']);
   add('BA_CONTACT_DESIGNATION', ['Proprietor', 'Partner', 'Director', 'Manager', 'Authorised Representative']);
-  var desig = { 'Operations': ['Field Executive', 'Verification Officer', 'Operations Executive', 'Team Leader – Operations', 'Operations Manager'],
-    'Sales': ['Sales Executive', 'Business Development Executive', 'Area Sales Manager'],
+  var desig = { 'Operations': ['Field Executive', 'Field Verification Executive', 'Verification Officer', 'Operations Executive', 'Quality Analyst', 'Team Leader – Operations', 'Operations Manager'],
+    'Back Office': ['Back Office Executive', 'Data Entry Operator', 'MIS Executive', 'Back Office Team Leader'],
+    'Client Servicing': ['Client Coordinator', 'Client Servicing Executive', 'Key Account Manager'],
+    'Risk Operations': ['Tele-verification Executive', 'Risk Analyst', 'Collection Executive'],
+    'Sales': ['Sales Executive', 'Business Development Executive', 'Relationship Manager', 'Area Sales Manager'],
     'Customer Support': ['Customer Support Executive', 'Customer Support Team Leader'],
     'HR': ['HR Executive', 'Talent Acquisition Executive', 'HR Manager'],
     'Finance and Accounts': ['Accounts Executive', 'Accountant', 'Finance Manager'],
@@ -230,6 +245,11 @@ var LOOKUP_SEED = (function () {
     ['INTERVIEWS', '*', 168, 'HR,DEPT_HEAD'], ['OFFER_RELEASED', '*', 336, 'HR']].forEach((t, i) => rows.push(['TAT', t[0], String(t[2]), t[1], t[3], i + 1, 'TRUE']));
   // Overall time-to-fill target in days from approval: value=priority, label=days
   [['Critical', 15], ['High', 30], ['Normal', 45]].forEach((t, i) => rows.push(['TAT_FILL', t[0], String(t[1]), '', '', i + 1, 'TRUE']));
+  // Escalation matrix (Help page): value=level, label=contact / role, parent=email, extra=when to escalate
+  [['Level 1', 'HR Talent Acquisition team', 'hr@cruxindia.co.in', 'Any query, or a stage not moving within its TAT'],
+    ['Level 2', 'Systems & Operations Admin', 'operations.alert@cruxindia.co.in', 'No response from Level 1 within 1 working day; system issues'],
+    ['Level 3', 'Head of HR / Management – to be configured by Admin', '', 'Unresolved after Level 2 within 2 working days']]
+    .forEach((e, i) => rows.push(['ESCALATION', e[0], e[1], e[2], e[3], i + 1, 'TRUE']));
   // Routing: value=Department, parent=Zone or *, label=primary approver email, extra=alternate approver email
   return rows;
 })();
@@ -243,5 +263,15 @@ var JD_SEED = [
   ['Finance and Accounts', 'Finance and Accounts', 'Accounts Executive', 'Junior', 1, 3, 'Maintains books of account and supports billing, payables and receivables.', 'Record transactions\nPrepare invoices and follow up receivables\nReconcile bank statements\nSupport GST/TDS compliance\nAssist month-end closing', 'B.Com / M.Com', 'Tally / ERP, MS Excel, GST basics'],
   ['Administration', 'Administration', 'Admin Executive', 'Junior', 1, 3, 'Manages office administration, facilities and vendor coordination.', 'Manage office supplies and assets\nCoordinate vendors and AMC\nHandle travel and logistics\nMaintain admin records\nSupport audits', 'Graduate', 'Organisation, vendor management, MS Office'],
   ['IT', 'IT', 'IT Support Engineer', 'Junior', 1, 3, 'Provides first- and second-level IT support for users, devices and network.', 'Install and maintain hardware/software\nResolve user tickets\nManage user accounts and access\nMonitor network and backups\nMaintain IT asset register', 'Diploma / B.E. / B.Sc IT', 'Windows, networking basics, Google Workspace admin'],
-  ['Management', 'Management', 'Branch Manager', 'Lead / Manager', 5, 10, 'Leads branch operations, revenue and people to meet business targets.', 'Own branch P&L and targets\nLead and develop the team\nEnsure TAT and quality compliance\nManage key client relationships\nReport performance to zonal leadership', 'Graduate; MBA preferred', 'People leadership, business planning, client management']
+  ['Management', 'Management', 'Branch Manager', 'Lead / Manager', 5, 10, 'Leads branch operations, revenue and people to meet business targets.', 'Own branch P&L and targets\nLead and develop the team\nEnsure TAT and quality compliance\nManage key client relationships\nReport performance to zonal leadership', 'Graduate; MBA preferred', 'People leadership, business planning, client management'],
+  ['Back Office', 'Operations', 'Back Office Executive', 'Junior', 0, 3, 'Processes cases, documents and system updates behind the scenes so that client deliverables go out accurately and on time.', 'Check, index and process case documents\nUpdate case status in the system and trackers\nPrepare and dispatch reports to clients\nFollow up with field staff for pending inputs\nMaintain daily productivity and error logs', 'Graduate in any discipline', 'MS Excel, typing speed, accuracy, process discipline'],
+  ['Client Servicing', 'Customer Support', 'Client Coordinator', 'Junior', 1, 4, 'Single point of contact for assigned bank / NBFC clients, coordinating case allocation, status updates and escalations with internal teams.', 'Receive and allocate client cases\nShare daily status and TAT updates with clients\nCoordinate with operations and field teams to close pending cases\nHandle client queries and escalations\nPrepare client MIS and billing inputs', 'Graduate; experience with BFSI clients preferred', 'Client communication (English, Hindi, regional), MS Excel, follow-up, problem solving'],
+  ['Back Office', 'Operations', 'MIS Executive', 'Junior', 1, 3, 'Prepares accurate daily, weekly and monthly MIS on cases, TAT, productivity and billing for management and clients.', 'Consolidate data from trackers and systems\nPrepare daily TAT and productivity reports\nBuild client-wise and zone-wise MIS\nReconcile case counts for billing\nAutomate repetitive reports', 'Graduate (Commerce / Science preferred)', 'Advanced MS Excel (pivots, lookups), Google Sheets, data accuracy'],
+  ['Back Office', 'Operations', 'Data Entry Operator', 'Entry', 0, 2, 'Enters and verifies case data in internal and client systems accurately within timelines.', 'Enter case and document details\nVerify entries against source documents\nFlag discrepancies to the team leader\nMaintain productivity and accuracy targets', '12th pass / Graduate', 'Typing speed 30+ wpm, accuracy, basic computer skills'],
+  ['Operations', 'Operations', 'Field Verification Executive', 'Entry', 0, 3, 'Conducts residence, office and business verifications in the assigned territory and submits accurate reports within TAT.', 'Visit addresses assigned for verification\nCollect information and photographs as per checklist\nSubmit reports on the mobile app within TAT\nMaintain integrity and confidentiality of information\nCoordinate with the back office for re-visits', '12th pass / Graduate; own two-wheeler and smartphone', 'Local area knowledge, communication, honesty, punctuality'],
+  ['Risk Operations', 'Operations', 'Tele-verification Executive', 'Entry', 0, 2, 'Verifies applicant and reference details over the phone as per client checklists.', 'Make verification calls as per script\nRecord responses accurately in the system\nFlag suspicious cases\nMeet daily call and quality targets', '12th pass / Graduate', 'Clear communication in English, Hindi and a regional language, listening skills'],
+  ['Operations', 'Operations', 'Quality Analyst', 'Mid', 2, 5, 'Audits completed cases and reports to ensure accuracy, compliance with client checklists and fraud control.', 'Audit a sample of cases daily\nIdentify errors and root causes\nGive feedback and training to executives\nTrack quality scores and report trends\nSupport client audits', 'Graduate', 'Attention to detail, process knowledge, MS Excel, report writing'],
+  ['Operations', 'Operations', 'Team Leader – Operations', 'Lead / Manager', 3, 6, 'Leads a team of executives to deliver cases within TAT and quality targets.', 'Allocate work and monitor daily productivity\nTrack TAT and clear pendencies\nCoach and review team members\nHandle escalations from clients and branches\nShare daily team MIS', 'Graduate', 'People management, planning, MS Excel, client handling'],
+  ['Sales', 'Sales', 'Relationship Manager', 'Mid', 2, 6, 'Builds and grows relationships with banks, NBFCs and corporates for Crux services.', 'Acquire new client mandates\nGrow business from existing clients\nCoordinate onboarding and service delivery\nNegotiate commercials within approved limits\nTrack collections and receivables', 'Graduate; MBA preferred', 'BFSI network, negotiation, presentation, follow-up'],
+  ['Risk Operations', 'Operations', 'Collection Executive', 'Junior', 0, 3, 'Follows up on overdue accounts through calls and field visits in line with regulations and client policy.', 'Contact customers for overdue payments\nVisit customers where required\nRecord commitments and collections accurately\nFollow the fair practices code\nSubmit daily collection reports', '12th pass / Graduate; two-wheeler preferred', 'Communication, negotiation, local language, persistence']
 ];

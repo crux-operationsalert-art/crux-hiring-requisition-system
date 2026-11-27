@@ -108,7 +108,10 @@ const Session = { getActiveUser: () => ({ getEmail: () => state.activeUser === u
 const ScriptApp = { getProjectTriggers: () => state.triggers, deleteTrigger: t => { state.triggers = state.triggers.filter(x => x !== t); }, getScriptId: () => 'SCRIPT1',
   getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }),
   newTrigger: fn => { const t = { fn: fn, getHandlerFunction: () => fn, getUniqueId: () => 'T1' }; const c = { timeBased: () => c, everyDays: () => c, everyHours: () => c, atHour: () => c, inTimezone: () => c, create: () => { state.triggers.push(t); return t; } }; return c; } };
-const UrlFetchApp = { fetch: url => { const tok = decodeURIComponent(url.split('id_token=')[1]);
+const UrlFetchApp = { fetch: (url, opt) => { if (/generativelanguage/.test(url)) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt }]);
+    const out = { role_summary: 'Handles back-office processing for verification cases.', responsibilities: '• Process files\n• Update MIS', qualifications: 'Graduate', min_experience: '1', essential_skills: 'MS Excel', bogus_field: '=HACK()' };
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] }) }; }
+  const tok = decodeURIComponent(url.split('id_token=')[1]);
   try { const claims = JSON.parse(Buffer.from(tok.split('.')[1], 'base64url').toString()); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(claims) }; }
   catch (e) { return { getResponseCode: () => 400, getContentText: () => '{}' }; } } };
 const GmailApp = { getAliases: () => [], createDraft: (to, subject, body, opts) => ({ send: () => { if (state.mailFail) throw new Error('Service invoked too many times: email'); const id = nid('M'); state.mails.push({ to, subject, body, opts }); return { getId: () => id, getThread: () => ({ getId: () => 'TH' + id }) }; } }) };

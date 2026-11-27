@@ -39,6 +39,10 @@ Replace the email/Word requisition process (HR-FRM-TA-001) with a Google Apps Sc
 | D22 | **TAT matrix** (Admin-editable, by stage × priority, Sundays excluded) with due dates, hourly due-soon / breach / repeat-escalation emails, time-to-fill targets, TAT reports. | Management 27-Nov |
 | D23 | Code published on public GitHub; installs/updates via Apps Script API (`installer/`). No secrets in the repo (client ID lives in Script Properties). | Management 27-Nov |
 | D24 | Google Sign-In via a GitHub Pages relay page pinned to the app's exact sandbox origin + server-issued one-time nonce (Google now rejects `googleusercontent.com` origins). | Found during live deployment 27-Nov |
+| D25 | Head office is Mumbai (not Pune). Signup button renamed "Crux – Internal" (all Crux employees, not only branch managers). Company track pre-selected for internal users. | Management 27-Nov |
+| D26 | All emails sent as Crux India HR with Reply-To hr@cruxindia.co.in; sent *from* hr@ once that address is verified as a Gmail "Send mail as" alias on the deploying account. Requester copied on every update except internal-only notes. | Management 27-Nov |
+| D27 | Gemini (gemini-flash-latest) drafts JDs on request, per-user daily limit 25. API key kept only in Script Properties (GEMINI_API_KEY), sent as a header, never to the browser or GitHub. Drafts are always reviewed by a person before use. | Management 27-Nov |
+| D28 | UI redesign in Crux brand colours with logo, company details footer, Help page with escalation matrix (L1 HR, L2 Ops Admin, L3 to be configured), TAT matrix and approval routes. 10 new JDs (Back Office Executive, Client Coordinator, MIS, Data Entry, Field/Tele-verification, QA, Team Leader Ops, Relationship Manager, Collection Executive). | Management 27-Nov |
 | D14 | Statutory cost auto-estimate uses Admin-editable rates (PF 12% on basic capped ₹15,000, ESIC 3.25% if gross ≤ ₹21,000, gratuity 4.81% of basic, basic = 50% of gross). Labelled "estimate". | Brief §14; rates change. |
 
 ## 5. Platform limitations (Google)

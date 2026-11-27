@@ -1,11 +1,11 @@
 /**
  * AdminService.gs — settings, users & roles, master data, approval routing, undertaking templates, audit.
  */
-const BOOL_KEYS_ = ['HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE'];
+const BOOL_KEYS_ = ['HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE', 'EMAIL_ALWAYS_REQUESTER', 'AI_ENABLED', 'TAT_EXCLUDE_SUNDAY'];
 const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_APPROVER', 'EMAIL_GLOBAL_CC', 'EMAIL_FROM_ALIAS'];
-const NUM_KEYS_ = ['REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
+const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
   'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT'];
-const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC'];
+const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC', 'COMPANY_ADDRESS', 'COMPANY_PHONE'];
 const HIDDEN_KEYS_ = /^(EMAIL_TPL_|UND_TEMPLATE_)/;
 
 function settingsGet_(ctx) {
@@ -115,6 +115,8 @@ function lookupsPublic_(ctx) {
   lookups_().forEach(r => { if (r.category === 'ROUTING') return; (g[r.category] = g[r.category] || []).push({ value: r.value, label: r.label, parent: r.parent }); });
   g.GRADE_SLAB_RATES = rateList_(ctx, false).map(r => ({ grade_slab: r.grade_slab, ba_code: r.ba_code, fee: r.fee, tax_pct: r.tax_pct, tax_name: r.tax_name, rate_id: r.rate_id, version: r.version }));
   g.HR_USERS = !isStaff_(ctx) ? [] : readAll_('Users').filter(u => /HR|ADMIN/.test(effectiveRoles_(u, '').join(','))).map(u => ({ value: String(u.email).toLowerCase(), label: u.name }));
+  g.COMPANY = companyInfo_();
+  g.AI = settingBool_('AI_ENABLED') && !!props_().getProperty('GEMINI_API_KEY');
   g.STAT = { basic: num_(setting_('STAT_BASIC_PCT', 50)), pf: num_(setting_('STAT_PF_PCT', 12)), pfCap: num_(setting_('STAT_PF_WAGE_CAP', 15000)),
     esic: num_(setting_('STAT_ESIC_PCT', 3.25)), esicLimit: num_(setting_('STAT_ESIC_LIMIT', 21000)), gratuity: num_(setting_('STAT_GRATUITY_PCT', 4.81)) };
   return g;
@@ -172,4 +174,12 @@ function auditList_(ctx, f) {
   return readAll_('Activity_Log').filter(l => (!f.req_id || l.req_id === f.req_id) && (!f.action || l.action === f.action) &&
       (!q || [l.actor_email, l.action, l.entity_id, l.field, l.new_value, l.details].join(' ').toLowerCase().indexOf(q) >= 0))
     .slice(-500).reverse().map(l => { const o = {}; SCHEMA.Activity_Log.forEach(k => o[k] = String(l[k]).slice(0, 300)); return o; });
+}
+
+/** Public company details for header, footer, Help page and emails. */
+function companyInfo_() {
+  const o = {};
+  ['COMPANY_NAME', 'COMPANY_TAGLINE', 'COMPANY_HO', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_WEBSITE', 'LOGO_URL', 'LOGO_WHITE_URL', 'HR_EMAIL']
+    .forEach(k => o[k.replace('COMPANY_', '').toLowerCase()] = setting_(k));
+  return o;
 }

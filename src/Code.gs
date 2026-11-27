@@ -10,7 +10,8 @@ function doGet(e) {
   let cid = '', ready = false;
   try { ready = !!props_().getProperty('ACTIVE_SS_ID'); cid = ready ? clientId_() : (props_().getProperty('GIS_CLIENT_ID') || ''); } catch (err) { console.error(err); }
   const t = HtmlService.createTemplateFromFile('Index');
-  t.boot = JSON.stringify({ clientId: cid, appName: APP.NAME, ready: ready, page: str_(p.page, 20), id: str_(p.id, 40), t: str_(p.t, 80) }).replace(/</g, '\\u003c');
+  let co = {}; try { co = ready ? companyInfo_() : {}; } catch (err) { co = {}; }
+  t.boot = JSON.stringify({ clientId: cid, appName: APP.NAME, ready: ready, page: str_(p.page, 20), id: str_(p.id, 40), t: str_(p.t, 80), company: co }).replace(/</g, '\\u003c');
   return t.evaluate().setTitle(APP.NAME).addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }
@@ -23,6 +24,7 @@ function include(name) {
 /** Method table. w = writes data (blocked for non-admins in MAINTENANCE mode). */
 const API_ = {
   'auth.start': { pub: true, fn: () => authStart_() },
+  'ai.jd': { fn: (ctx, a) => aiJd_(ctx, a) },
   'auth.signIn': { pub: true, fn: a => authSignIn_(a.idToken) },
   'me.get': { fn: ctx => ({ me: meView_(ctx), lookups: lookupsPublic_(ctx), queue: myQueue_(ctx), warnings: has_(ctx, 'ADMIN') ? setupWarnings_() : [],
     tracks: TRACK_LABEL, statuses: ST_LABEL, reports: isStaff_(ctx) || has_(ctx, 'FINANCE') ? REPORTS_ : {}, emailEvents: Object.keys(EMAIL_EVENTS) }) },
@@ -161,11 +163,7 @@ function setup() {
     const have = readAll_('Settings').map(s => s.key);
     DEFAULT_SETTINGS.forEach(s => { if (have.indexOf(s[0]) < 0) append_('Settings', { key: s[0], value: s[1], description: s[2], updated_by: 'setup', updated_at: now_() }); });
     if (have.indexOf('MAINTENANCE') < 0) append_('Settings', { key: 'MAINTENANCE', value: 'FALSE', description: 'Maintenance / legacy mode (blocks requester writes)', updated_by: 'setup', updated_at: now_() });
-    if (!readAll_('Lookup_Master').length) appendMany_('Lookup_Master', LOOKUP_SEED.map(r => ({ category: r[0], value: r[1], label: r[2], parent: r[3], extra: r[4], sort: r[5], active: r[6] })));
-    if (!readAll_('JD_Library').length) appendMany_('JD_Library', JD_SEED.map(j => ({ jd_id: 'JD-ST' + ('0' + (JD_SEED.indexOf(j) + 1)).slice(-2), version: 1, is_current: 'TRUE',
-      status: 'DRAFT', title: j[2] + ' (generic starter)', department: j[0], job_family: j[1], designation: j[2], seniority: j[3], exp_min: j[4], exp_max: j[5],
-      role_summary: j[6], responsibilities: j[7], qualifications: j[8], min_experience: j[4] + ' years', pref_experience: j[5] + ' years', essential_skills: j[9],
-      source: 'STARTER', created_by: 'setup', created_at: now_(), notes: 'Generic starter template – NOT a company-approved JD. Review and approve before use.' })));
+    upgradeSeeds_();
     emails_(setting_('ADMIN_EMAILS')).forEach(e => {
       if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))
         append_('Users', { user_id: '', email: e, name: e, roles: 'REQUESTER,ADMIN', status: 'ACTIVE', profile_complete: 'FALSE', created_at: now_(), notes: 'Bootstrap admin (setup)' });
@@ -211,4 +209,22 @@ function updateFromGitHub() {
   if (res.getResponseCode() !== 200) throw new Error('Update failed: ' + res.getContentText().slice(0, 500));
   console.log('Updated ' + files.length + ' files from ' + repo + '. Reload the editor, run setup(), then redeploy a new version.');
   return files.length;
+}
+
+/** Adds new default master data to an existing database without touching what Admin has edited. */
+function upgradeSeeds_() {
+  const rows = readAll_('Lookup_Master'), have = {};
+  rows.forEach(r => have[r.category + '|' + r.value + '|' + (r.parent || '')] = 1);
+  const oldHo = rows.find(r => r.category === 'LOCATION' && r.value === 'Pune – HO');
+  if (oldHo && !have['LOCATION|Mumbai – HO|']) { writeRow_('Lookup_Master', oldHo, { value: 'Mumbai – HO', label: 'Mumbai – HO' }); have['LOCATION|Mumbai – HO|'] = 1; audit_(null, 'LOOKUP_CHANGE', 'Lookup_Master', 'LOCATION', '', 'value', 'Pune – HO', 'Mumbai – HO', 'Head office is Mumbai'); }
+  const hasCat = c => rows.some(x => x.category === c);
+  const add = LOOKUP_SEED.filter(r => !have[r[0] + '|' + r[1] + '|' + (r[3] || '')] && !(['ESCALATION', 'TAT', 'TAT_FILL'].indexOf(r[0]) >= 0 && hasCat(r[0])));
+  if (add.length) appendMany_('Lookup_Master', add.map(r => ({ category: r[0], value: r[1], label: r[2], parent: r[3], extra: r[4], sort: r[5], active: r[6] })));
+  const jds = readAll_('JD_Library').map(j => String(j.designation).toLowerCase());
+  const newJds = JD_SEED.map((j, i) => ({ j: j, i: i })).filter(x => jds.indexOf(x.j[2].toLowerCase()) < 0);
+  if (newJds.length) appendMany_('JD_Library', newJds.map(x => { const j = x.j; return { jd_id: 'JD-ST' + ('0' + (x.i + 1)).slice(-2), version: 1, is_current: 'TRUE',
+    status: 'DRAFT', title: j[2] + ' (generic starter)', department: j[0], job_family: j[1], designation: j[2], seniority: j[3], exp_min: j[4], exp_max: j[5],
+    role_summary: j[6], responsibilities: j[7], qualifications: j[8], min_experience: j[4] + ' years', pref_experience: j[5] + ' years', essential_skills: j[9],
+    source: 'STARTER', created_by: 'setup', created_at: now_(), notes: 'Generic starter template – NOT a company-approved JD. Review and approve before use.' }; }));
+  return { lookups: add.length, jds: newJds.length };
 }

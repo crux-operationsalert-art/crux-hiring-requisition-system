@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, runDailyJobs, runHourlyJobs, readAll_, DB_, API_, findById_, settings_, writeRow_ };';
 const quietConsole = { log: () => { }, error: () => { }, warn: () => { } };
@@ -63,7 +63,7 @@ call(ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'BA Partn
 ok('   BA partner profile saved with location details', rows('Users').find(u => u.email === 'ba.partner@gmail.com').ba_location === 'Nagpur Unit 2');
 const bm = login('branch.pune@cruxindia.co.in', 'Pune BM');
 call(bm, 'me.saveProfile', { profile: { user_type: 'CRUX_BM', name: 'Pune BM', mobile: '9822012345', city: 'Pune', state: 'Maharashtra', employee_code: 'CRX101', designation: 'Branch Manager', department: 'Operations', location: 'Pune – HO', zone: 'West' } });
-ok('2. Company account signs up as Crux – Branch Manager', call(bm, 'me.get').me.user_type === 'CRUX_BM');
+ok('2. Company account signs up as Crux – Internal', call(bm, 'me.get').me.user_type === 'CRUX_BM');
 
 // 3–7 company flow
 const draftData = { track: 'COMPANY', request_type: 'New position', designation: 'Operations Executive', positions: 2, department: 'Operations', location: 'Pune – HO', zone: 'West',
@@ -236,7 +236,7 @@ ok('24. No duplicate requisition IDs (even after counter loss)', new Set(all).si
 const rep = ['dept', 'designation', 'monthly', 'pending', 'ageing', 'filled', 'recruiter', 'ba_recovery', 'ba_assist', 'ba_fee', 'closure'].map(n => call(hr, 'report.get', { name: n }));
 ok('    All 11 reports run', rep.every(x => Array.isArray(x.rows)) && rep.find(x => /fee revenue/.test(x.title)).rows[0][3] === 15000 * 2, JSON.stringify(rep.find(x => /fee revenue/.test(x.title)).rows));
 ok('    Dashboard role scoping (requester sees own only)', call(ba, 'report.dashboard', {}).cards[0].value === 2 && call(hr, 'report.dashboard', {}).cards[0].value > 10);
-ok('    JD library: 8 starters, new version keeps master separate', (() => { const l = call(hr, 'jd.list', {}); const j = call(hr, 'jd.save', { jd: Object.assign({}, l[0], { role_summary: 'v2 text', status: 'APPROVED' }) }); return l.length === 8 && j.version == 2 && call(hr, 'req.get', { id: companyId }).jd_snapshot.role_summary === 'Process cases'; })());
+ok('    JD library: 18 starters, new version keeps master separate', (() => { const l = call(hr, 'jd.list', {}); const j = call(hr, 'jd.save', { jd: Object.assign({}, l[0], { role_summary: 'v2 text', status: 'APPROVED' }) }); return l.length >= 18 && j.version == 2 && call(hr, 'req.get', { id: companyId }).jd_snapshot.role_summary === 'Process cases'; })());
 
 // 20–21 migration
 const destFolder = M.globals.DriveApp.getRootFolder().createFolder('HR Drive Target');
@@ -265,6 +265,17 @@ S.triggers.push({ getUniqueId: () => 'T1', getHandlerFunction: () => 'runDailyJo
 const dj = X.runDailyJobs({ triggerUid: 'T1' });
 ok('    Daily jobs run from trigger (backup created)', !!dj.backup);
 ok('    Audit log captured approvals, rate and setting changes', ['APPROVAL', 'RATE_CHANGE', 'SETTING_CHANGE', 'UNDERTAKING_ACCEPTED', 'STATUS_CHANGE'].every(a => rows('Activity_Log').some(l => l.action === a)));
+
+// ---- v1.2: Mumbai HO, HR sender, AI JD drafting ----
+ok('v1.2 Head office is Mumbai; Back Office Executive and Client Coordinator JDs present', rows('Lookup_Master').some(l => l.category === 'LOCATION' && l.value === 'Mumbai – HO') && !rows('Lookup_Master').some(l => l.value === 'Pune – HO') && ['Back Office Executive', 'Client Coordinator'].every(d => call(hr, 'jd.list', {}).some(j => j.designation === d)));
+ok('v1.2 Escalation matrix seeded (3 levels) and exposed to the UI', rows('Lookup_Master').filter(l => l.category === 'ESCALATION').length >= 3 && call(bm, 'me.get').lookups.COMPANY.ho === 'Mumbai (Head Office)');
+ok('v1.2 Every email carries Reply-To hr@cruxindia.co.in and sender name Crux India HR', S.mails.length > 0 && S.mails.every(m => m.opts && m.opts.replyTo === 'hr@cruxindia.co.in' && /Crux India HR/.test(m.opts.name || '')), JSON.stringify(S.mails[0] && S.mails[0].opts));
+ok('v1.2 AI JD refuses when no API key is configured', (() => { try { call(bm, 'ai.jd', { designation: 'Back Office Executive' }); return false; } catch (e) { return /not configured|API key/i.test(e.message); } })());
+S.props.GEMINI_API_KEY = 'TEST-KEY-123';
+const aiOut = call(bm, 'ai.jd', { designation: 'Back Office Executive', department: 'Back Office' });
+ok('v1.2 AI JD returns sanitised known fields only, key sent as header not in URL', aiOut.role_summary && !aiOut.bogus_field && S.aiCalls.length === 1 && !/TEST-KEY/.test(S.aiCalls[0].url) && JSON.stringify(S.aiCalls[0].opt.headers).indexOf('TEST-KEY-123') >= 0);
+ok('v1.2 API key never appears in lookups/boot data sent to browser', JSON.stringify(call(bm, 'me.get').lookups).indexOf('TEST-KEY') < 0 && JSON.stringify(X.settings_()).indexOf('TEST-KEY') < 0);
+ok('v1.2 AI drafting is audited', rows('Activity_Log').some(l => l.action === 'AI_JD_DRAFT'));
 
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

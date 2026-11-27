@@ -158,7 +158,7 @@ function convPost_(ctx, id, text, internal) {
   convAdd_(ctx, r, 'COMMENT', text, internal ? 'INTERNAL' : 'ALL');
   audit_(ctx, 'COMMENT', 'Conversation', id, id, '', '', '', (internal ? '[internal] ' : '') + text.slice(0, 200));
   const to = participants_(r, internal).filter(e => e !== ctx.email).join(',');
-  notify_('COMMENT', r, { to: to, author: ctx.user.name + ' (' + roleLabel_(ctx, r) + ')', comments: (internal ? '[Internal note] ' : '') + text });
+  notify_('COMMENT', r, { to: to, internal: internal, excludeEmail: ctx.email, author: ctx.user.name + ' (' + roleLabel_(ctx, r) + ')', comments: (internal ? '[Internal note] ' : '') + text });
   return convList_(ctx, r);
 }
 
