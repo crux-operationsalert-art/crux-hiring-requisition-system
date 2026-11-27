@@ -24,7 +24,7 @@ function setupWarnings_() {
   if (!settingBool_('HR_EMAIL_CONFIRMED')) w.push('HR email not confirmed. Supplied: hr@cruxinida.co.in (latest) vs HR@crusindia.co.in (old form). Both differ from the company domain cruxindia.co.in – confirm the correct mailbox, update HR_EMAIL, then set HR_EMAIL_CONFIRMED=TRUE. Outbound email stays off until then.');
   if (hr && !staffEligible_(hr, hr.split('@')[1])) w.push('HR_EMAIL domain is not in STAFF_DOMAINS, so that account will not receive the HR role.');
   if (!emails_(setting_('FINANCE_EMAILS')).length) w.push('FINANCE_EMAILS is empty – company-hiring requests will wait at Finance with no approver.');
-  if (!lookups_('ROUTING').length) w.push('No Department Head routing configured – all requests go to ESCALATION_APPROVER.');
+  if (!lookups_('ROUTING').length) w.push('No Department Heads set yet – requests go to each requester\'s reporting manager (Admin → Approvers to set them).');
   if (!readAll_('BA_Rate_Card').some(r => bool_(r.active))) w.push('BA rate card is empty – BA hiring-assistance requests cannot be submitted.');
   if (!clientId_()) w.push('GIS_CLIENT_ID missing – Google sign-in will not work.');
   if (!settingBool_('EMAIL_ENABLED')) w.push('Outbound email is OFF (EMAIL_ENABLED=FALSE). Notifications are logged as HELD and can be retried later.');

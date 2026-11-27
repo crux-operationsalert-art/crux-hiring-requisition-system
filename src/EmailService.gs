@@ -120,7 +120,7 @@ function tailRows_(name, n) {
 
 /** Send through the hr@ mail relay (installer/mail-relay.gs). The relay trusts this app's Google identity (same Workspace domain). */
 function relaySend_(p, opts) {
-  const url = setting_('MAIL_RELAY_URL'); if (!url) return null;
+  const url = setting_('MAIL_RELAY_URL') || props_().getProperty('MAIL_RELAY_URL') || ''; if (!url) return null;
   const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
     headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
     payload: JSON.stringify({ secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: p.to.join(','), cc: (p.cc || []).join(','), subject: p.subject, html: p.html, plain: p.plain, name: opts.name }) });
