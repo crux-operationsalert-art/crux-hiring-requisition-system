@@ -11,7 +11,7 @@ const api = (tok, m, a) => { X.DB_.cache = {}; X.DB_.ss = null; return X.api(tok
 const call = (tok, m, a) => { const r = JSON.parse(api(tok, m, a)); if (!r.ok) throw new Error(m + ': ' + r.error); return r.data; };
 let n = 500; const T = {};
 function login(key, email, name) {
-  const c = { aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: String(++n), email: email, name: name };
+  const c = { aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: String(++n), email: email, name: name, nonce: call('', 'auth.start').nonce };
   T[key] = call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify(c)).toString('base64url') + '.s' }).token;
 }
 S.props.GIS_CLIENT_ID = CID; X.setup();

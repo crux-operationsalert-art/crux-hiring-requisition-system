@@ -21,7 +21,11 @@ Do this signed in as **operations.alert@cruxindia.co.in** (initial technical adm
 
 ## 4. Deploy the web app
 1. **Deploy → New deployment → Web app**: Execute as **Me**; Who has access **Anyone with Google account**. Copy the `/exec` URL.
-2. Open the URL. If the Google button shows an "origin not allowed" error, open browser DevTools → Console: it prints the origin (`https://n-…-0lu-script.googleusercontent.com`). Add that exact origin under the OAuth client's **Authorised JavaScript origins**, save, wait ~5 minutes, reload.
+2. Sign-in uses a relay page on GitHub Pages (`docs/login.html`) because Google no longer accepts the Apps Script sandbox domain (`*.googleusercontent.com`) as a Sign-In origin. One-time setup:
+   - OAuth client → Authorised JavaScript origins: `https://crux-operationsalert-art.github.io`.
+   - Repo Settings → Pages → deploy from branch `main`, folder `/docs`.
+   - In `docs/login.html` set `CLIENT_ID` and add the web app's sandbox origin to `ALLOWED_ORIGINS` (find it: open the app, DevTools → the iframe `src` host `https://n-…-0lu-script.googleusercontent.com`). A new deployment owner (e.g. the HR account) gets a different origin – add it there.
+   - The server only accepts ID tokens whose one-time nonce it issued (10-minute validity).
 3. Sign in as operations.alert@ → complete the profile (choose "Crux – Branch Manager") → you are Admin.
 
 ## 5. Admin configuration (Admin → Settings / Master data / Rate card)

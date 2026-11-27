@@ -22,6 +22,7 @@ function include(name) {
 
 /** Method table. w = writes data (blocked for non-admins in MAINTENANCE mode). */
 const API_ = {
+  'auth.start': { pub: true, fn: () => authStart_() },
   'auth.signIn': { pub: true, fn: a => authSignIn_(a.idToken) },
   'me.get': { fn: ctx => ({ me: meView_(ctx), lookups: lookupsPublic_(ctx), queue: myQueue_(ctx), warnings: has_(ctx, 'ADMIN') ? setupWarnings_() : [],
     tracks: TRACK_LABEL, statuses: ST_LABEL, reports: isStaff_(ctx) || has_(ctx, 'FINANCE') ? REPORTS_ : {}, emailEvents: Object.keys(EMAIL_EVENTS) }) },

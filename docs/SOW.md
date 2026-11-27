@@ -38,10 +38,11 @@ Replace the email/Word requisition process (HR-FRM-TA-001) with a Google Apps Sc
 | D21 | **Conversation chain** per requisition: comments (emailed to all participants), internal HR/Finance notes, decisions, system events and every email sent. | Management 27-Nov |
 | D22 | **TAT matrix** (Admin-editable, by stage × priority, Sundays excluded) with due dates, hourly due-soon / breach / repeat-escalation emails, time-to-fill targets, TAT reports. | Management 27-Nov |
 | D23 | Code published on public GitHub; installs/updates via Apps Script API (`installer/`). No secrets in the repo (client ID lives in Script Properties). | Management 27-Nov |
+| D24 | Google Sign-In via a GitHub Pages relay page pinned to the app's exact sandbox origin + server-issued one-time nonce (Google now rejects `googleusercontent.com` origins). | Found during live deployment 27-Nov |
 | D14 | Statutory cost auto-estimate uses Admin-editable rates (PF 12% on basic capped ₹15,000, ESIC 3.25% if gross ≤ ₹21,000, gratuity 4.81% of basic, basic = 50% of gross). Labelled "estimate". | Brief §14; rates change. |
 
 ## 5. Platform limitations (Google)
-1. GIS needs the web app's sandbox origin (`https://n-…-script.googleusercontent.com`) added to the OAuth client — one-time setup step.
+1. Google rejects the Apps Script sandbox origin for Sign-In → relay page on GitHub Pages (see D24).
 2. Quotas: email recipients/day ≈100 (consumer) / 1,500 (Workspace); 6-min execution per call (migration runs in resumable batches); trigger runtime 90 min/day consumer.
 3. Uploads via the web app capped at 10 MB/file by design.
 4. Drive ownership transfer by script works only inside the same Workspace domain; otherwise manual acceptance or a Shared Drive.

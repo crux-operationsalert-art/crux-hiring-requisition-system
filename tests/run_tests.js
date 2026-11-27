@@ -20,7 +20,8 @@ function callErr(tok, m, a) { try { call(tok, m, a); return null; } catch (e) { 
 const CID = 'test-client.apps.googleusercontent.com';
 let subN = 100;
 function login(email, name, hd) {
-  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: String(++subN), email: email, name: name || email.split('@')[0], hd: hd };
+  const nonce = call('', 'auth.start').nonce;
+  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: String(++subN), email: email, name: name || email.split('@')[0], hd: hd, nonce: nonce };
   const tok = 'h.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.s';
   return call('', 'auth.signIn', { idToken: tok }).token;
 }
@@ -149,7 +150,10 @@ ok('    Finance can view BA request (info) but has no approval action', (() => {
 ok('    Requester cannot change settings / roles', /Only Admin|permission/i.test(callErr(bm, 'admin.settingSave', { key: 'ADMIN_EMAILS', value: 'branch.pune@cruxindia.co.in' }) || '') && /permission/i.test(callErr(bm, 'admin.userUpdate', { key: 'x', patch: { roles: ['ADMIN'] } }) || ''));
 ok('    Admin role cannot go to non-staff domain', /can only be given/.test(callErr(admin, 'admin.userUpdate', { key: 'someone@gmail.com', patch: { roles: ['ADMIN'] } }) || ''));
 ok('    No session → rejected', /sign in/i.test(callErr('', 'req.listMine') || '') && /sign in|expired/i.test(callErr('forged-token', 'req.listMine') || ''));
-ok('    Forged ID token for other audience rejected', /different application/.test((() => { try { call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify({ aud: 'x', iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: '1', email: 'a@b.com' })).toString('base64url') + '.s' }); } catch (e) { return e.message; } })()));
+ok('    Forged ID token for other audience rejected', /different application/.test((() => { try { call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify({ aud: 'x', iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: '1', email: 'a@b.com', nonce: call('', 'auth.start').nonce })).toString('base64url') + '.s' }); } catch (e) { return e.message; } })()));
+ok('    Token without app-issued nonce rejected; nonce is single-use', (() => { const n = call('', 'auth.start').nonce, mk = x => 'h.' + Buffer.from(JSON.stringify(Object.assign({ aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: '77', email: 'x@gmail.com' }, x))).toString('base64url') + '.s';
+  const noNonce = /not started from this app/.test(callErr('', 'auth.signIn', { idToken: mk({}) }) || ''); call('', 'auth.signIn', { idToken: mk({ nonce: n }) });
+  return noNonce && /not started from this app/.test(callErr('', 'auth.signIn', { idToken: mk({ nonce: n }) }) || ''); })());
 ok('    Only exported entry points are public', Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k) && !M.globals[k] && ['console', 'Buffer', 'URL'].indexOf(k) < 0).sort().join(',') === 'api,doGet,include,runDailyJobs,runHourlyJobs,setup,updateFromGitHub',
   Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k)).join(','));
 

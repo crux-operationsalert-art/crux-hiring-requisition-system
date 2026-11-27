@@ -18,6 +18,9 @@ function verifyIdToken_(idToken) {
   if (['accounts.google.com', 'https://accounts.google.com'].indexOf(c.iss) < 0) throw new Error('Untrusted token issuer.');
   if (Number(c.exp) * 1000 < Date.now()) throw new Error('Sign-in expired. Please sign in again.');
   if (String(c.email_verified) !== 'true') throw new Error('Your Google account email is not verified.');
+  const cache = CacheService.getScriptCache();
+  if (!c.nonce || !/^[a-f0-9]{32,64}$/.test(c.nonce) || !cache.get('N:' + c.nonce)) throw new Error('Sign-in request expired or was not started from this app. Please try again.');
+  cache.remove('N:' + c.nonce); // one-time use
   return { sub: String(c.sub), email: String(c.email).toLowerCase(), name: c.name || c.email, picture: c.picture || '', hd: c.hd || '' };
 }
 
@@ -46,6 +49,13 @@ function effectiveRoles_(user, hd) {
   set.REQUESTER = 1;
   const eligible = staffEligible_(user.email, hd);
   return Object.keys(set).filter(r => r === 'REQUESTER' || (PRIVILEGED.indexOf(r) >= 0 && eligible));
+}
+
+/** Public: start a sign-in – issues a one-time nonce (10 min) that must come back inside the Google ID token. */
+function authStart_() {
+  const n = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  CacheService.getScriptCache().put('N:' + n, '1', 600);
+  return { nonce: n, loginUrl: setting_('LOGIN_PAGE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/login.html') };
 }
 
 /** Public: exchange a Google ID token for a server session. */

@@ -134,6 +134,7 @@ var DEFAULT_SETTINGS = [
   ['STAFF_DOMAINS', 'cruxindia.co.in', 'Only these email domains may hold HR/Finance/Admin roles'],
   ['STAFF_REQUIRE_HD', 'FALSE', 'TRUE if cruxindia.co.in is Google Workspace: staff tokens must carry hd claim'],
   ['GIS_CLIENT_ID', '', 'OAuth 2.0 Web client ID for Google Sign-In (also kept in Script Properties)'],
+  ['LOGIN_PAGE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/login.html', 'Sign-in relay page (GitHub Pages). Its ALLOWED_ORIGINS must list this app\'s sandbox origin'],
   ['APP_URL', '', 'Deployed web app /exec URL (used in email links)'],
   ['EMAIL_FROM_ALIAS', '', 'Optional verified Gmail send-as alias'],
   ['EMAIL_SENDER_NAME', 'Crux India HR Requisitions', 'Display name on outbound mail'],

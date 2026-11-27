@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in – Crux India Hiring Requisitions</title>
+<style>body{font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f5f7fb;color:#0f1f3d;text-align:center;padding:60px 16px}
+.c{background:#fff;border:1px solid #dfe6f1;border-radius:12px;max-width:380px;margin:auto;padding:28px}h1{font-size:18px;color:#0b2a5b;margin:0 0 6px}p{color:#5b6b85;font-size:13px}#b{display:inline-block;margin:18px 0}</style>
+<script src="https://accounts.google.com/gsi/client" async defer onload="init()"></script>
+</head>
+<body><div class="c"><h1>Crux India – Hiring Requisitions</h1><p>Sign in with any Google account (Gmail or company).</p><div id="b"></div><p id="m"></p></div>
+<script>
+/* Sign-in relay: Google forbids the Apps Script sandbox domain as a Sign-In origin, so the app opens this page
+   in a popup; it obtains a Google ID token and hands it back ONLY to the pinned app origin(s) below.
+   The app's server then verifies the token (audience, expiry, email verified, one-time nonce). */
+var CLIENT_ID = '373088014163-c2uhs7t34q0mqptlan4ag6mks16hs5ca.apps.googleusercontent.com';
+var ALLOWED_ORIGINS = ['https://n-4xrk4cflles6hdqfvvs2mcv7egtge6kflyjeewy-0lu-script.googleusercontent.com'];
+var q = new URLSearchParams(location.search), origin = q.get('o') || '', nonce = q.get('n') || '';
+function msg(t) { document.getElementById('m').textContent = t; }
+function init() {
+  if (!window.opener || ALLOWED_ORIGINS.indexOf(origin) < 0 || !/^[a-f0-9]{32,64}$/.test(nonce)) { msg('Please open this page from the Hiring Requisition app.'); return; }
+  google.accounts.id.initialize({ client_id: CLIENT_ID, nonce: nonce, auto_select: true, ux_mode: 'popup', cancel_on_tap_outside: false,
+    callback: function (r) { window.opener.postMessage({ type: 'crux-gis', credential: r.credential }, origin); msg('Signed in – returning to the app…'); setTimeout(function () { window.close(); }, 600); } });
+  google.accounts.id.renderButton(document.getElementById('b'), { theme: 'filled_blue', size: 'large', text: 'continue_with', shape: 'pill', width: 280 });
+  google.accounts.id.prompt();
+}
+</script>
+</body>
+</html>

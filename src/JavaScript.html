@@ -82,21 +82,26 @@ const trackShort = t => ({ COMPANY: 'Company', BA_DEPLOY: 'BA deployment', BA_AS
 
 /* ============ boot / auth ============ */
 function signOutLocal() { S.token = ''; S.me = null; try { sessionStorage.removeItem('crux_tok'); } catch (e) { } }
-function waitGis(cb, n) { if (window.google && google.accounts && google.accounts.id) return cb(); if ((n || 0) > 60) return render(h('div', { class: 'login card' }, h('div', { class: 'alert bad' }, 'Google Sign-In could not load. Check your connection or ad-blocker and reload.'))); setTimeout(() => waitGis(cb, (n || 0) + 1), 200); }
-
 function render(node) { const app = $('#app'); app.innerHTML = ''; app.appendChild(node); }
 
+let loginWin = null;
+window.addEventListener('message', e => {
+  if (!/^https:\/\/crux-operationsalert-art\.github\.io$/.test(e.origin) || !e.data || e.data.type !== 'crux-gis' || !e.data.credential) return;
+  try { if (loginWin) loginWin.close(); } catch (x) { }
+  onCredential({ credential: e.data.credential });
+});
+function startSignIn() {
+  loginWin = window.open('', 'crux_login', 'width=460,height=620'); // opened synchronously on the click so it isn't blocked
+  if (!loginWin) return toast('Pop-up blocked – allow pop-ups for this site and click again.', true);
+  try { loginWin.document.write('<p style="font-family:Arial;padding:30px">Opening Google sign-in…</p>'); } catch (x) { }
+  call('auth.start').then(r => { loginWin.location.href = r.loginUrl + '?o=' + encodeURIComponent(location.origin) + '&n=' + r.nonce; })
+    .catch(e => { try { loginWin.close(); } catch (x) { } fail(e); });
+}
 function loginView() {
   render(h('div', { class: 'login card' }, h('div', { class: 'logo' }, 'Crux India'), h('div', { class: 'muted' }, 'Hiring Requisition & Approval System'),
     BOOT.page === 'und' ? h('div', { class: 'alert info', style: 'margin-top:14px' }, 'Sign in with the Google account at which you received the undertaking email.') : null,
-    h('div', { style: 'margin:26px 0;display:flex;justify-content:center' }, h('div', { id: 'gbtn' })),
-    h('div', { class: 'small muted' }, 'Use any Google account (Gmail or company Google Workspace). No separate password is needed.'),
-    !BOOT.clientId ? h('div', { class: 'alert bad', style: 'margin-top:12px' }, 'Google Sign-In is not configured yet (GIS_CLIENT_ID). Admin: see the setup guide.') : null));
-  if (!BOOT.clientId) return;
-  waitGis(() => {
-    google.accounts.id.initialize({ client_id: BOOT.clientId, callback: onCredential, auto_select: true, cancel_on_tap_outside: false, ux_mode: 'popup', use_fedcm_for_prompt: false });
-    google.accounts.id.renderButton($('#gbtn'), { theme: 'filled_blue', size: 'large', text: 'continue_with', shape: 'pill', width: 280 });
-  });
+    h('div', { style: 'margin:26px 0' }, h('button', { class: 'primary', style: 'padding:12px 26px;border-radius:24px;font-size:15px', onclick: startSignIn }, 'Sign in with Google')),
+    h('div', { class: 'small muted' }, 'Use any Google account (Gmail or company Google Workspace). No separate password is needed. A small Google sign-in window will open.')));
 }
 function onCredential(resp) {
   render(h('div', { class: 'boot' }, h('span', { class: 'spin' }), ' Verifying your Google account…'));
@@ -116,7 +121,7 @@ async function refreshMe() {
   const d = await call('me.get');
   S.me = d.me; S.L = d.lookups; S.queue = d.queue; S.meta = { tracks: d.tracks, statuses: d.statuses, reports: d.reports, warnings: d.warnings, emailEvents: d.emailEvents };
 }
-function signOut() { quiet(call('auth.signOut')); signOutLocal(); try { google.accounts.id.disableAutoSelect(); } catch (e) { } loginView(); }
+function signOut() { quiet(call('auth.signOut')); signOutLocal(); loginView(); }
 
 /* ============ shell & routing ============ */
 function navItems() {
