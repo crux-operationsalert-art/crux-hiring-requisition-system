@@ -1,0 +1,823 @@
+<script>
+'use strict';
+/* ============ core ============ */
+const S = { token: '', me: null, L: {}, queue: {}, meta: {}, view: '', params: {}, w: null };
+try { S.token = sessionStorage.getItem('crux_tok') || ''; } catch (e) { /* storage blocked */ }
+const $ = (s, el) => (el || document).querySelector(s);
+
+function h(tag, a, ...kids) {
+  const el = document.createElement(tag);
+  if (a) Object.keys(a).forEach(k => { const v = a[k]; if (v === null || v === undefined || v === false) return;
+    if (k === 'class') el.className = v; else if (k.indexOf('on') === 0) el.addEventListener(k.slice(2), v);
+    else if (k === 'value') el.value = v; else if (k === 'checked') el.checked = !!v; else el.setAttribute(k, v === true ? '' : v); });
+  let list = kids.flat(Infinity).filter(c => c !== null && c !== undefined && c !== false);
+  if (a && a.class === 'kv') list = list.map(c => h('div', {}, c)); // key/value grid: every item is its own cell
+  list.forEach(c => { if (c === null || c === undefined || c === false) return; el.appendChild(c instanceof Node ? c : document.createTextNode(String(c))); });
+  return el;
+}
+function call(method, args) {
+  return new Promise((res, rej) => {
+    google.script.run.withSuccessHandler(s => { const r = JSON.parse(s); if (r.ok) res(r.data); else { if (r.auth && method !== 'auth.signIn') signOutLocal(); rej(new Error(r.error)); } })
+      .withFailureHandler(e => rej(new Error((e && e.message) || 'Network error – please retry.'))).api(S.token, method, args || {});
+  });
+}
+function toast(msg, bad) { const t = h('div', { class: 'toast' + (bad ? ' bad' : '') }, msg); $('#toast-root').appendChild(t); setTimeout(() => t.remove(), bad ? 9000 : 3500); }
+const fail = e => toast(e.message || String(e), true);
+async function act(btn, fn, okMsg) {
+  if (btn) { btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = 'Please wait…'; }
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { fail(e); throw e; }
+  finally { if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = btn.dataset.t; } }
+}
+const quiet = p => p.catch(() => null);
+function modal(title, body, buttons) {
+  const bg = h('div', { class: 'modal-bg' }), close = () => bg.remove();
+  bg.appendChild(h('div', { class: 'modal' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), h('button', { class: 'ghost sm', onclick: close }, '✕')), body,
+    h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, (buttons || []).map(b => h('button', { class: b.cls || '', onclick: e => b.fn(e, close) }, b.label)))));
+  $('#modal-root').appendChild(bg); return close;
+}
+function ask(title, label, opts) {
+  opts = opts || {};
+  return new Promise(res => {
+    const ta = h(opts.input ? 'input' : 'textarea', { placeholder: opts.ph || '', value: opts.value || '' });
+    modal(title, h('div', {}, opts.note ? h('div', { class: 'alert info' }, opts.note) : null, h('label', { class: 'f' }, label), ta), [
+      { label: 'Cancel', fn: (e, c) => { c(); res(null); } },
+      { label: opts.ok || 'OK', cls: opts.cls || 'primary', fn: (e, c) => { const v = ta.value.trim(); if (opts.required !== false && !v) { toast('Required', true); return; } c(); res(v); } }]);
+  });
+}
+const fmtD = s => { if (!s) return ''; const d = new Date(String(s).length === 10 ? s + 'T00:00:00' : s); return isNaN(d) ? s : d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); };
+const fmtDT = s => { if (!s) return ''; const d = new Date(s); return isNaN(d) ? s : d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }); };
+const inr = n => (n === '' || n === null || n === undefined || isNaN(Number(n))) ? '' : '₹ ' + Number(n).toLocaleString('en-IN');
+const num = v => { const n = Number(String(v === undefined || v === null ? '' : v).replace(/[,₹\s]/g, '')); return isFinite(n) ? n : 0; };
+const has = r => S.me && S.me.roles.indexOf(r) >= 0;
+const staff = () => has('HR') || has('ADMIN');
+const L = cat => (S.L[cat] || []).map(x => x.value);
+function download(name, mime, b64) {
+  const bin = atob(b64), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  const a = h('a', { href: URL.createObjectURL(new Blob([arr], { type: mime })), download: name }); document.body.appendChild(a); a.click(); setTimeout(() => a.remove(), 500);
+}
+function fileToPayload(f) {
+  return new Promise((res, rej) => { if (!f) return rej(new Error('Choose a file.')); if (f.size > 10 * 1024 * 1024) return rej(new Error('File exceeds 10 MB.'));
+    const r = new FileReader(); r.onload = () => res({ name: f.name, mimeType: f.type, base64: String(r.result).split(',')[1] }); r.onerror = () => rej(new Error('Could not read file.')); r.readAsDataURL(f); });
+}
+function badge(status, label) {
+  const c = /FILLED|APPROVED|ACCEPTED|SENT|PASS/.test(status) ? 'ok' : /PENDING|RETURNED|ON_HOLD|HELD|DECLINED/.test(status) ? 'warn' : /REJECTED|CANCELLED|FAILED|UNFILLED/.test(status) ? 'bad' : /DRAFT|SKIPPED|SUPERSEDED/.test(status) ? 'grey' : '';
+  return h('span', { class: 'badge ' + c }, label || (S.meta.statuses && S.meta.statuses[status]) || status);
+}
+function table(cols, rows, onClick, empty) {
+  if (!rows || !rows.length) return h('div', { class: 'muted', style: 'padding:14px' }, empty || 'Nothing to show.');
+  return h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c.l)))),
+    h('tbody', {}, rows.map(r => h('tr', { class: onClick ? 'click' : '', onclick: onClick ? () => onClick(r) : null }, cols.map(c => h('td', {}, c.f ? c.f(r) : (r[c.k] === undefined ? '' : r[c.k]))))))));
+}
+const reqCols = [{ l: 'ID', f: r => h('b', {}, r.req_id) }, { l: 'Designation', f: r => [r.designation || '(untitled)', h('div', { class: 'small muted' }, (r.positions || '') + ' × ' + (r.department || ''))] },
+  { l: 'Track', f: r => trackShort(r.track) }, { l: 'Location', k: 'location' }, { l: 'Requester', f: r => [r.requester_name, h('div', { class: 'small muted' }, r.requester_email)] },
+  { l: 'Status', f: r => [badge(r.status, r.status_label), r.days_in_status !== '' ? h('div', { class: 'small muted' }, r.days_in_status + ' d in status') : null] },
+  { l: 'TAT / pending with', f: r => [tatBadge(r), r.pending_with ? h('div', { class: 'small muted' }, r.pending_with) : null] },
+  { l: 'Updated', f: r => fmtD(r.updated_at) }];
+function tatBadge(r) {
+  if (!r.stage_due_at || !r.tat_state) return '';
+  const hrs = Math.round((new Date(r.stage_due_at) - Date.now()) / 36e5);
+  return h('span', { class: 'badge ' + (r.tat_state === 'OVERDUE' ? 'bad' : r.tat_state === 'DUE_SOON' ? 'warn' : 'ok'), title: 'Due ' + fmtDT(r.stage_due_at) }, r.tat_state === 'OVERDUE' ? 'Overdue ' + (-hrs) + ' h' : 'Due in ' + (hrs > 48 ? Math.round(hrs / 24) + ' d' : hrs + ' h'));
+}
+const trackShort = t => ({ COMPANY: 'Company', BA_DEPLOY: 'BA deployment', BA_ASSIST: 'BA assistance' }[t] || '—');
+
+/* ============ boot / auth ============ */
+function signOutLocal() { S.token = ''; S.me = null; try { sessionStorage.removeItem('crux_tok'); } catch (e) { } }
+function waitGis(cb, n) { if (window.google && google.accounts && google.accounts.id) return cb(); if ((n || 0) > 60) return render(h('div', { class: 'login card' }, h('div', { class: 'alert bad' }, 'Google Sign-In could not load. Check your connection or ad-blocker and reload.'))); setTimeout(() => waitGis(cb, (n || 0) + 1), 200); }
+
+function render(node) { const app = $('#app'); app.innerHTML = ''; app.appendChild(node); }
+
+function loginView() {
+  render(h('div', { class: 'login card' }, h('div', { class: 'logo' }, 'Crux India'), h('div', { class: 'muted' }, 'Hiring Requisition & Approval System'),
+    BOOT.page === 'und' ? h('div', { class: 'alert info', style: 'margin-top:14px' }, 'Sign in with the Google account at which you received the undertaking email.') : null,
+    h('div', { style: 'margin:26px 0;display:flex;justify-content:center' }, h('div', { id: 'gbtn' })),
+    h('div', { class: 'small muted' }, 'Use any Google account (Gmail or company Google Workspace). No separate password is needed.'),
+    !BOOT.clientId ? h('div', { class: 'alert bad', style: 'margin-top:12px' }, 'Google Sign-In is not configured yet (GIS_CLIENT_ID). Admin: see the setup guide.') : null));
+  if (!BOOT.clientId) return;
+  waitGis(() => {
+    google.accounts.id.initialize({ client_id: BOOT.clientId, callback: onCredential, auto_select: true, cancel_on_tap_outside: false, ux_mode: 'popup', use_fedcm_for_prompt: false });
+    google.accounts.id.renderButton($('#gbtn'), { theme: 'filled_blue', size: 'large', text: 'continue_with', shape: 'pill', width: 280 });
+  });
+}
+function onCredential(resp) {
+  render(h('div', { class: 'boot' }, h('span', { class: 'spin' }), ' Verifying your Google account…'));
+  call('auth.signIn', { idToken: resp.credential }).then(r => { S.token = r.token; try { sessionStorage.setItem('crux_tok', r.token); } catch (e) { } boot(); })
+    .catch(e => { loginView(); fail(e); });
+}
+async function boot() {
+  if (!BOOT.ready) return render(h('div', { class: 'login card' }, h('h2', {}, 'System not initialised'), h('p', {}, 'The administrator must run setup() in the Apps Script editor before first use.')));
+  if (!S.token) return loginView();
+  try { await refreshMe(); } catch (e) { return loginView(); }
+  if (BOOT.page === 'und' && BOOT.t) return renderUndertaking();
+  if (S.me.profile_complete !== 'TRUE') return go('signup');
+  if (BOOT.page === 'req' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return go('detail', { id: id }); }
+  go('dashboard');
+}
+async function refreshMe() {
+  const d = await call('me.get');
+  S.me = d.me; S.L = d.lookups; S.queue = d.queue; S.meta = { tracks: d.tracks, statuses: d.statuses, reports: d.reports, warnings: d.warnings, emailEvents: d.emailEvents };
+}
+function signOut() { quiet(call('auth.signOut')); signOutLocal(); try { google.accounts.id.disableAutoSelect(); } catch (e) { } loginView(); }
+
+/* ============ shell & routing ============ */
+function navItems() {
+  const q = S.queue || {}, n = (q.deptHead || []).length + (q.finance || []).length, items = [['dashboard', 'Dashboard'], ['new', 'New requisition'], ['mine', 'My requisitions', (q.returned || []).length]];
+  if (S.me.isDeptHead || has('FINANCE') || n) items.push(['approvals', 'My approvals', n]);
+  if (staff()) items.push(['hr', 'HR desk']);
+  items.push(['jd', 'JD library']);
+  if (staff() || has('FINANCE')) items.push(['recv', 'BA receivables']);
+  if (staff() || has('FINANCE')) items.push(['reports', 'Reports']);
+  if (staff()) items.push(['admin', has('ADMIN') ? 'Admin' : 'Email & settings']);
+  items.push(['profile', 'My profile']);
+  return items;
+}
+function shell(content) {
+  const side = h('nav', { class: 'side', id: 'side' }, navItems().map(i => h('a', { class: S.view === i[0] || (i[0] === 'new' && S.view === 'wizard' && !S.params.id) ? 'on' : '', onclick: () => { $('#side').classList.remove('open'); go(i[0]); } }, i[1], i[2] ? h('span', { class: 'count' }, i[2]) : null)));
+  return h('div', {}, h('div', { class: 'top' }, h('button', { class: 'menu-btn sm', onclick: () => $('#side').classList.toggle('open') }, '☰'),
+    h('div', { class: 'brand' }, 'Crux India', h('small', {}, 'Hiring Requisitions')), h('div', { class: 'sp' }),
+    h('div', { class: 'user' }, S.me.name, h('div', { style: 'opacity:.75' }, S.me.email + ' · ' + S.me.roles.filter(r => r !== 'REQUESTER').concat(S.me.user_type === 'BA_PARTNER' ? ['BA Partner'] : ['Requester']).join(', '))),
+    h('button', { class: 'sm', onclick: signOut }, 'Sign out')), h('div', { class: 'shell' }, side, h('main', { class: 'main', id: 'main' }, content)));
+}
+const VIEWS = {};
+async function go(view, params) {
+  if (S.w && S.w.dirty && view !== 'wizard') await quiet(saveDraft(true));
+  if (S.w && S.w.timer) { clearInterval(S.w.timer); }
+  if (view !== 'wizard') S.w = null;
+  if (view === 'new') { view = 'wizard'; params = {}; }
+  S.view = view; S.params = params || {};
+  if (view === 'signup') return render(vSignup());
+  render(shell(h('div', { class: 'boot' }, h('span', { class: 'spin' }), ' Loading…')));
+  try { const node = await VIEWS[view](S.params); if (S.view === view) { const m = $('#main'); m.innerHTML = ''; m.appendChild(node); window.scrollTo(0, 0); } }
+  catch (e) { const m = $('#main'); if (m) { m.innerHTML = ''; m.appendChild(h('div', { class: 'alert bad' }, e.message)); } }
+}
+
+/* ============ form fields ============ */
+function getP(o, p) { return p.split('.').reduce((a, k) => (a === undefined || a === null) ? undefined : a[k], o); }
+function setP(o, p, v) { const ks = p.split('.'); let t = o; ks.slice(0, -1).forEach(k => { if (!t[k] || typeof t[k] !== 'object') t[k] = {}; t = t[k]; }); t[ks[ks.length - 1]] = v; }
+const opts = o => typeof o === 'string' ? L(o) : (o || []);
+/** d = {k,l,t,o,req,help,ph,re,ro,full}; model = object; onCh(k,v,d) */
+function field(d, model, onCh) {
+  const v = getP(model, d.k), set = val => { setP(model, d.k, val); onCh && onCh(d.k, val, d); };
+  let inp;
+  if (d.t === 'opts') inp = h('div', { class: 'opts' }, opts(d.o).map(o => h('span', { class: 'opt' + (v === o ? ' on' : ''), onclick: e => { if (d.ro) return; e.target.parentNode.querySelectorAll('.opt').forEach(x => x.classList.remove('on')); e.target.classList.add('on'); set(o); } }, o)));
+  else if (d.t === 'checks') { const cur = Array.isArray(v) ? v.slice() : (v ? String(v).split(/,\s*/) : []);
+    inp = h('div', { class: 'opts' }, opts(d.o).map(o => h('span', { class: 'opt' + (cur.indexOf(o) >= 0 ? ' on' : ''), onclick: e => { const i = cur.indexOf(o); if (i >= 0) cur.splice(i, 1); else cur.push(o); e.target.classList.toggle('on'); set(cur.slice()); } }, o))); }
+  else if (d.t === 'select') inp = h('select', { disabled: d.ro, onchange: e => set(e.target.value) }, h('option', { value: '' }, '— select —'), opts(d.o).map(o => h('option', { value: o, selected: v === o ? 'selected' : null }, o)));
+  else if (d.t === 'textarea') inp = h('textarea', { placeholder: d.ph || '', readonly: d.ro, oninput: e => set(e.target.value) }, v || '');
+  else if (d.t === 'bool') inp = h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', style: 'width:auto', checked: !!v, onchange: e => set(e.target.checked) }), d.cb || 'Yes');
+  else {
+    const listId = d.o ? 'dl_' + d.k.replace(/\W/g, '_') : null;
+    inp = h('span', {}, h('input', { type: d.t || 'text', value: v === undefined || v === null ? '' : v, placeholder: d.ph || '', readonly: d.ro, list: listId, min: d.min, step: d.t === 'number' ? 'any' : null,
+      oninput: e => set(d.t === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value), onchange: d.re ? e => onCh && onCh(d.k, getP(model, d.k), Object.assign({}, d, { commit: true })) : null }),
+      listId ? h('datalist', { id: listId }, opts(d.o).map(o => h('option', { value: o }))) : null);
+  }
+  return h('div', { class: d.full ? 'full' : '', style: d.full ? 'grid-column:1/-1' : '' }, h('label', { class: 'f' }, d.l, d.req ? h('span', { class: 'req' }, ' *') : null), inp, d.help ? h('div', { class: 'help' }, d.help) : null);
+}
+function missing(defs, model) { return defs.filter(d => d.req && (!d.show || d.show(model))).filter(d => { const v = getP(model, d.k); return v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length); }).map(d => d.l); }
+
+/* ============ signup / profile ============ */
+function profileDefs(type) {
+  const common = [{ k: 'name', l: 'Full name', req: 1 }, { k: 'email', l: 'Google email (verified)', ro: 1 }, { k: 'mobile', l: 'Mobile number', t: 'tel', req: 1, ph: '10-digit mobile' },
+    { k: 'state', l: 'State', t: 'select', o: 'STATE', req: 1 }, { k: 'city', l: 'City', req: 1 }];
+  if (type === 'CRUX_BM') return common.concat([{ k: 'employee_code', l: 'Employee code', req: 1 }, { k: 'designation', l: 'Designation', t: 'select', o: 'CRUX_DESIGNATION', req: 1 },
+    { k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT', req: 1 }, { k: 'location', l: 'Branch / location', o: 'LOCATION', req: 1, help: 'Pick from the list or type your branch' },
+    { k: 'zone', l: 'Zone', t: 'select', o: 'ZONE', req: 1 }, { k: 'reporting_manager', l: 'Reporting manager name' }, { k: 'reporting_manager_email', l: 'Reporting manager email', t: 'email' }]);
+  if (type === 'BA_PARTNER') return common.concat([{ k: 'ba_firm', l: 'Business Associate / partner firm name', req: 1 }, { k: 'ba_code', l: 'BA code (if issued by Crux)' },
+    { k: 'designation', l: 'Your role in the firm', t: 'select', o: 'BA_CONTACT_DESIGNATION', req: 1 }, { k: 'ba_location', l: 'BA location / unit', req: 1 },
+    { k: 'zone', l: 'Crux zone (if known)', t: 'select', o: 'ZONE' }, { k: 'gstin', l: 'GSTIN (optional)', ph: '15 characters' }, { k: 'address', l: 'Business address', t: 'textarea', req: 1, full: 1 }]);
+  return [];
+}
+function profileForm(isSignup) {
+  const m = Object.assign({}, S.me), wrap = h('div', {});
+  const draw = () => {
+    wrap.innerHTML = '';
+    const locked = !isSignup && m.user_type && !has('ADMIN');
+    wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, isSignup ? 'Who are you?' : 'Account type'),
+      h('div', { class: 'choice' }, [['BA_PARTNER', 'Business Associate / Partner', 'BA firms and partner locations requesting staff deployment or hiring assistance from Crux'],
+        ['CRUX_BM', 'Crux – Branch Manager', 'Crux India branch managers and employees (including department heads, HR and finance)']].map(c =>
+        h('div', { class: 'c' + (m.user_type === c[0] ? ' on' : ''), onclick: () => { if (locked) return toast('Only Admin can change account type.', true); m.user_type = c[0]; draw(); } }, h('b', {}, c[1]), h('span', {}, c[2]))))));
+    if (!m.user_type) return;
+    const defs = profileDefs(m.user_type);
+    const btn = h('button', { class: 'primary', onclick: e => { const miss = missing(defs, m); if (miss.length) return toast('Please complete: ' + miss.join(', '), true);
+      act(e.target, () => call('me.saveProfile', { profile: m })).then(me => { S.me = Object.assign(S.me, me); toast('Profile saved'); if (BOOT.page === 'und' && BOOT.t) return renderUndertaking(); go('dashboard'); }); } }, isSignup ? 'Complete registration' : 'Save profile');
+    wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, 'Your details'), h('div', { class: 'grid' }, defs.map(d => field(d, m))), h('div', { style: 'margin-top:14px' }, btn)));
+  };
+  draw(); return wrap;
+}
+function vSignup() {
+  return h('div', {}, h('div', { class: 'top' }, h('div', { class: 'brand' }, 'Crux India', h('small', {}, 'Hiring Requisitions')), h('div', { class: 'sp' }), h('button', { class: 'sm', onclick: signOut }, 'Sign out')),
+    h('div', { class: 'main', style: 'margin:0 auto;max-width:900px' }, h('h1', {}, 'Welcome, ' + S.me.name), h('p', { class: 'muted' }, 'Signed in as ' + S.me.email + '. Tell us who you are – this is asked only once.'),
+      S.me.status === 'PENDING' ? h('div', { class: 'alert info' }, 'After registration HR/Admin will activate your account before you can submit requests.') : null, profileForm(true)));
+}
+VIEWS.profile = async () => h('div', {}, h('h1', {}, 'My profile'), S.me.status !== 'ACTIVE' ? h('div', { class: 'alert' }, 'Account status: ' + S.me.status) : null, profileForm(false));
+
+/* ============ dashboard ============ */
+function filterBar(f, onApply, fields) {
+  const m = Object.assign({}, f), all = { from: { k: 'from', l: 'From', t: 'date' }, to: { k: 'to', l: 'To', t: 'date' }, department: { k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT' },
+    designation: { k: 'designation', l: 'Designation' }, location: { k: 'location', l: 'Location', t: 'select', o: 'LOCATION' }, track: { k: 'track', l: 'Hiring track', t: 'select', o: ['COMPANY', 'BA_DEPLOY', 'BA_ASSIST'] },
+    status: { k: 'status', l: 'Status', t: 'select', o: ['OPEN'].concat(Object.keys(S.meta.statuses || {})) }, recruiter: { k: 'recruiter', l: 'Recruiter' }, requester: { k: 'requester', l: 'Requester' }, q: { k: 'q', l: 'Req ID' } };
+  return h('div', { class: 'card' }, h('div', { class: 'grid' }, (fields || Object.keys(all)).map(k => field(all[k], m))),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary sm', onclick: () => onApply(m) }, 'Apply filters'), h('button', { class: 'sm', onclick: () => onApply({}) }, 'Clear')));
+}
+VIEWS.dashboard = async p => {
+  const f = p.filters || {}, scoped = staff() || has('FINANCE');
+  const d = await call('report.dashboard', { filters: f });
+  const q = S.queue, waiting = (q.deptHead || []).length + (q.finance || []).length;
+  return h('div', {}, h('h1', {}, 'Welcome, ' + S.me.name.split(' ')[0]), h('div', { class: 'muted', style: 'margin-bottom:12px' }, scoped ? 'Showing all requisitions you are permitted to see.' : 'Showing your own requisitions.'),
+    (S.meta.warnings || []).map(w => h('div', { class: 'alert' }, '⚠ ' + w)),
+    S.me.status !== 'ACTIVE' ? h('div', { class: 'alert' }, 'Your account is awaiting activation by HR/Admin. You can prepare drafts now and submit once activated.') : null,
+    waiting ? h('div', { class: 'alert info' }, waiting + ' requisition(s) await your approval. ', h('a', { onclick: () => go('approvals') }, 'Review now →')) : null,
+    (q.returned || []).length ? h('div', { class: 'alert' }, (q.returned || []).length + ' of your requisitions were returned for clarification. ', h('a', { onclick: () => go('mine', { tab: 'returned' }) }, 'Open →')) : null,
+    scoped ? filterBar(f, nf => go('dashboard', { filters: nf })) : null,
+    h('div', { class: 'stats', style: 'margin-bottom:14px' }, d.cards.filter(c => scoped ? c.label !== 'Drafts' : true).map(c => h('div', { class: 'stat', onclick: () => !c.status ? null : c.status === 'RECV' ? go('recv') : c.status.indexOf('TAT:') === 0 ? go(staff() ? 'hr' : 'mine', { filters: Object.assign({}, f, { tat: c.status.slice(4) }), tat: c.status.slice(4) })
+      : (scoped ? go('hr', { filters: Object.assign({}, f, { status: c.status }) }) : go('mine', { status: c.status })) }, h('b', {}, /₹/.test(c.label) ? inr(c.value) : c.value), h('span', {}, c.label)))),
+    h('div', { class: 'grid2' }, h('div', { class: 'card' }, h('h2', {}, 'By hiring track'), table([{ l: 'Track', k: 'track' }, { l: 'Requisitions', k: 'count' }], d.byTrack)),
+      h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Quick actions')), h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => go('new') }, '+ New requisition'),
+        h('button', { onclick: () => go('mine') }, 'My requisitions'), h('button', { onclick: () => go('jd') }, 'Browse JDs')))),
+    h('div', { class: 'card' }, h('h2', {}, 'Recently updated'), table(reqCols, d.recent, r => go('detail', { id: r.req_id }))));
+};
+
+/* ============ my requisitions ============ */
+VIEWS.mine = async p => {
+  const rows = await call('req.listMine');
+  const tabs = [['all', 'All', () => true], ['draft', 'Drafts', r => r.status === 'DRAFT'], ['pending', 'Pending approval', r => /^PENDING/.test(r.status)], ['returned', 'Returned', r => r.status === 'RETURNED'],
+    ['approved', 'Approved / recruiting', r => ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'ON_HOLD'].indexOf(r.status) >= 0], ['filled', 'Filled', r => r.status === 'FILLED'],
+    ['closed', 'Rejected / cancelled', r => ['REJECTED', 'CANCELLED', 'CLOSED_UNFILLED'].indexOf(r.status) >= 0]];
+  const cur = p.tab || (p.status || p.tat ? null : 'all'), fn = cur ? tabs.find(t => t[0] === cur)[2] : p.tat ? (r => r.tat_state === p.tat) : (r => r.status === p.status);
+  return h('div', {}, h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'My requisitions'), h('button', { class: 'primary', onclick: () => go('new') }, '+ New requisition')),
+    h('div', { class: 'tabs' }, tabs.map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => go('mine', { tab: t[0] }) }, t[1] + ' (' + rows.filter(t[2]).length + ')'))),
+    table(reqCols, rows.filter(fn), r => r.status === 'DRAFT' ? go('wizard', { id: r.req_id }) : go('detail', { id: r.req_id }), 'No requisitions here yet.'));
+};
+
+/* ============ requisition wizard ============ */
+const REQ_TYPES = ['New position', 'Replacement', 'Additional headcount', 'Reinitiation of earlier request'];
+const isBA = d => d.track === 'BA_DEPLOY' || d.track === 'BA_ASSIST';
+function stepDefs(d) {
+  const deps = d.department ? (S.L.DESIGNATION || []).filter(x => x.parent === d.department).map(x => x.value) : L('DESIGNATION');
+  const steps = [
+    { id: 'type', t: 'Request & track', f: [{ k: 'request_type', l: 'Request type', t: 'opts', o: REQ_TYPES, req: 1, re: 1, full: 1 },
+      { k: 'prev_ref', l: 'Previous requisition ID / email reference', req: 1, show: x => x.request_type === 'Reinitiation of earlier request', help: 'e.g. HR-2026-0012, or the date and subject of the earlier email', full: 1 }] },
+    { id: 'pos', t: 'Position', f: [{ k: 'department', l: 'Department / team', t: 'select', o: 'DEPARTMENT', req: 1, re: 1 }, { k: 'designation', l: 'Designation / job title', o: deps, req: 1, re: 1, help: 'Pick a suggestion or type' },
+      { k: 'positions', l: 'Number of positions', t: 'number', min: 1, req: 1 }, { k: 'location', l: 'Work location', o: 'LOCATION', req: 1 }, { k: 'city', l: 'City' }, { k: 'zone', l: 'Zone', t: 'select', o: 'ZONE' },
+      { k: 'reporting_to', l: 'Reporting to (designation)' }, { k: 'employment_type', l: 'Employment type', t: 'opts', o: 'EMPLOYMENT_TYPE', req: 1 },
+      { k: 'work_arrangement', l: 'Work arrangement', t: 'opts', o: 'WORK_ARRANGEMENT', req: 1 }, { k: 'shift', l: 'Shift / hours', t: 'select', o: 'SHIFT' },
+      { k: 'target_join_date', l: 'Target joining date', t: 'date', req: 1 }, { k: 'priority', l: 'Priority', t: 'opts', o: 'PRIORITY', req: 1 }, { k: 'required_by', l: 'Required by date', t: 'date' }] },
+    { id: 'why', t: 'Justification', f: [{ k: 'reason', l: 'Reason for request', t: 'opts', o: 'REASON', req: 1, re: 1, full: 1 },
+      { k: 'incumbent_name', l: 'Incumbent name', req: 1, show: x => x.reason === 'Replacement' || x.request_type === 'Replacement' }, { k: 'vacancy_date', l: 'Last working / vacancy date', t: 'date', req: 1, show: x => x.reason === 'Replacement' || x.request_type === 'Replacement' },
+      { k: 'justification', l: 'Business justification and impact if not filled', t: 'textarea', req: 1, full: 1, ph: 'What work needs this role? What is the impact (TAT, revenue, client) if not filled? Any volumes or numbers.' },
+      { k: 'manpower_plan', l: 'Is this position in the approved manpower plan?', t: 'opts', o: ['Yes', 'No', 'Not applicable'], req: 1 }, { k: 'manpower_ref', l: 'Plan reference / explanation' }] },
+    { id: 'jd', t: 'Job description', f: [{ k: 'jd_snapshot.role_summary', l: 'Role purpose / summary', t: 'textarea', req: 1, full: 1 }, { k: 'jd_snapshot.responsibilities', l: 'Key responsibilities', t: 'textarea', req: 1, full: 1 },
+      { k: 'jd_snapshot.qualifications', l: 'Minimum education / qualification' }, { k: 'jd_snapshot.min_experience', l: 'Minimum experience' }, { k: 'jd_snapshot.pref_experience', l: 'Preferred experience' },
+      { k: 'jd_snapshot.essential_skills', l: 'Essential skills / competencies' }, { k: 'jd_snapshot.preferred_skills', l: 'Preferred skills / languages' }, { k: 'jd_snapshot.certifications', l: 'Certifications' },
+      { k: 'jd_snapshot.other_requirements', l: 'Travel / physical / other requirements' }, { k: 'interview_panel', l: 'Interview panel (names)' },
+      { k: 'assessment_stages', l: 'Assessment / interview stages', t: 'checks', o: 'ASSESSMENT_STAGE', full: 1 }] },
+    { id: 'comp', t: d.track === 'COMPANY' ? 'Compensation & budget' : 'Compensation', f: compDefs(d) }];
+  if (d.track === 'BA_DEPLOY') steps.push({ id: 'ba', t: 'BA deployment & recovery', f: [{ k: 'ba_details.ba_firm', l: 'BA firm', req: 1 }, { k: 'ba_details.ba_code', l: 'BA code' }, { k: 'ba_details.ba_location', l: 'BA location / unit', req: 1 },
+    { k: 'ba_details.deploy_start', l: 'Deployment start', t: 'date', req: 1 }, { k: 'ba_details.deploy_end', l: 'Expected end (blank = open)', t: 'date' }, { k: 'ba_details.ba_reporting_contact', l: 'BA / project reporting contact' },
+    { k: 'ba_details.attendance_approver', l: 'Attendance approver', req: 1 }, { k: 'ba_details.claim_ref', l: 'Claim reference / project code', req: 1 },
+    { k: 'ba_details.monthly_recovery', l: 'Expected monthly salary recovery (₹)', t: 'number', req: 1, help: 'Suggested: max gross + employer statutory cost' },
+    { k: 'ba_details.components', l: 'Recoverable components', t: 'checks', o: 'RECOVERABLE_COMPONENT', req: 1, re: 1, full: 1 }, { k: 'ba_details.components_other', l: 'Other component (specify)', show: x => ((x.ba_details || {}).components || []).indexOf('Other') >= 0 },
+    { k: 'ba_details.claim_owner', l: 'Claim owner', req: 1 }, { k: 'ba_details.claim_frequency', l: 'Claim submission frequency', t: 'opts', o: 'CLAIM_FREQUENCY', req: 1 },
+    { k: 'ba_details.ba_signatory_name', l: 'BA authorised signatory name', req: 1 }, { k: 'ba_details.ba_signatory_email', l: 'BA signatory Google email (accepts undertaking)', t: 'email', req: 1 }] });
+  if (d.track === 'BA_ASSIST') steps.push({ id: 'ba', t: 'BA hiring assistance', f: [{ k: 'ba_details.ba_firm', l: 'BA firm', req: 1 }, { k: 'ba_details.ba_code', l: 'BA code', re: 1, help: 'Enables BA-specific rates' },
+    { k: 'ba_details.ba_contact_name', l: 'BA authorised representative', req: 1 }, { k: 'ba_details.ba_contact_designation', l: 'Representative designation', t: 'select', o: 'BA_CONTACT_DESIGNATION' },
+    { k: 'ba_details.ba_signatory_email', l: 'Representative Google email (accepts undertaking)', t: 'email', req: 1 }, { k: 'ba_details.ba_location', l: 'BA location / unit', req: 1 },
+    { k: 'ba_details.employer', l: 'Intended employing entity', req: 1, help: 'The company that will employ the hire (not Crux India)' },
+    { k: 'ba_details.offer_by', l: 'Who issues the offer?', t: 'opts', o: ['BA / employing entity', 'Other'], req: 1 }, { k: 'ba_details.payroll_by', l: 'Who manages payroll?', t: 'opts', o: ['BA / employing entity', 'Other'], req: 1 },
+    { k: 'ba_details.support', l: 'HR support required', t: 'checks', o: 'BA_SUPPORT', req: 1, re: 1, full: 1 }, { k: 'ba_details.support_other', l: 'Other support (specify)', show: x => ((x.ba_details || {}).support || []).indexOf('Other') >= 0 },
+    { k: 'ba_details.grade_slab', l: 'Designation / grade slab (sets the fee)', t: 'select', o: 'GRADE_SLAB', req: 1, re: 1, full: 1 }] });
+  steps.push({ id: 'review', t: 'Review & submit', f: [] });
+  return steps;
+}
+function compDefs(d) {
+  const sal = [{ k: 'sal_min', l: 'Monthly gross – min (₹)', t: 'number', req: d.track !== 'BA_ASSIST', re: 1 }, { k: 'sal_max', l: 'Monthly gross – max (₹)', t: 'number', req: d.track !== 'BA_ASSIST', re: 1 }];
+  if (d.track === 'BA_ASSIST') return sal.map(x => Object.assign(x, { l: x.l + ' (expected, optional)' }));
+  if (d.track === 'BA_DEPLOY') return sal;
+  return sal.concat([{ k: 'variable_pay', l: 'Variable pay / incentives (annual ₹)', t: 'number', re: 1 }, { k: 'allowances', l: 'Other allowances not in gross (annual ₹)', t: 'number', re: 1 },
+    { k: 'ctc_min', l: 'Annual CTC – min (₹)', t: 'number', req: 1, re: 1 }, { k: 'ctc_max', l: 'Annual CTC – max (₹)', t: 'number', req: 1, re: 1 },
+    { k: 'recruit_cost', l: 'One-time recruitment / onboarding cost (₹)', t: 'number', re: 1, help: 'Advertising, agency, assessment, BGV' },
+    { k: 'cost_centre', l: 'Cost centre / project / budget code', o: 'COST_CENTRE', req: 1 }, { k: 'budget_period', l: 'Budget period', t: 'opts', o: 'BUDGET_PERIOD', req: 1 },
+    { k: 'budget_confirmed', l: 'Budget availability confirmed by you?', t: 'opts', o: ['Yes', 'No', 'To be confirmed by Finance'], req: 1 }]);
+}
+function statM(g) { const s = S.L.STAT || {}; g = num(g); if (!g) return 0; const b = g * s.basic / 100; return Math.round(Math.min(b, s.pfCap) * s.pf / 100 + (g <= s.esicLimit ? g * s.esic / 100 : 0) + b * s.gratuity / 100); }
+function costs(d) {
+  const mn = num(d.sal_min), mx = num(d.sal_max) || mn, extra = num(d.variable_pay) + num(d.allowances), sm = statM(mn), sx = statM(mx);
+  const cmin = mn ? mn * 12 + sm * 12 + extra : 0, cmax = mx ? mx * 12 + sx * 12 + extra : 0;
+  return { statMonthly: sx, statAnnual: sx * 12, ctcMin: cmin, ctcMax: cmax, total: Math.round((num(d.ctc_max) || cmax) * Math.max(1, num(d.positions)) + num(d.recruit_cost)) };
+}
+
+VIEWS.wizard = async p => {
+  let data;
+  if (p.id) { data = await call('req.get', { id: p.id }); if (!data.can.edit) return go('detail', { id: p.id }); }
+  else data = { request_type: 'New position', positions: 1, track: S.me.user_type === 'BA_PARTNER' ? 'BA_ASSIST' : '', department: S.me.department || '', location: S.me.location || S.me.ba_location || '',
+    city: S.me.city || '', zone: S.me.zone || '', jd_snapshot: {}, ba_details: {}, checklist: {}, employment_type: 'Permanent', work_arrangement: 'On-site', priority: 'Normal', manpower_plan: '' };
+  if (S.me.user_type === 'BA_PARTNER') { const b = data.ba_details = data.ba_details || {}; b.ba_firm = b.ba_firm || S.me.ba_firm; b.ba_code = b.ba_code || S.me.ba_code; b.ba_location = b.ba_location || S.me.ba_location;
+    b.ba_signatory_email = b.ba_signatory_email || S.me.email; b.ba_contact_name = b.ba_contact_name || S.me.name; b.ba_signatory_name = b.ba_signatory_name || S.me.name; b.ba_contact_designation = b.ba_contact_designation || S.me.designation; }
+  if (typeof data.assessment_stages === 'string') data.assessment_stages = data.assessment_stages ? data.assessment_stages.split(/,\s*/) : [];
+  S.w = { data: data, step: p.step || 0, dirty: false, sugg: null, rate: null };
+  S.w.timer = setInterval(() => { if (S.w && S.w.dirty && S.w.data.track) quiet(saveDraft(true)); }, 30000);
+  const box = h('div', {}); S.w.box = box; drawWizard(); return box;
+};
+async function saveDraft(silent) {
+  const w = S.w; if (!w) return;
+  if (!w.data.track) { if (!silent) toast('Choose a hiring track first.', true); return; }
+  const payload = Object.assign({}, w.data); delete payload.approvals; delete payload.activity; delete payload.undertaking; delete payload.can;
+  const r = await call('req.saveDraft', { data: payload });
+  w.data.req_id = r.req_id; w.data.row_version = r.row_version; w.data.ctc_min = w.data.ctc_min || r.ctc_min; w.data.ctc_max = w.data.ctc_max || r.ctc_max; w.data.attachments = r.attachments; w.data.jd_file_id = r.jd_file_id;
+  w.dirty = false; w.savedAt = new Date();
+  const st = $('#savestate'); if (st) st.textContent = 'Saved ' + w.savedAt.toLocaleTimeString();
+  if (!silent) toast('Draft saved');
+  return r;
+}
+function drawWizard() {
+  const w = S.w, d = w.data, steps = stepDefs(d), box = w.box; if (!box) return;
+  w.step = Math.min(w.step, steps.length - 1);
+  const st = steps[w.step];
+  const onCh = (k, v, def) => { w.dirty = true; def = def || {};
+    if (k === 'ba_details.grade_slab' || (k === 'ba_details.ba_code' && def.commit)) { w.rateLoaded = false; loadRate(); }
+    const textual = [undefined, 'text', 'number', 'date', 'email', 'tel', 'textarea'].indexOf(def.t) >= 0;
+    if (k === 'track' || (def.re && !textual)) drawWizard(); else if (def.re) updateCalc(); }; // never redraw on typing/blur: keeps focus
+  if (st.id === 'ba' && d.track === 'BA_DEPLOY') { const b = d.ba_details = d.ba_details || {}; if (!b.monthly_recovery && num(d.sal_max)) b.monthly_recovery = num(d.sal_max) + statM(d.sal_max); }
+  box.innerHTML = '';
+  box.appendChild(h('div', { class: 'row' }, h('h1', { class: 'grow' }, d.req_id && d.req_id.indexOf('D-') !== 0 ? 'Edit ' + d.req_id : 'New job requisition'), h('span', { class: 'small muted', id: 'savestate' }, w.savedAt ? 'Saved ' + w.savedAt.toLocaleTimeString() : 'Auto-saves every 30 s'),
+    h('button', { class: 'sm', onclick: e => act(e.target, () => saveDraft()) }, 'Save draft')));
+  if (d.status === 'RETURNED') { const last = (d.approvals || []).filter(a => a.decision === 'RETURNED').pop(); box.appendChild(h('div', { class: 'alert' }, 'Returned for clarification' + (last ? ' by ' + last.approver_name + ': ' + last.comments : '') + '\nResubmitting restarts all approvals.')); }
+  box.appendChild(h('div', { class: 'steps' }, steps.map((s, i) => h('div', { class: i === w.step ? 'on' : i < w.step ? 'done' : '', onclick: () => { if (i < w.step || d.track) { w.step = i; drawWizard(); } } }, (i + 1) + '. ' + s.t))));
+  const card = h('div', { class: 'card' });
+  if (st.id === 'type') card.appendChild(trackPicker(d, onCh));
+  if (st.id === 'jd') card.appendChild(jdHelper(d));
+  if (st.id === 'pos' && w.sugg && w.sugg.similar && w.sugg.similar.length) card.appendChild(h('div', { class: 'alert info' }, 'Similar earlier requisitions: ', w.sugg.similar.map(s => h('span', {}, h('b', {}, s.req_id), ' (' + s.location + ', ' + s.status + ') ')), h('a', { onclick: () => copyFrom(w.sugg.similar[0].req_id) }, ' Copy details from ' + w.sugg.similar[0].req_id)));
+  if (st.id !== 'review') card.appendChild(h('div', { class: 'grid' }, st.f.filter(f => !f.show || f.show(d)).map(f => field(f, d, onCh))));
+  if (st.id === 'comp') card.appendChild(calcBox(d));
+  if (st.id === 'ba') card.appendChild(baNotice(d));
+  if (st.id === 'review') card.appendChild(reviewStep(d));
+  box.appendChild(card);
+  const next = h('button', { class: 'primary', onclick: async e => {
+    const miss = missing(st.f, d).concat(st.id === 'type' && !d.track ? ['Hiring track'] : []);
+    if (miss.length) return toast('Please complete: ' + miss.join(', '), true);
+    if (st.id === 'pos') quiet(call('req.suggest', { designation: d.designation, department: d.department }).then(s => { w.sugg = s; }));
+    await act(e.target, () => saveDraft(true)); w.step++; drawWizard(); window.scrollTo(0, 0); } }, 'Next →');
+  box.appendChild(h('div', { class: 'row' }, w.step > 0 ? h('button', { onclick: () => { w.step--; drawWizard(); } }, '← Back') : null, h('span', { class: 'grow' }),
+    d.req_id ? h('button', { class: 'ghost', onclick: () => discard(d) }, 'Discard draft') : null, st.id !== 'review' ? next : null));
+}
+function trackPicker(d, onCh) {
+  const ba = S.me.user_type === 'BA_PARTNER';
+  const c = [['COMPANY', 'Company employee – company location', 'Hired and paid by Crux for its own branches/departments. Approvals: Department Head → Finance → HR.'],
+    ['BA_DEPLOY', 'Company employee – deployed at BA location', 'On Crux payroll, salary recovered from the BA through claims. Approvals: Department Head → BA undertaking. No Finance approval.'],
+    ['BA_ASSIST', 'BA-location hiring assistance', 'HR helps a BA recruit for its own payroll; one-time fee per designation slab. Approvals: Department Head → BA undertaking. No Finance approval.']].filter(x => !ba || x[0] !== 'COMPANY');
+  return h('div', { style: 'margin-bottom:16px' }, h('label', { class: 'f' }, 'Hiring track', h('span', { class: 'req' }, ' *')),
+    h('div', { class: 'choice' }, c.map(x => h('div', { class: 'c' + (d.track === x[0] ? ' on' : ''), onclick: () => { if (d.status === 'RETURNED' && d.track && d.track !== x[0]) return toast('Track cannot change after submission – cancel and raise a new request.', true); d.track = x[0]; onCh('track', x[0], {}); } }, h('b', {}, x[1]), h('span', {}, x[2])))),
+    h('div', { class: 'kv', style: 'margin-top:14px' }, 'Requester', S.me.name + ' (' + S.me.email + ')', 'Phone', S.me.mobile || '', 'Account type', ba ? 'Business Associate / Partner' : 'Crux India', 'Date', new Date().toLocaleDateString('en-IN')));
+}
+function jdHelper(d) {
+  const w = S.w, wrap = h('div', { class: 'alert info' }, 'Loading JD suggestions…');
+  const fill = async id => { const j = await call('jd.get', { id: id }); const s = d.jd_snapshot || {}; if (Object.keys(s).some(k => s[k]) && !confirm('Replace the job description fields with "' + j.title + '"?')) return;
+    d.jd_snapshot = { title: j.title, role_summary: j.role_summary, responsibilities: j.responsibilities, qualifications: j.qualifications, min_experience: j.min_experience, pref_experience: j.pref_experience,
+      essential_skills: j.essential_skills, preferred_skills: j.preferred_skills, certifications: j.certifications, other_requirements: j.other_requirements };
+    d.jd_id = j.jd_id; d.jd_version = j.version; w.dirty = true; drawWizard(); toast('JD loaded – edit freely; the library copy is not changed.'); };
+  const show = s => { wrap.innerHTML = ''; wrap.append('Suggested JDs for "' + (d.designation || '') + '": ');
+    (s.jds || []).forEach(j => wrap.append(h('button', { class: 'sm', style: 'margin:2px', onclick: () => fill(j.jd_id) }, j.title + (j.starter ? ' (starter)' : '') + ' v' + j.version)));
+    if (!(s.jds || []).length) wrap.append(h('span', {}, 'none found. '));
+    wrap.append(h('a', { onclick: async () => { const all = await call('jd.list', {}); const sel = h('select', {}, all.map(j => h('option', { value: j.jd_id }, j.department + ' – ' + j.title + ' [' + j.status + ']')));
+      modal('Choose from JD library', sel, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Use this JD', cls: 'primary', fn: (e, c) => { c(); fill(sel.value); } }]); } }, ' Browse full library'));
+    const fi = h('input', { type: 'file', accept: '.pdf,.doc,.docx', style: 'width:auto' });
+    wrap.append(h('div', { class: 'row', style: 'margin-top:8px' }, 'Attach an updated JD (optional): ', fi, h('button', { class: 'sm', onclick: e => act(e.target, async () => { await saveDraft(true); const f = await fileToPayload(fi.files[0]); const r = await call('req.upload', { id: d.req_id, file: f, label: 'JD' }); d.jd_file_id = r.jd_file_id; d.attachments = r.attachments; drawWizard(); }, 'JD attached') }, 'Upload'),
+      d.jd_file_id ? h('span', { class: 'badge ok' }, 'JD file attached') : null)); };
+  if (w.sugg) show(w.sugg); else call('req.suggest', { designation: d.designation, department: d.department }).then(s => { w.sugg = s; show(s); }).catch(() => show({}));
+  return wrap;
+}
+function calcBox(d) {
+  const c = costs(d);
+  const box = h('div', { id: 'calc', class: 'alert info', style: 'margin-top:12px' });
+  const paint = () => { const c2 = costs(d); box.innerHTML = '';
+    box.append('Estimated employer statutory cost (PF/ESIC/gratuity, at max gross): ' + inr(c2.statMonthly) + '/month · ' + inr(c2.statAnnual) + '/year.');
+    if (d.track === 'COMPANY') { box.append(h('div', {}, 'Suggested CTC: ' + inr(c2.ctcMin) + ' – ' + inr(c2.ctcMax) + '  ', h('button', { class: 'sm', onclick: () => { d.ctc_min = c2.ctcMin; d.ctc_max = c2.ctcMax; S.w.dirty = true; drawWizard(); } }, 'Use suggested CTC'))),
+      h('div', {}, h('b', {}, 'Total estimated annual employment cost: ' + inr(c2.total)), ' (CTC max × positions + one-time costs)'); }
+    if (d.track === 'BA_DEPLOY') box.append(h('div', {}, 'Suggested monthly recovery per employee: ' + inr(num(d.sal_max) + c2.statMonthly)));
+    box.append(h('div', { class: 'small' }, 'Estimates use Admin-set statutory rates; Finance confirms actuals.')); };
+  paint(); S.w.paintCalc = paint; return box;
+}
+function updateCalc() { if (S.w && S.w.paintCalc && $('#calc')) S.w.paintCalc(); }
+async function loadRate() {
+  const w = S.w, b = w.data.ba_details || {}; if (!b.grade_slab || w.rateLoading) return;
+  w.rateLoading = true;
+  try { w.rate = await quiet(call('rate.lookup', { grade_slab: b.grade_slab, ba_code: b.ba_code })); } finally { w.rateLoading = false; }
+  w.rateLoaded = true; if (S.w === w) paintRate();
+}
+function paintRate() { const box = $('#ratebox'); if (box) { box.innerHTML = ''; box.appendChild(rateAlert(S.w.data)); } }
+function rateAlert(d) {
+  const r = S.w.rate, b = d.ba_details || {};
+  if (d.track !== 'BA_ASSIST' || !b.grade_slab) return h('span', {});
+  return r ? h('div', { class: 'alert ok' }, 'Applicable one-time fee: ' + inr(r.fee) + ' per position + ' + r.tax_name + ' ' + r.tax_pct + '%. Rate card ' + r.rate_id + ' v' + r.version + '.\nSeparately chargeable: ' + (r.expenses || '—') + '\nPayment terms: ' + (r.payment_terms || '—') + '\nThe fee is fixed at submission and shown to the BA before acceptance.')
+    : h('div', { class: 'alert bad' }, S.w.rateLoaded ? 'No active rate for this slab – ask Admin to add it to the BA rate card.' : 'Fetching rate…');
+}
+function baNotice(d) {
+  const b = d.ba_details || {};
+  if (d.track === 'BA_ASSIST' && b.grade_slab && !S.w.rateLoaded) setTimeout(loadRate, 0);
+  return h('div', { style: 'margin-top:12px' }, h('div', { id: 'ratebox' }, rateAlert(d)),
+    h('div', { class: 'alert info' }, 'Finance approval is not required for BA requests. After Department Head confirmation the BA signatory receives a secure link to accept the undertaking; recruitment starts only after acceptance.'));
+}
+function reviewStep(d) {
+  const ck = d.checklist = d.checklist || {}, b = d.ba_details || {}, j = d.jd_snapshot || {};
+  const route = d.track === 'COMPANY' ? ['Submitted', 'Department Head', 'Finance budget approval', 'HR – ready to source'] : ['Submitted', 'Department Head', 'BA undertaking acceptance', 'HR – ready to source'];
+  const items = [['jd', 'Current job description or role profile provided / attached'], ['dh', 'Department Head is aware of this requirement']]
+    .concat(d.track === 'COMPANY' ? [['budget', 'Budget details and cost centre provided for Finance review']] : [])
+    .concat(d.track === 'BA_DEPLOY' ? [['claim', 'Claim reference and recoverability details provided']] : [])
+    .concat(d.track === 'BA_ASSIST' ? [['emp', 'Intended employer identified; fee/scope will be accepted by the BA before sourcing']] : []);
+  const kv = (...a) => h('div', { class: 'kv', style: 'margin-bottom:10px' }, a);
+  return h('div', {}, h('h3', {}, 'Approval route'), h('div', { class: 'flow' }, route.map(x => h('div', {}, x)), d.track !== 'COMPANY' ? h('div', { class: 'na' }, 'Finance – not required') : null),
+    h('h3', {}, 'A–C. Request & position'), kv('Request type', d.request_type + (d.prev_ref ? ' (prev: ' + d.prev_ref + ')' : ''), 'Track', S.meta.tracks[d.track], 'Position', d.positions + ' × ' + d.designation + ' – ' + d.department,
+      'Location', [d.location, d.city, d.zone].filter(Boolean).join(', '), 'Employment', [d.employment_type, d.work_arrangement, d.shift].filter(Boolean).join(' · '), 'Target joining', fmtD(d.target_join_date) + ' · Priority ' + d.priority,
+      'Reason', d.reason + (d.incumbent_name ? ' – replaces ' + d.incumbent_name : ''), 'Justification', d.justification, 'Manpower plan', d.manpower_plan),
+    h('h3', {}, 'D. Job description'), kv('Summary', j.role_summary, 'Responsibilities', j.responsibilities, 'JD file', d.jd_file_id ? 'Attached' : 'Not attached'),
+    h('h3', {}, 'E. Compensation'), kv('Monthly gross', inr(d.sal_min) + ' – ' + inr(d.sal_max), ...(d.track === 'COMPANY' ? ['Annual CTC', inr(d.ctc_min) + ' – ' + inr(d.ctc_max), 'Total annual cost (est.)', inr(costs(d).total), 'Cost centre / period', d.cost_centre + ' · ' + d.budget_period] : [])),
+    d.track === 'BA_DEPLOY' ? [h('h3', {}, 'H. BA deployment'), kv('BA', b.ba_firm + ' – ' + b.ba_location, 'Recovery', inr(b.monthly_recovery) + '/month · ' + (b.components || []).join(', '), 'Claims', b.claim_ref + ' · ' + b.claim_frequency + ' · owner ' + b.claim_owner, 'Undertaking signatory', b.ba_signatory_name + ' <' + b.ba_signatory_email + '>')] : null,
+    d.track === 'BA_ASSIST' ? [h('h3', {}, 'I. BA hiring assistance'), kv('BA', b.ba_firm + ' – ' + b.ba_location, 'Employer / offer / payroll', b.employer + ' · ' + b.offer_by + ' · ' + b.payroll_by, 'Support', (b.support || []).join(', '), 'Grade slab / fee', b.grade_slab + (S.w.rate ? ' · ' + inr(S.w.rate.fee) + ' + tax' : ''), 'Undertaking signatory', b.ba_contact_name + ' <' + b.ba_signatory_email + '>')] : null,
+    field({ k: 'special_instructions', l: 'Special instructions for HR (optional)', t: 'textarea' }, d, () => { S.w.dirty = true; }),
+    h('h3', {}, 'K. Submission checklist'), items.map(i => field({ k: i[0], l: '', t: 'bool', cb: i[1] }, ck, () => { S.w.dirty = true; })),
+    field({ k: 'confirm', l: '', t: 'bool', cb: 'I confirm the information is accurate and complete.' }, ck, () => { S.w.dirty = true; }),
+    h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'sm', onclick: e => act(e.target, async () => { await saveDraft(true); const f = await call('req.pdf', { id: d.req_id }); download(f.name, f.mime, f.base64); }) }, 'Preview PDF'),
+      h('span', { class: 'grow' }), h('button', { class: 'ok', onclick: e => {
+        if (items.some(i => !ck[i[0]]) || !ck.confirm) return toast('Tick all checklist items to submit.', true);
+        act(e.target, async () => { await saveDraft(true); const r = await call('req.submit', { id: d.req_id }); S.w = null; toast('Submitted as ' + r.req_id + ' – routed to ' + r.dept_head_email); await quiet(refreshMe()); go('detail', { id: r.req_id }); }); } }, d.status === 'RETURNED' ? 'Resubmit for approval' : 'Submit requisition')));
+}
+async function copyFrom(id) { if (!confirm('Create a new draft copied from ' + id + '? Your current draft stays saved.')) return; if (S.w.dirty) await saveDraft(true); const r = await act(null, () => call('req.duplicate', { id: id })); go('wizard', { id: r.req_id }); }
+async function discard(d) { const why = await ask('Discard draft', 'Reason', { value: 'No longer required' }); if (!why) return; await act(null, () => call('req.cancel', { id: d.req_id, reason: why }), 'Draft discarded'); S.w = null; go('mine'); }
+
+/* ============ requisition detail ============ */
+function flowChips(r) {
+  const order = ['PENDING_DEPT_HEAD', r.track === 'COMPANY' ? 'PENDING_FINANCE' : 'PENDING_BA_UNDERTAKING', 'APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'];
+  const names = { PENDING_DEPT_HEAD: 'Dept Head', PENDING_FINANCE: 'Finance', PENDING_BA_UNDERTAKING: 'BA undertaking', APPROVED: 'Ready to source', SOURCING: 'Sourcing', SCREENING: 'Screening', INTERVIEWS: 'Interviews', OFFER_RELEASED: 'Offer', FILLED: 'Filled' };
+  const cur = r.status === 'ON_HOLD' ? (r.hr_checks || {}).hold_from : r.status, ci = order.indexOf(cur);
+  return h('div', { class: 'flow' }, h('div', { class: r.submitted_at ? 'done' : 'cur' }, 'Submitted'), order.map((s, i) => h('div', { class: i < ci || r.status === 'FILLED' && s === 'FILLED' ? 'done' : i === ci ? 'cur' : '' }, names[s])),
+    r.track !== 'COMPANY' ? h('div', { class: 'na' }, 'Finance – not required') : null);
+}
+VIEWS.detail = async p => {
+  const r = await call('req.get', { id: p.id }); const b = r.ba_details || {}, j = r.jd_snapshot || {}, kv = (...a) => h('div', { class: 'kv' }, a);
+  const sec = (t, ...k) => h('div', { class: 'card' }, h('h2', {}, t), k);
+  return h('div', {}, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, r.req_id + ' · ' + (r.designation || '')), h('div', { class: 'muted' }, r.positions + ' position(s) · ' + r.department + ' · ' + r.location + ' · ' + r.track_label)),
+    badge(r.status, r.status_label)),
+    flowChips(r), r.status === 'ON_HOLD' ? h('div', { class: 'alert' }, 'On hold (was: ' + (S.meta.statuses[(r.hr_checks || {}).hold_from] || '') + ')') : null,
+    actionPanels(r),
+    lifecycleCard(r),
+    r.status !== 'DRAFT' ? conversationCard(r) : null,
+    sec('Request & position', kv('Request type', r.request_type + (r.prev_ref ? ' · previous: ' + r.prev_ref : ''), 'Requester', r.requester_name + ' <' + r.requester_email + '> ' + (r.requester_phone || ''), 'Submitted', fmtDT(r.submitted_at) + (r.cycle > 1 ? ' (submission ' + r.cycle + ')' : ''),
+      'Employment', [r.employment_type, r.work_arrangement, r.shift].filter(Boolean).join(' · '), 'Reporting to', r.reporting_to, 'Target joining', fmtD(r.target_join_date) + ' · ' + r.priority + (r.required_by ? ' · required by ' + fmtD(r.required_by) : ''),
+      'Reason', r.reason + (r.incumbent_name ? ' – replaces ' + r.incumbent_name + ' (' + fmtD(r.vacancy_date) + ')' : ''), 'Justification', r.justification, 'Manpower plan', r.manpower_plan + ' ' + (r.manpower_ref || ''),
+      'Special instructions', r.special_instructions || '—')),
+    sec('Job description', kv('Based on', r.jd_id ? r.jd_id + ' v' + r.jd_version + ' (customised copy)' : 'Written for this requisition', 'Role summary', j.role_summary, 'Responsibilities', j.responsibilities, 'Qualification', j.qualifications,
+      'Experience', (j.min_experience || '') + ' / preferred ' + (j.pref_experience || ''), 'Skills', [j.essential_skills, j.preferred_skills].filter(Boolean).join(' | '), 'Interview panel / stages', (r.interview_panel || '') + ' · ' + (r.assessment_stages || ''))),
+    sec('Compensation', kv('Monthly gross', inr(r.sal_min) + ' – ' + inr(r.sal_max), 'Employer statutory (est.)', inr(r.employer_stat_monthly) + '/month',
+      ...(r.track === 'COMPANY' ? ['Annual CTC', inr(r.ctc_min) + ' – ' + inr(r.ctc_max), 'Variable / allowances', inr(r.variable_pay) + ' / ' + inr(r.allowances), 'Total annual cost (est.)', inr(r.total_annual_cost), 'Cost centre · period', r.cost_centre + ' · ' + r.budget_period + ' · confirmed: ' + r.budget_confirmed] : [])),
+      r.track === 'COMPANY' && r.fin_decision ? h('div', { class: 'alert ' + (r.fin_decision === 'APPROVED' ? 'ok' : 'bad'), style: 'margin-top:10px' }, 'Finance ' + r.fin_decision + ' by ' + r.fin_by + ' on ' + fmtDT(r.fin_at) + (r.fin_decision === 'APPROVED' ? '\nApproved CTC ' + inr(r.fin_ctc_min) + ' – ' + inr(r.fin_ctc_max) + ' · budget ' + inr(r.fin_budget_annual) + '/yr · ' + r.fin_cost_centre : '') + (r.fin_conditions ? '\n' + r.fin_conditions : '')) : null,
+      r.track !== 'COMPANY' ? h('div', { class: 'muted small', style: 'margin-top:8px' }, 'Section G (Finance approval): not applicable for BA requests.') : null),
+    r.track === 'BA_DEPLOY' ? sec('BA deployment & salary recovery', kv('BA', b.ba_firm + ' (' + (b.ba_code || '—') + ') – ' + b.ba_location, 'Deployment', fmtD(b.deploy_start) + ' → ' + (b.deploy_end ? fmtD(b.deploy_end) : 'open'), 'Reporting / attendance', (b.ba_reporting_contact || '—') + ' / ' + b.attendance_approver,
+      'Monthly recovery', inr(b.monthly_recovery), 'Components', (b.components || []).join(', ') + (b.components_other ? ' – ' + b.components_other : ''), 'Claims', b.claim_ref + ' · ' + b.claim_frequency + ' · owner ' + b.claim_owner)) : null,
+    r.track === 'BA_ASSIST' ? sec('BA hiring assistance', kv('BA', b.ba_firm + ' (' + (b.ba_code || '—') + ') – ' + b.ba_location, 'Representative', b.ba_contact_name + ' · ' + (b.ba_contact_designation || '') + ' <' + b.ba_signatory_email + '>', 'Employer', b.employer,
+      'Offer / payroll by', b.offer_by + ' / ' + b.payroll_by, 'Support', (b.support || []).join(', '), 'Grade slab', b.grade_slab, 'Fee (fixed at submission)', r.fee ? inr(r.fee) + ' + ' + r.tax_name + ' ' + r.tax_pct + '% · rate ' + r.rate_id + ' v' + r.rate_version : '—')) : null,
+    r.undertaking ? sec('BA undertaking', kv('Undertaking', r.undertaking.und_id + ' · ' + r.undertaking.type, 'Status', r.undertaking.status, 'Addressed to', r.undertaking.ba_name + ' <' + r.undertaking.ba_email + '>', 'Sent / link expires', fmtDT(r.undertaking.sent_at) + ' / ' + fmtDT(r.undertaking.token_expires),
+      'Accepted', r.undertaking.accepted_at ? r.undertaking.accepted_by_name + ' <' + r.undertaking.accepted_by_email + '> on ' + fmtDT(r.undertaking.accepted_at) + (r.undertaking.verified_by ? ' (signed copy verified by ' + r.undertaking.verified_by + ')' : ' (Google-verified)') : '—',
+      'Declined', r.undertaking.decline_reason || '—'), h('details', {}, h('summary', {}, 'Terms'), h('div', { class: 'pre small', style: 'margin-top:6px' }, r.undertaking.terms_text)),
+      r.undertaking.doc_file_id ? h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => dl(e, r.req_id, r.undertaking.doc_file_id) }, 'Download undertaking PDF') : null) : null,
+    r.recruiter_email || r.interview_log.length ? sec('Recruitment', kv('Recruiter', r.recruiter_email || '—', 'Target date', fmtD(r.hr_target_date), 'Sourcing plan', r.sourcing_plan, 'Remarks', r.hr_remarks, 'Candidate', r.candidate_name, 'Offer / joining', fmtD(r.offer_date) + ' / ' + fmtD(r.joining_date), 'Outcome', r.closure_outcome),
+      r.interview_log.length ? h('div', { style: 'margin-top:10px' }, table([{ l: 'Stage', k: 'stage' }, { l: 'Date', f: x => fmtD(x.date) }, { l: 'Candidates', k: 'candidates' }, { l: 'Notes', k: 'notes' }, { l: 'By', k: 'by' }], r.interview_log)) : null) : null,
+    sec('Documents', h('div', { class: 'row' }, h('button', { class: 'sm', onclick: e => act(e.target, async () => { const f = await call('req.pdf', { id: r.req_id }); download(f.name, f.mime, f.base64); }) }, 'Download requisition PDF'),
+      (r.attachments || []).map(a => h('button', { class: 'sm', onclick: e => dl(e, r.req_id, a.fileId) }, '📎 ' + a.name + (a.label ? ' (' + a.label + ')' : '')))),
+      (r.can.edit || r.can.hr) ? uploadRow(r) : null),
+    sec('Approval history', table([{ l: 'When', f: a => fmtDT(a.at) }, { l: 'Stage', k: 'stage' }, { l: 'Decision', f: a => badge(a.decision, a.decision) }, { l: 'By', f: a => a.approver_name + ' <' + a.approver_email + '>' }, { l: 'Cycle', k: 'cycle' }, { l: 'Comments', k: 'comments' }], r.approvals, null, 'No decisions yet.')),
+    r.activity.length ? sec('Activity log', h('details', {}, h('summary', {}, r.activity.length + ' entries'), table([{ l: 'When', f: a => fmtDT(a.at) }, { l: 'Who', k: 'actor' }, { l: 'Action', k: 'action' }, { l: 'Field', k: 'field' }, { l: 'From', k: 'old_value' }, { l: 'To', k: 'new_value' }, { l: 'Note', k: 'details' }], r.activity))) : null);
+};
+function lifecycleCard(r) {
+  const u = r.undertaking, isCo = r.track === 'COMPANY', fa = (r.approvals || []).filter(a => a.cycle == r.cycle);
+  const st = (lbl, val, cls) => h('div', { class: 'lc' }, h('b', {}, lbl), val ? badge(cls || val, val) : h('span', { class: 'muted' }, '—'));
+  const dh = fa.find(a => a.stage === 'DEPT_HEAD'), fin = fa.find(a => a.stage === 'FINANCE');
+  const rec = (r.receivables || [])[0];
+  return h('div', { class: 'card' }, h('h2', {}, 'Linked lifecycle'), h('div', { class: 'life' },
+    st('Requisition', r.status_label, r.status), st('Department Head', dh ? dh.decision : r.status === 'PENDING_DEPT_HEAD' ? 'PENDING' : '', dh ? dh.decision : 'PENDING'),
+    isCo ? st('Finance approval', fin ? fin.decision : r.status === 'PENDING_FINANCE' ? 'PENDING' : '', fin ? fin.decision : 'PENDING') : h('div', { class: 'lc' }, h('b', {}, 'Finance approval'), h('span', { class: 'badge grey' }, 'Not required (BA)')),
+    !isCo ? st('BA undertaking', u ? u.status : '', u ? u.status : '') : null,
+    !isCo ? st('BA receivable', rec ? rec.status + ' · ' + inr(rec.total) + (rec.type === 'SALARY_RECOVERY' ? '/mo' : '') : '', rec ? (rec.status === 'ADJUSTED' ? 'APPROVED' : rec.status === 'CANCELLED' ? 'CANCELLED' : 'PENDING') : '') : null,
+    st('HR readiness', r.gates.every(g => g.met) ? 'All requirements met' : r.gates.filter(g => !g.met).length + ' pending', r.gates.every(g => g.met) ? 'APPROVED' : 'PENDING'),
+    h('div', { class: 'lc' }, h('b', {}, 'Pending with / TAT'), r.pending_with || '—', h('div', {}, tatBadge(r))),
+    r.fill_target_at ? h('div', { class: 'lc' }, h('b', {}, 'Time-to-fill target'), fmtD(r.fill_target_at)) : null),
+    h('h3', {}, 'Requirements before HR can start sourcing'), h('div', { class: 'gates' }, r.gates.map(g => h('div', { class: g.met ? 'met' : 'miss' }, (g.met ? '✓ ' : '○ ') + g.label))),
+    r.stages.length ? h('details', { open: r.stages.some(s => s.breached) ? true : null }, h('summary', {}, 'Stage history & TAT (' + r.stages.length + ')'),
+      table([{ l: 'Stage', f: s => s.label + (s.cycle > 1 ? ' (c' + s.cycle + ')' : '') }, { l: 'Owner', f: s => [s.owner, h('div', { class: 'small muted' }, s.owner_email)] }, { l: 'Entered', f: s => fmtDT(s.entered_at) },
+        { l: 'Due', f: s => fmtDT(s.due_at) }, { l: 'TAT h', k: 'tat_hours' }, { l: 'Taken h', k: 'hours_taken' }, { l: 'Result', f: s => s.open ? badge(s.breached ? 'FAILED' : 'PENDING', s.breached ? 'Open – overdue' : 'Open') : badge(s.breached ? 'FAILED' : 'APPROVED', s.breached ? 'Breached' : 'Within TAT') }, { l: 'Escalations', k: 'escalations' }], r.stages)) : null);
+}
+function conversationCard(r) {
+  const box = h('div', { class: 'thread' }), m = { text: '', internal: false };
+  const paint = list => { box.innerHTML = ''; list.slice().reverse().forEach(x => box.appendChild(h('div', { class: 'msg ' + x.kind + (x.internal ? ' internal' : '') },
+    h('div', { class: 'meta' }, fmtDT(x.at) + ' · ' + x.author + ' (' + x.role + ')' + (x.kind !== 'COMMENT' ? ' · ' + x.kind.toLowerCase() : '') + (x.internal ? ' · internal' : '')), h('div', { class: 'pre' }, x.text)))); };
+  paint(r.conversation || []);
+  const show = { all: true };
+  const ta = h('textarea', { placeholder: 'Write a message – everyone on this requisition is emailed (requester, Dept Head, HR, recruiter' + (r.track === 'COMPANY' ? ', Finance' : '') + ').' });
+  const internal = (has('HR') || has('ADMIN') || has('FINANCE')) ? h('label', { class: 'row small', style: 'gap:6px' }, h('input', { type: 'checkbox', style: 'width:auto', onchange: e => m.internal = e.target.checked }), 'Internal note (HR/Finance only)') : null;
+  return h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Conversation & activity (' + (r.conversation || []).length + ')'),
+    h('label', { class: 'small row', style: 'gap:6px' }, h('input', { type: 'checkbox', style: 'width:auto', checked: true, onchange: e => paint((r.conversation || []).filter(x => e.target.checked || x.kind === 'COMMENT' || x.kind === 'DECISION')) }), 'Show system & email events')),
+    ['CANCELLED', 'REJECTED'].indexOf(r.status) < 0 || true ? h('div', { style: 'margin-bottom:10px' }, ta, h('div', { class: 'row', style: 'margin-top:6px' }, internal, h('span', { class: 'grow' }),
+      h('button', { class: 'primary sm', onclick: e => act(e.target, () => call('conv.post', { id: r.req_id, text: ta.value, internal: m.internal }), 'Message posted & emailed').then(list => { r.conversation = list; ta.value = ''; paint(list); }) }, 'Post message'))) : null, box);
+}
+function dl(e, id, fileId) { act(e.target, async () => { const f = await call('req.download', { id: id, fileId: fileId }); download(f.name, f.mime, f.base64); }); }
+function uploadRow(r) {
+  const fi = h('input', { type: 'file', accept: '.pdf,.doc,.docx,.jpg,.jpeg,.png', style: 'width:auto' }), lab = h('select', { style: 'width:auto' }, ['Supporting document', 'JD', 'Approval evidence', 'Claim recoverability evidence', 'Other'].map(x => h('option', {}, x)));
+  return h('div', { class: 'row', style: 'margin-top:10px' }, 'Add attachment: ', lab, fi, h('button', { class: 'sm', onclick: e => act(e.target, async () => { await call('req.upload', { id: r.req_id, file: await fileToPayload(fi.files[0]), label: lab.value }); go('detail', { id: r.req_id }); }, 'Uploaded') }, 'Upload'));
+}
+function actionPanels(r) {
+  const out = [], c = r.can;
+  const btns = [];
+  if (c.edit) btns.push(h('button', { class: 'primary', onclick: () => go('wizard', { id: r.req_id }) }, r.status === 'RETURNED' ? 'Edit & resubmit' : 'Continue editing'));
+  if (c.cancel) btns.push(h('button', { class: 'bad', onclick: async e => { const why = await ask('Cancel requisition ' + r.req_id, 'Reason for cancellation'); if (why) act(e.target, () => call('req.cancel', { id: r.req_id, reason: why }), 'Cancelled').then(() => go('detail', { id: r.req_id })); } }, 'Cancel requisition'));
+  if (c.duplicate) btns.push(h('button', { onclick: e => act(e.target, () => call('req.duplicate', { id: r.req_id }), 'Copied to a new draft').then(n => go('wizard', { id: n.req_id })) }, 'Duplicate'));
+  if (c.reinitiate && r.status !== 'DRAFT') btns.push(h('button', { onclick: e => { if (confirm('Reinitiate creates a NEW requisition linked to ' + r.req_id + '. Fresh approvals' + (r.track !== 'COMPANY' ? ' and a fresh BA undertaking' : '') + ' will be required; the old request will be closed when the new one is submitted.')) act(e.target, () => call('req.reinitiate', { id: r.req_id })).then(n => go('wizard', { id: n.req_id })); } }, 'Reinitiate'));
+  if (r.status === 'PENDING_BA_UNDERTAKING' && (c.hr || r.requester_email === S.me.email)) btns.push(h('button', { onclick: async e => { const em = await ask('Resend undertaking', 'Signatory Google email (leave as is or change)', { input: 1, value: (r.undertaking || {}).ba_email }); if (em) act(e.target, () => call('und.resend', { id: r.req_id, email: em }), 'Undertaking re-sent').then(() => go('detail', { id: r.req_id })); } }, 'Resend undertaking link'));
+  if (btns.length) out.push(h('div', { class: 'card row' }, btns));
+  if (c.deptDecide) out.push(decisionPanel('Department Head decision', r.dept_head_route_note, (dec, cm, e) => act(e.target, () => call('appr.dept', { id: r.req_id, decision: dec, comments: cm }), 'Decision recorded').then(() => { quiet(refreshMe()); go('detail', { id: r.req_id }); })));
+  if (c.finDecide) out.push(financePanel(r));
+  if (r.status === 'PENDING_BA_UNDERTAKING') out.push(h('div', { class: 'alert info' }, 'Waiting for ' + ((r.undertaking || {}).ba_email || 'the BA') + ' to accept the undertaking via the secure link. Finance approval is not required.'));
+  if (c.hr) out.push(hrPanel(r));
+  return out;
+}
+function decisionPanel(title, note, onDecide) {
+  const cm = h('textarea', { placeholder: 'Comments / conditions (required to reject or return)' });
+  return h('div', { class: 'card', style: 'border-left:4px solid var(--blue)' }, h('h2', {}, title), note ? h('div', { class: 'alert info' }, note) : null, cm,
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'ok', onclick: e => onDecide('APPROVE', cm.value, e) }, 'Approve'), h('button', { onclick: e => onDecide('RETURN', cm.value, e) }, 'Return for clarification'), h('button', { class: 'bad', onclick: e => { if (confirm('Reject this requisition?')) onDecide('REJECT', cm.value, e); } }, 'Reject')));
+}
+function financePanel(r) {
+  const m = { fin_ctc_min: r.ctc_min, fin_ctc_max: r.ctc_max, fin_budget_annual: r.total_annual_cost, fin_budget_monthly: Math.round(num(r.total_annual_cost) / 12), fin_cost_centre: r.cost_centre, fin_recruit_cost: r.recruit_cost, comments: '' };
+  const defs = [{ k: 'fin_ctc_min', l: 'Approved CTC – min (₹)', t: 'number' }, { k: 'fin_ctc_max', l: 'Approved CTC – max (₹)', t: 'number' }, { k: 'fin_budget_monthly', l: 'Approved budget – monthly (₹)', t: 'number' },
+    { k: 'fin_budget_annual', l: 'Approved budget – annual (₹)', t: 'number' }, { k: 'fin_cost_centre', l: 'Approved cost centre / funding source' }, { k: 'fin_recruit_cost', l: 'Approved one-time recruitment cost (₹)', t: 'number' },
+    { k: 'comments', l: 'Conditions / comments', t: 'textarea', full: 1 }];
+  const go2 = (dec, e) => act(e.target, () => call('appr.fin', { id: r.req_id, decision: dec, data: m }), 'Finance decision recorded').then(() => { quiet(refreshMe()); go('detail', { id: r.req_id }); });
+  return h('div', { class: 'card', style: 'border-left:4px solid var(--blue)' }, h('h2', {}, 'Finance budget approval'), h('div', { class: 'muted small', style: 'margin-bottom:8px' }, 'Requested: CTC ' + inr(r.ctc_min) + ' – ' + inr(r.ctc_max) + ' · total ' + inr(r.total_annual_cost) + '/yr · ' + r.cost_centre),
+    h('div', { class: 'grid' }, defs.map(d => field(d, m))), h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'ok', onclick: e => go2('APPROVE', e) }, 'Approve budget'),
+      h('button', { onclick: e => go2('RETURN', e) }, 'Return for clarification'), h('button', { class: 'bad', onclick: e => { if (confirm('Reject?')) go2('REJECT', e); } }, 'Reject')));
+}
+function hrPanel(r) {
+  const checks = Object.assign({}, r.hr_checks || {}), p = { recruiter_email: r.recruiter_email, hr_target_date: r.hr_target_date, sourcing_plan: r.sourcing_plan, hr_remarks: r.hr_remarks, candidate_name: r.candidate_name,
+    offer_date: r.offer_date, joining_date: r.joining_date, closure_outcome: r.closure_outcome, status: '', comment: '' };
+  const rec = ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED', 'CLOSED_UNFILLED'];
+  const pre = ['PENDING_DEPT_HEAD', 'PENDING_FINANCE', 'PENDING_BA_UNDERTAKING', 'RETURNED'].indexOf(r.status) >= 0, gatesOk = r.gates.every(g => g.met), closed = ['FILLED', 'CLOSED_UNFILLED', 'REJECTED', 'CANCELLED'].indexOf(r.status) >= 0;
+  const allowed = (r.next_statuses || []).filter(s => !pre || s === 'ON_HOLD' || s === 'CANCELLED');
+  p.positions_filled = r.positions_filled || r.positions;
+  const stSel = h('select', { onchange: e => p.status = e.target.value }, h('option', { value: '' }, '— keep: ' + r.status_label + ' —'),
+    allowed.map(s => h('option', { value: s, disabled: s === 'SOURCING' && !gatesOk ? 'disabled' : null }, (r.status === 'ON_HOLD' && s !== 'CANCELLED' ? 'Resume → ' : '') + S.meta.statuses[s] + (s === 'SOURCING' && !gatesOk ? ' (locked – see requirements)' : ''))));
+  const iv = { stage: '', date: '', candidates: '', notes: '' };
+  const fi = h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png', style: 'width:auto' });
+  const waiting = r.gates.filter(g => !g.met && ['dept', 'fin', 'und'].indexOf(g.key) >= 0).map(g => g.label);
+  return h('div', { class: 'card', style: 'border-left:4px solid var(--navy)' }, h('h2', {}, 'HR review & tracking'),
+    pre ? h('div', { class: 'lockmsg' }, '🔒 Recruitment actions are locked until all approvals are received. Waiting for: ' + (waiting.join(', ') || 'requester resubmission') + '. You can still return the requisition as incomplete, put it on hold or cancel it.') : null,
+    !pre && !gatesOk && !closed ? h('div', { class: 'lockmsg' }, '🔒 Sourcing unlocks when every requirement below is met: ' + r.gates.filter(g => !g.met).map(g => g.label).join('; ') + '.') : null,
+    h('div', { class: pre || closed ? 'locked' : '' }, h('h3', {}, 'Verification'), h('div', { class: 'opts' }, [['complete', 'Form complete'], ['dept_verified', 'Dept Head approval verified']].concat(r.track === 'COMPANY' ? [['finance_verified', 'Finance approval verified']] : [['ba_verified', 'BA undertaking / claim controls verified']])
+      .map(c => h('span', { class: 'opt' + (checks[c[0]] ? ' on' : ''), onclick: e => { checks[c[0]] = !checks[c[0]]; e.target.classList.toggle('on'); } }, c[1]))),
+    h('h3', {}, 'Recruitment'), h('div', { class: 'grid' }, field({ k: 'recruiter_email', l: 'Assigned recruiter', t: 'select', o: (S.L.HR_USERS || []).map(u => u.value) }, p), field({ k: 'hr_target_date', l: 'Internal target date', t: 'date' }, p),
+      field({ k: 'sourcing_plan', l: 'Sourcing plan / channel', o: ['Job portals', 'Employee referrals', 'Agency', 'Social media', 'Walk-in drive', 'Internal movement', 'Campus'] }, p),
+      field({ k: 'candidate_name', l: 'Selected candidate(s)' }, p), field({ k: 'offer_date', l: 'Offer date', t: 'date' }, p),
+      field({ k: 'joining_date', l: 'Joining date', t: 'date' }, p), field({ k: 'positions_filled', l: 'Positions filled', t: 'number' }, p), field({ k: 'closure_outcome', l: 'Closure outcome' }, p),
+      field({ k: 'hr_remarks', l: 'Remarks', t: 'textarea', full: 1 }, p))),
+    h('div', { class: 'grid', style: 'margin-top:10px' }, closed ? null : h('div', {}, h('label', { class: 'f' }, 'Move status to'), stSel), field({ k: 'comment', l: 'Status change note (required for hold / cancel / going back)', full: 1 }, p)),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', onclick: e => { const patch = Object.assign({}, p, { hr_checks: checks, row_version: r.row_version }); if (!patch.status) delete patch.status;
+      act(e.target, () => call('hr.update', { id: r.req_id, patch: patch }), 'Saved').then(() => go('detail', { id: r.req_id })); } }, 'Save HR updates'),
+      pre ? h('button', { onclick: async e => { const why = await ask('Return to requester', 'What is missing / needs clarification?'); if (why) act(e.target, () => call('appr.hrReturn', { id: r.req_id, comments: why }), 'Returned').then(() => go('detail', { id: r.req_id })); } }, 'Return as incomplete') : null),
+    rec.indexOf(r.status) >= 0 && !closed ? h('div', { class: gatesOk || r.status !== 'APPROVED' ? '' : 'locked' }, h('h3', {}, 'Record interview stage'), h('div', { class: 'grid' }, field({ k: 'stage', l: 'Stage', t: 'select', o: 'ASSESSMENT_STAGE' }, iv), field({ k: 'date', l: 'Date', t: 'date' }, iv),
+      field({ k: 'candidates', l: 'Candidates', t: 'number' }, iv), field({ k: 'notes', l: 'Notes' }, iv)), h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => { if (!iv.stage) return toast('Choose a stage', true);
+      act(e.target, () => call('hr.update', { id: r.req_id, patch: { interview: iv } }), 'Interview recorded').then(() => go('detail', { id: r.req_id })); } }, 'Add interview record')) : null,
+    r.status === 'PENDING_BA_UNDERTAKING' ? h('div', {}, h('h3', {}, 'Signed undertaking received offline?'), h('div', { class: 'row' }, fi, h('button', { class: 'sm', onclick: async e => { const nm = await ask('Verify signed undertaking', 'BA signatory name as on the signed document', { input: 1 }); if (!nm) return;
+      act(e.target, async () => call('und.uploadSigned', { id: r.req_id, file: await fileToPayload(fi.files[0]), name: nm }), 'Signed undertaking verified').then(() => go('detail', { id: r.req_id })); } }, 'Upload & verify'))) : null);
+}
+
+/* ============ BA receivables (Finance) ============ */
+VIEWS.recv = async p => {
+  const f = p.filters || {}, rows = await call('recv.list', { filters: f }), fin = has('FINANCE') || has('ADMIN');
+  const sum = st => rows.filter(x => st.indexOf(x.status) >= 0).reduce((a, x) => a + Number(x.total || 0) - Number(x.adjusted_total || 0), 0);
+  const actBtn = x => !fin || ['CANCELLED', 'ADJUSTED', 'CLOSED', 'WAIVED'].indexOf(x.status) >= 0 ? '' : h('div', { class: 'row' },
+    x.status !== 'COMMITTED' ? h('button', { class: 'sm primary', onclick: () => { const m = { amount: x.type === 'HIRING_FEE' ? x.balance : x.total, claim_ref: '', period: '', on: new Date().toISOString().slice(0, 10) };
+      modal('Record adjustment – ' + x.rec_id, h('div', {}, h('div', { class: 'alert info' }, x.notes), h('div', { class: 'grid' }, field({ k: 'amount', l: 'Amount adjusted (₹)', t: 'number', req: 1 }, m), field({ k: 'claim_ref', l: 'BA claim reference', req: 1 }, m),
+        field({ k: 'period', l: 'Claim period (e.g. Dec-2026)' }, m), field({ k: 'on', l: 'Adjusted on', t: 'date' }, m))),
+        [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, () => call('recv.update', { id: x.rec_id, p: Object.assign({ action: 'ADJUST' }, m) }), 'Adjustment recorded & emailed').then(() => { c(); go('recv'); }) }]); } }, 'Record adjustment') : h('span', { class: 'small muted' }, 'Due when filled'),
+    x.type === 'SALARY_RECOVERY' && x.status === 'RECOVERING' ? h('button', { class: 'sm', onclick: async e => { const n = await ask('Close salary recovery', 'Reason (e.g. employee exited / deployment ended)'); if (n) act(e.target, () => call('recv.update', { id: x.rec_id, p: { action: 'CLOSE', note: n } }), 'Closed').then(() => go('recv')); } }, 'Close recovery') : null,
+    h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Waive receivable', 'Reason / approval reference'); if (n) act(e.target, () => call('recv.update', { id: x.rec_id, p: { action: 'WAIVE', note: n } }), 'Waived').then(() => go('recv')); } }, 'Waive'));
+  return h('div', {}, h('h1', {}, 'BA receivables'), h('div', { class: 'alert info' }, 'Information for Finance – no approval needed. Receivables are created when a BA accepts an undertaking, become due when the position is filled (one-time fee) or start recovering from the joining date (salary recovery), and are adjusted against the BA claim here.'),
+    h('div', { class: 'stats', style: 'margin-bottom:12px' }, [['Committed (not yet due)', sum(['COMMITTED'])], ['Due / recovering – balance', sum(['DUE', 'RECOVERING'])], ['Adjusted to date', rows.reduce((a, x) => a + Number(x.adjusted_total || 0), 0)]].map(c => h('div', { class: 'stat' }, h('b', {}, inr(c[1])), h('span', {}, c[0])))),
+    h('div', { class: 'tabs' }, [['', 'All'], ['COMMITTED', 'Committed'], ['DUE', 'Due'], ['RECOVERING', 'Recovering'], ['ADJUSTED', 'Adjusted'], ['CANCELLED', 'Cancelled']].map(t => h('a', { class: (f.status || '') === t[0] ? 'on' : '', onclick: () => go('recv', { filters: { status: t[0] } }) }, t[1]))),
+    table([{ l: 'Receivable', f: x => [h('b', {}, x.rec_id), h('div', { class: 'small' }, h('a', { onclick: () => go('detail', { id: x.req_id }) }, x.req_id))] }, { l: 'BA', f: x => [x.ba_firm, h('div', { class: 'small muted' }, x.ba_email)] },
+      { l: 'Type', f: x => [x.type === 'HIRING_FEE' ? 'Hiring fee' : 'Salary recovery', h('div', { class: 'small muted' }, x.frequency)] }, { l: 'Total', f: x => inr(x.total) + (x.type === 'SALARY_RECOVERY' ? '/mo' : '') },
+      { l: 'Adjusted', f: x => [inr(x.adjusted_total), (x.adjustments || []).length ? h('div', { class: 'small muted' }, x.adjustments.map(a => a.claim_ref + ' ' + inr(a.amount)).join('; ')) : null] },
+      { l: 'Status', f: x => badge(x.status === 'ADJUSTED' || x.status === 'CLOSED' ? 'APPROVED' : x.status === 'CANCELLED' || x.status === 'WAIVED' ? 'CANCELLED' : 'PENDING', x.status) }, { l: 'Due from', f: x => fmtD(x.due_from) }, { l: 'Basis', f: x => h('span', { class: 'small' }, x.notes) }, { l: '', f: actBtn }], rows, null, 'No BA receivables yet.'));
+};
+
+/* ============ approvals ============ */
+VIEWS.approvals = async () => {
+  const q = await call('req.queue'); S.queue = q;
+  return h('div', {}, h('h1', {}, 'My approvals'), h('div', { class: 'card' }, h('h2', {}, 'Department Head confirmation (' + q.deptHead.length + ')'), table(reqCols, q.deptHead, r => go('detail', { id: r.req_id }), 'Nothing waiting for you.')),
+    has('FINANCE') ? h('div', { class: 'card' }, h('h2', {}, 'Finance budget approval – company hiring only (' + q.finance.length + ')'), table(reqCols, q.finance, r => go('detail', { id: r.req_id }), 'Nothing waiting for Finance.')) : null);
+};
+
+/* ============ HR desk ============ */
+VIEWS.hr = async p => {
+  const f = p.filters || { status: 'OPEN' }, rows = await call('req.list', { filters: f });
+  const groups = [['New / pending approval', r => /^PENDING|RETURNED/.test(r.status)], ['Ready to source', r => r.status === 'APPROVED'], ['Sourcing / screening', r => ['SOURCING', 'SCREENING'].indexOf(r.status) >= 0],
+    ['Interviews', r => r.status === 'INTERVIEWS'], ['Offer released', r => r.status === 'OFFER_RELEASED'], ['On hold', r => r.status === 'ON_HOLD']];
+  return h('div', {}, h('h1', {}, 'HR Talent Acquisition desk'), filterBar(f, nf => go('hr', { filters: nf })),
+    h('div', { class: 'stats', style: 'margin-bottom:12px' }, groups.map(g => h('div', { class: 'stat' }, h('b', {}, rows.filter(g[1]).length), h('span', {}, g[0])))),
+    table(reqCols.concat([{ l: 'Recruiter', k: 'recruiter_email' }, { l: 'Age (days)', f: r => r.submitted_at ? Math.floor((Date.now() - new Date(r.submitted_at)) / 864e5) : '' }]), rows, r => go('detail', { id: r.req_id }), 'No requisitions match.'));
+};
+
+/* ============ JD library ============ */
+const JD_DEFS = [{ k: 'title', l: 'Title', req: 1 }, { k: 'designation', l: 'Designation', o: 'DESIGNATION' }, { k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT', req: 1 }, { k: 'job_family', l: 'Job family', t: 'select', o: 'JOB_FAMILY' },
+  { k: 'seniority', l: 'Seniority', t: 'select', o: 'SENIORITY' }, { k: 'exp_min', l: 'Experience min (yrs)', t: 'number' }, { k: 'exp_max', l: 'Experience max (yrs)', t: 'number' }, { k: 'status', l: 'Status', t: 'opts', o: ['DRAFT', 'APPROVED'] },
+  { k: 'role_summary', l: 'Role summary', t: 'textarea', full: 1 }, { k: 'responsibilities', l: 'Key responsibilities', t: 'textarea', full: 1 }, { k: 'qualifications', l: 'Qualifications' }, { k: 'min_experience', l: 'Minimum experience' },
+  { k: 'pref_experience', l: 'Preferred experience' }, { k: 'essential_skills', l: 'Essential skills' }, { k: 'preferred_skills', l: 'Preferred skills' }, { k: 'certifications', l: 'Certifications' }, { k: 'other_requirements', l: 'Other requirements' }, { k: 'notes', l: 'Internal notes', full: 1 }];
+VIEWS.jd = async p => {
+  const f = p.filters || {}, list = await call('jd.list', { filters: f }), m = Object.assign({}, f);
+  return h('div', {}, h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Job Description library'), staff() ? h('button', { class: 'primary', onclick: () => jdEdit({ status: 'DRAFT' }) }, '+ New JD') : null, staff() ? h('button', { onclick: () => jdEdit({ status: 'DRAFT' }, true) }, 'Upload Word/PDF JD') : null),
+    h('div', { class: 'card' }, h('div', { class: 'grid' }, field({ k: 'q', l: 'Search' }, m), field({ k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT' }, m), field({ k: 'job_family', l: 'Job family', t: 'select', o: 'JOB_FAMILY' }, m),
+      field({ k: 'seniority', l: 'Seniority', t: 'select', o: 'SENIORITY' }, m), staff() ? field({ k: 'status', l: 'Status', t: 'select', o: ['DRAFT', 'APPROVED', 'ARCHIVED'] }, m) : null, staff() ? field({ k: 'includeArchived', l: 'Archived', t: 'bool', cb: 'Include archived' }, m) : null),
+      h('button', { class: 'sm primary', style: 'margin-top:8px', onclick: () => go('jd', { filters: m }) }, 'Search')),
+    h('div', { class: 'alert info' }, 'Templates marked "starter" are generic examples, not company-approved JDs. Editing a requisition\'s JD never changes the library master.'),
+    table([{ l: 'Title', f: j => [h('b', {}, j.title), j.starter ? h('span', { class: 'badge grey', style: 'margin-left:6px' }, 'starter') : null] }, { l: 'Department', k: 'department' }, { l: 'Family', k: 'job_family' }, { l: 'Seniority', k: 'seniority' },
+      { l: 'Experience', f: j => (j.exp_min || 0) + '–' + (j.exp_max || '') + ' yrs' }, { l: 'Status', f: j => badge(j.status) }, { l: 'Version', k: 'version' }], list, j => jdShow(j.jd_id), 'No JDs found.'));
+};
+async function jdShow(id) {
+  const j = await act(null, () => call('jd.get', { id: id }));
+  const body = h('div', {}, h('div', { class: 'kv' }, JD_DEFS.filter(d => j[d.k] !== '' && j[d.k] !== undefined).map(d => [d.l, String(j[d.k])])),
+    j.versions.length ? h('div', { style: 'margin-top:10px' }, h('h3', {}, 'Versions'), table([{ l: 'v', k: 'version' }, { l: 'Status', k: 'status' }, { l: 'By', k: 'created_by' }, { l: 'At', f: v => fmtDT(v.created_at) }, { l: '', f: v => v.is_current ? 'current' : '' }], j.versions)) : null);
+  const b = [{ label: 'Close', fn: (e, c) => c() }];
+  if (j.file_id) b.push({ label: 'Download file', fn: e => act(e.target, async () => { const f = await call('jd.file', { id: id }); download(f.name, f.mime, f.base64); }) });
+  if (staff()) b.push({ label: 'Clone', fn: (e, c) => act(e.target, () => call('jd.clone', { id: id }), 'Cloned').then(() => { c(); go('jd'); }) },
+    { label: j.status === 'APPROVED' ? 'Mark draft' : 'Approve', fn: (e, c) => act(e.target, () => call('jd.status', { id: id, status: j.status === 'APPROVED' ? 'DRAFT' : 'APPROVED' }), 'Updated').then(() => { c(); go('jd'); }) },
+    { label: 'Archive', cls: 'bad', fn: (e, c) => { if (confirm('Archive this JD?')) act(e.target, () => call('jd.status', { id: id, status: 'ARCHIVED' }), 'Archived').then(() => { c(); go('jd'); }); } },
+    { label: 'Edit (new version)', cls: 'primary', fn: (e, c) => { c(); jdEdit(j); } });
+  modal(j.title + ' (v' + j.version + ')', body, b);
+}
+function jdEdit(j, upload) {
+  const m = Object.assign({}, j), fi = h('input', { type: 'file', accept: '.pdf,.doc,.docx' });
+  modal(j.jd_id ? 'Edit ' + j.jd_id + ' – saves as version ' + (Number(j.version) + 1) : (upload ? 'Upload JD file' : 'New JD'), h('div', {}, upload || j.jd_id ? h('div', { style: 'margin-bottom:10px' }, h('label', { class: 'f' }, upload ? 'Word/PDF file' : 'Replace file (optional)'), fi) : null,
+    h('div', { class: 'grid' }, JD_DEFS.map(d => field(d, m)))), [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => {
+      if (!m.title || !m.department) return toast('Title and department are required.', true);
+      act(e.target, async () => fi.files[0] ? call('jd.upload', { jd: m, file: await fileToPayload(fi.files[0]) }) : call('jd.save', { jd: m }), 'JD saved').then(() => { c(); go('jd'); }); } }]);
+}
+
+/* ============ reports ============ */
+VIEWS.reports = async p => {
+  const names = S.meta.reports || {}, sel = h('select', {}, Object.keys(names).map(k => h('option', { value: k, selected: p.name === k ? 'selected' : null }, names[k]))), out = h('div', {});
+  const f = p.filters || {};
+  const run = async () => { out.innerHTML = ''; out.appendChild(h('div', { class: 'boot' }, h('span', { class: 'spin' })));
+    try { const r = await call('report.get', { name: sel.value, filters: f }); out.innerHTML = '';
+      out.appendChild(h('div', { class: 'row', style: 'margin-bottom:8px' }, h('h2', { class: 'grow' }, r.title + ' (' + r.rows.length + ' rows)'), h('button', { class: 'sm', onclick: () => csv(r) }, 'Download CSV'),
+        h('button', { class: 'sm', onclick: e => act(e.target, () => call('report.export', { name: sel.value, filters: f })).then(x => modal('Exported', h('div', {}, 'Saved to 04_Reports_Exports: ', h('a', { href: x.url, target: '_blank' }, x.title)), [{ label: 'Close', fn: (e2, c) => c() }])) }, 'Export to Google Sheet')));
+      out.appendChild(table(r.headers.map((hh, i) => ({ l: hh, f: row => typeof row[i] === 'number' && /₹/.test(hh) ? inr(row[i]) : row[i] })), r.rows, null, 'No data for these filters.'));
+    } catch (e) { out.innerHTML = ''; out.appendChild(h('div', { class: 'alert bad' }, e.message)); } };
+  setTimeout(run, 0);
+  return h('div', {}, h('h1', {}, 'Reports'), h('div', { class: 'card row' }, h('div', { class: 'grow' }, h('label', { class: 'f' }, 'Report'), sel), h('button', { class: 'primary', onclick: run }, 'Run')),
+    filterBar(f, nf => go('reports', { name: sel.value, filters: nf }), ['from', 'to', 'department', 'location', 'track', 'status', 'recruiter']), h('div', { class: 'card' }, out));
+};
+function csv(r) {
+  const q = v => { v = v === null || v === undefined ? '' : String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const text = '﻿' + [r.headers].concat(r.rows).map(row => row.map(q).join(',')).join('\r\n');
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: r.title.replace(/[^\w]+/g, '_') + '.csv' }); document.body.appendChild(a); a.click(); a.remove();
+}
+
+/* ============ admin ============ */
+VIEWS.admin = async p => {
+  const tabs = has('ADMIN') ? [['settings', 'Settings'], ['users', 'Users & roles'], ['lookups', 'Master data & routing'], ['rates', 'BA Commercials & Rate Card'], ['und', 'Undertaking templates'], ['email', 'Email'], ['storage', 'Storage, Ownership & Migration'], ['audit', 'Audit log']]
+    : [['email', 'Email'], ['settings', 'Settings'], ['users', 'Users']];
+  const tab = p.tab || tabs[0][0], body = await ADMIN[tab]();
+  return h('div', {}, h('h1', {}, has('ADMIN') ? 'Administration' : 'Email & settings'), h('div', { class: 'tabs' }, tabs.map(t => h('a', { class: t[0] === tab ? 'on' : '', onclick: () => go('admin', { tab: t[0] }) }, t[1]))), body);
+};
+const ADMIN = {};
+ADMIN.settings = async () => {
+  const s = await call('admin.settings');
+  return h('div', {}, s.warnings.map(w => h('div', { class: 'alert' }, '⚠ ' + w)),
+    table([{ l: 'Key', f: r => h('div', {}, h('b', { class: 'mono' }, r.key), h('div', { class: 'small muted' }, r.description)) },
+      { l: 'Value', f: r => { const inp = r.type === 'bool' ? h('select', {}, ['TRUE', 'FALSE'].map(v => h('option', { selected: String(r.value).toUpperCase() === v ? 'selected' : null }, v))) : h('input', { value: r.value, type: r.type === 'num' ? 'number' : 'text' });
+        return h('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.settingSave', { key: r.key, value: inp.value }), 'Saved').then(() => go('admin', { tab: 'settings' })) }, 'Save')); } },
+      { l: 'Last change', f: r => h('span', { class: 'small muted' }, (r.updated_by || '') + ' ' + fmtDT(r.updated_at)) }], s.rows));
+};
+ADMIN.users = async () => {
+  const us = await call('admin.users'), adm = has('ADMIN'), nu = { email: '', name: '', roles: [] };
+  return h('div', {}, adm ? h('div', { class: 'card' }, h('h2', {}, 'Pre-register a staff account'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Email', t: 'email' }, nu), field({ k: 'name', l: 'Name' }, nu), field({ k: 'roles', l: 'Roles', t: 'checks', o: ['HR', 'FINANCE', 'ADMIN'] }, nu)),
+    h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.userAdd', nu), 'User added').then(() => go('admin', { tab: 'users' })) }, 'Add'), h('div', { class: 'help' }, 'HR/Finance/Admin roles are limited to STAFF_DOMAINS accounts. Finance emails listed in Settings get the role automatically.')) : null,
+    table([{ l: 'User', f: u => [h('b', {}, u.name), h('div', { class: 'small muted' }, u.email), u.user_id ? null : h('span', { class: 'badge grey' }, 'not signed in yet')] },
+      { l: 'Type / location', f: u => [u.user_type === 'BA_PARTNER' ? 'BA partner – ' + (u.ba_firm || '') : u.user_type === 'CRUX_BM' ? 'Crux – ' + (u.designation || '') : '—', h('div', { class: 'small muted' }, [u.location || u.ba_location, u.city, u.zone].filter(Boolean).join(', '))] },
+      { l: 'Mobile', k: 'mobile' }, { l: 'Roles', f: u => { const cur = String(u.roles || '').split(','), m = { r: cur.filter(x => x && x !== 'REQUESTER') };
+        return adm ? h('div', {}, field({ k: 'r', l: '', t: 'checks', o: ['HR', 'FINANCE', 'ADMIN'] }, m), h('div', { class: 'small muted' }, 'Effective: ' + u.effective_roles.join(', ')), h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.userUpdate', { key: u.user_id || u.email, patch: { roles: m.r } }), 'Roles saved').then(() => go('admin', { tab: 'users' })) }, 'Save roles')) : u.effective_roles.join(', '); } },
+      { l: 'Status', f: u => h('select', { onchange: e => act(null, () => call('admin.userUpdate', { key: u.user_id || u.email, patch: { status: e.target.value } }), 'Status updated') }, ['ACTIVE', 'PENDING', 'INACTIVE'].map(s => h('option', { selected: u.status === s ? 'selected' : null }, s))) },
+      { l: 'Last login', f: u => fmtDT(u.last_login) }], us));
+};
+ADMIN.lookups = async () => {
+  const rows = await call('admin.lookups'), cats = Array.from(new Set(rows.map(r => r.category).concat(['ROUTING', 'COST_CENTRE']))).sort();
+  const st = { cat: S.adminCat || 'ROUTING' }, nr = { category: st.cat, value: '', label: '', parent: '', extra: '', sort: 99, active: true };
+  const isR = st.cat === 'ROUTING';
+  return h('div', {}, h('div', { class: 'card row' }, h('div', {}, h('label', { class: 'f' }, 'Category'), h('select', { onchange: e => { S.adminCat = e.target.value; go('admin', { tab: 'lookups' }); } }, cats.map(c => h('option', { selected: c === st.cat ? 'selected' : null }, c))))),
+    isR ? h('div', { class: 'alert info' }, 'Department Head routing: Value = Department, Parent = Zone (or * for all zones), Label = Department Head email, Extra = alternate approver email (used when the requester is the Department Head). Unrouted departments go to ESCALATION_APPROVER.') : null,
+    h('div', { class: 'card' }, h('h2', {}, 'Add / update'), h('div', { class: 'grid' }, field({ k: 'value', l: isR ? 'Department' : 'Value', o: isR ? 'DEPARTMENT' : null }, nr), field({ k: 'label', l: isR ? 'Dept Head email' : 'Label (display)' }, nr),
+      field({ k: 'parent', l: isR ? 'Zone or *' : 'Parent (e.g. department for designations)' }, nr), field({ k: 'extra', l: isR ? 'Alternate approver email' : 'Extra' }, nr), field({ k: 'sort', l: 'Sort', t: 'number' }, nr)),
+      h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.lookupSave', { row: nr }), 'Saved').then(() => go('admin', { tab: 'lookups' })) }, 'Save')),
+    table([{ l: 'Value', k: 'value' }, { l: 'Label', k: 'label' }, { l: 'Parent', k: 'parent' }, { l: 'Extra', k: 'extra' }, { l: 'Sort', k: 'sort' }, { l: 'Active', f: r => r.active ? 'Yes' : 'No' },
+      { l: '', f: r => h('div', { class: 'row' }, h('button', { class: 'sm', onclick: () => { const m = Object.assign({}, r); modal('Edit ' + r.category, h('div', { class: 'grid' }, ['value', 'label', 'parent', 'extra', 'sort'].map(k => field({ k: k, l: k }, m)), field({ k: 'active', l: 'Active', t: 'bool' }, m)),
+        [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, () => call('admin.lookupSave', { row: m, original: r }), 'Saved').then(() => { c(); go('admin', { tab: 'lookups' }); }) }]); } }, 'Edit')) }],
+      rows.filter(r => r.category === st.cat)));
+};
+ADMIN.rates = async () => {
+  const rows = await call('rate.list', { history: true }), today = new Date().toISOString().slice(0, 10);
+  const edit = r => { const m = r ? Object.assign({}, r, { effective_from: today, change_note: '' }) : { tax_name: 'GST', tax_pct: 18, effective_from: today };
+    modal(r ? 'New version of ' + r.rate_id + ' (current v' + r.version + ')' : 'Add rate', h('div', {}, r ? h('div', { class: 'alert info' }, 'Saving creates version ' + (Number(r.version) + 1) + ' from the effective date. Requisitions and undertakings already using v' + r.version + ' keep their original fee.') : null,
+      h('div', { class: 'grid' }, field({ k: 'category', l: 'Designation category' }, m), field({ k: 'grade_slab', l: 'Grade slab', t: 'select', o: 'GRADE_SLAB', req: 1 }, m), field({ k: 'ba_code', l: 'BA code (blank = all BAs)' }, m),
+        field({ k: 'fee', l: 'One-time fee per position (₹)', t: 'number', req: 1 }, m), field({ k: 'tax_name', l: 'Tax name' }, m), field({ k: 'tax_pct', l: 'Tax %', t: 'number' }, m), field({ k: 'effective_from', l: 'Effective from', t: 'date', req: 1 }, m),
+        field({ k: 'expenses', l: 'Separately chargeable expenses', t: 'textarea', full: 1 }, m), field({ k: 'payment_terms', l: 'Payment terms', t: 'textarea', full: 1 }, m), field({ k: 'change_note', l: 'Reason for change', full: 1 }, m))),
+      [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, () => call('rate.save', { rate: m }), 'Rate saved').then(() => { c(); go('admin', { tab: 'rates' }); }) }]); };
+  return h('div', {}, h('div', { class: 'row', style: 'margin-bottom:10px' }, h('button', { class: 'primary', onclick: () => edit(null) }, '+ Add rate'), h('span', { class: 'muted small' }, 'Rates are versioned: changes never alter accepted undertakings or submitted requisitions.')),
+    table([{ l: 'Rate', f: r => h('b', {}, r.rate_id + ' v' + r.version) }, { l: 'Slab / category', f: r => [r.grade_slab, h('div', { class: 'small muted' }, r.category)] }, { l: 'BA code', f: r => r.ba_code || 'All' },
+      { l: 'Fee', f: r => inr(r.fee) + ' + ' + r.tax_name + ' ' + r.tax_pct + '%' }, { l: 'Effective', f: r => fmtD(r.effective_from) + ' → ' + (r.effective_to ? fmtD(r.effective_to) : 'open') },
+      { l: 'Active', f: r => badge(String(r.active).toUpperCase() === 'TRUE' ? 'ACTIVE' : 'INACTIVE', String(r.active).toUpperCase() === 'TRUE' ? 'Active' : 'Inactive') },
+      { l: '', f: r => h('div', { class: 'row' }, h('button', { class: 'sm', onclick: () => edit(r) }, 'Modify'), h('button', { class: 'sm', onclick: e => act(e.target, () => call('rate.toggle', { id: r.rate_id, version: r.version, active: String(r.active).toUpperCase() !== 'TRUE' }), 'Updated').then(() => go('admin', { tab: 'rates' })) }, String(r.active).toUpperCase() === 'TRUE' ? 'Deactivate' : 'Activate')) }], rows, null, 'No rates yet – add the designation/grade slabs and fees.'));
+};
+ADMIN.und = async () => {
+  const t = await call('admin.undTemplates');
+  return h('div', {}, h('div', { class: 'alert info' }, 'Placeholders: {{reqId}} {{designation}} {{positions}} {{baFirm}} {{baLocation}} {{deployStart}} {{deployEnd}} {{components}} {{monthlyRecovery}} {{claimRef}} {{claimFrequency}} {{claimOwner}} {{attendanceApprover}} {{gradeSlab}} {{employer}} {{offerBy}} {{payrollBy}} {{support}} {{fee}} {{feeWords}} {{taxName}} {{taxPct}} {{expenses}} {{paymentTerms}} {{rateId}} {{rateVersion}}. Saving increments the version; issued undertakings keep the wording they were issued with.'),
+    t.map(x => { const ta = h('textarea', { style: 'min-height:260px', class: 'mono' }, x.text); return h('div', { class: 'card' }, h('h2', {}, (x.type === 'SALARY_RECOVERY' ? 'Salary recovery (BA deployment)' : 'Recruitment assistance charges') + ' – v' + x.version), ta,
+      h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.undTemplateSave', { type: x.type, text: ta.value }), 'Template saved').then(() => go('admin', { tab: 'und' })) }, 'Save as new version')); }));
+};
+ADMIN.email = async () => {
+  const [tpl, log] = await Promise.all([call('email.templates'), call('email.log', {})]);
+  const test = { to: S.me.email };
+  return h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Send test email'), h('div', { class: 'row' }, h('div', { class: 'grow' }, field({ k: 'to', l: 'To', t: 'email' }, test)), h('button', { onclick: e => act(e.target, () => call('email.test', test)).then(r => toast('Test: ' + r.status + ' → ' + r.to)) }, 'Send test'))),
+    h('div', { class: 'card' }, h('h2', {}, 'Notification templates'), h('div', { class: 'help', style: 'margin-bottom:8px' }, 'Recipients: REQUESTER, HR, DEPT_HEAD, FINANCE, ADMIN, RECRUITER, BA, APPROVER or literal emails. Placeholders: {{reqId}} {{designation}} {{requester}} {{status}} {{decision}} {{comments}} {{nextStep}} {{recruiter}} {{offerDate}} {{joiningDate}} {{undLink}} {{days}}'),
+      table([{ l: 'Event', f: t => h('b', { class: 'mono' }, t.event) }, { l: 'On', f: t => t.enabled ? '✓' : '✗' }, { l: 'To / CC', f: t => [t.to, h('div', { class: 'small muted' }, t.cc)] }, { l: 'Subject', k: 'subject' },
+        { l: '', f: t => h('button', { class: 'sm', onclick: () => { const m = Object.assign({}, t); modal('Template ' + t.event, h('div', { class: 'grid' }, field({ k: 'enabled', l: 'Enabled', t: 'bool' }, m), field({ k: 'to', l: 'To', full: 1 }, m), field({ k: 'cc', l: 'CC', full: 1 }, m), field({ k: 'subject', l: 'Subject', full: 1 }, m), field({ k: 'action', l: 'Action required text', t: 'textarea', full: 1 }, m)),
+          [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, () => call('email.templateSave', { event: t.event, t: m }), 'Saved').then(() => { c(); go('admin', { tab: 'email' }); }) }]); } }, 'Edit') }], tpl)),
+    h('div', { class: 'card' }, h('h2', {}, 'Email log (latest 300)'), table([{ l: 'When', f: e => fmtDT(e.at) }, { l: 'Event', k: 'event' }, { l: 'Req', k: 'req_id' }, { l: 'To', f: e => h('span', { class: 'small' }, e.to) }, { l: 'Subject', k: 'subject' },
+      { l: 'Status', f: e => [badge(e.status), e.error ? h('div', { class: 'small muted' }, e.error) : null] }, { l: 'Tries', k: 'attempts' },
+      { l: '', f: e => ['FAILED', 'HELD', 'DISABLED_TYPE'].indexOf(e.status) >= 0 ? h('button', { class: 'sm', onclick: ev => act(ev.target, () => call('email.retry', { id: e.email_id }), 'Retried').then(() => go('admin', { tab: 'email' })) }, 'Retry') : '' }], log)));
+};
+ADMIN.audit = async () => {
+  const m = { q: S.auditQ || '' }, rows = await call('admin.audit', { filters: m });
+  return h('div', {}, h('div', { class: 'card row' }, h('div', { class: 'grow' }, field({ k: 'q', l: 'Search (user, action, ID, value)' }, m)), h('button', { onclick: () => { S.auditQ = m.q; go('admin', { tab: 'audit' }); } }, 'Search')),
+    table([{ l: 'When', f: l => fmtDT(l.at) }, { l: 'Who', k: 'actor_email' }, { l: 'Action', k: 'action' }, { l: 'Entity', f: l => l.entity + ' ' + l.entity_id }, { l: 'Req', k: 'req_id' }, { l: 'Field', k: 'field' }, { l: 'Old', k: 'old_value' }, { l: 'New', k: 'new_value' }, { l: 'Details', k: 'details' }], rows));
+};
+ADMIN.storage = async () => {
+  const s = await call('storage.info'), m = { folderId: '', confirm: '', email: '', rootId: '', ssId: '' }, out = h('div', {});
+  const job = s.job, show = x => { out.innerHTML = ''; out.appendChild(h('pre', { class: 'small pre', style: 'background:#f6f8fc;padding:10px;border-radius:8px;max-height:300px;overflow:auto' }, typeof x === 'string' ? x : JSON.stringify(x, null, 2))); };
+  const run = async () => { let r; do { r = await call('storage.step'); show('Copying… ' + (r.job ? r.job.copied : 0) + ' files copied so far. Keep this tab open.'); } while (!r.done); show('Copy complete. Now run Verify.'); go('admin', { tab: 'storage' }); };
+  const checklist = ['In the current app: Admin → Storage → "Grant editor access" to the HR account (gives HR access to all folders and the master sheet).',
+    'Sign in to the HR Google account → open the Apps Script project → File › Make a copy (HR now owns the copy).',
+    'In the copy: Project Settings › Script properties – add GIS_CLIENT_ID, ACTIVE_SS_ID and ROOT_ID (values shown above).',
+    'Run setup() from the editor as HR and approve the permissions (re-authorisation; recreates the daily trigger under HR).',
+    'Deploy › New deployment › Web app (Execute as: Me = HR; Access: Anyone with Google account). Add the new sandbox origin to the OAuth client.',
+    'Confirm the Gmail sender: mail now goes from the HR account; set EMAIL_FROM_ALIAS only if it is a verified send-as alias of HR.',
+    'Open the NEW app as Admin → Storage → enter a destination folder in HR\'s Drive → Check → Dry-run → Start copy → Verify → Switch. Copies are owned by HR.',
+    'Verify: sign in, open a few requisitions, download a PDF and an attachment, send a test email.',
+    'Update APP_URL in Settings, tell users the new link, then in the OLD project delete its trigger and archive the old deployment (Deploy › Manage deployments). Old data stays as LEGACY – nothing is deleted.'];
+  return h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Current storage'), h('div', { class: 'kv' }, 'Running as (deployment owner)', s.runningAs, 'Script ID', s.scriptId, 'App URL', s.appUrl,
+    'Root folder', h('a', { href: s.root.url, target: '_blank' }, s.root.name), 'ROOT_ID', h('span', { class: 'mono' }, s.root.id), 'Master spreadsheet', h('a', { href: s.ss.url, target: '_blank' }, s.ss.name),
+    'ACTIVE_SS_ID', h('span', { class: 'mono' }, s.ss.id), 'Spreadsheet owner', s.ss.owner, 'Last backup', fmtDT(s.lastBackup) || 'never', 'Last migration event', s.lastMigration ? s.lastMigration.action + ' ' + s.lastMigration.status + ' · ' + fmtDT(s.lastMigration.at) : 'none',
+    'Previous locations (rollback)', s.history.length ? s.history.map(x => x.ssId + ' (' + fmtDT(x.at) + ')').join('\n') : 'none'),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: e => act(e.target, () => call('storage.backup'), 'Backup created').then(() => go('admin', { tab: 'storage' })) }, 'Back up now'),
+      h('button', { onclick: e => act(e.target, () => call('storage.dailyJobs')).then(x => toast('Daily jobs: ' + JSON.stringify(x))) }, 'Run reminders/backup/archive now'))),
+    h('div', { class: 'card' }, h('h2', {}, 'Migration wizard'), job ? h('div', { class: 'alert info' }, 'Job ' + job.id + ' – phase ' + job.phase + (job.copied !== undefined ? ' · ' + job.copied + ' files copied' : '')) : null,
+      h('div', { class: 'grid' }, field({ k: 'folderId', l: '1–2. Destination folder ID (in the new owner\'s Drive)', help: 'The part after /folders/ in the Drive URL' }, m)),
+      h('div', { class: 'row', style: 'margin-top:8px' },
+        h('button', { onclick: e => act(e.target, () => call('storage.check', { folderId: m.folderId })).then(show) }, '3. Check permissions'),
+        h('button', { onclick: e => act(e.target, () => call('storage.dryRun', { folderId: m.folderId })).then(r => { show(r); }) }, '4–5. Dry-run (count)'),
+        h('button', { class: 'primary', disabled: !(job && (job.phase === 'DRY_RUN' || job.phase === 'COPY')), onclick: e => { if (!confirm('Start migration? A backup is taken, the app goes into maintenance mode and files are copied. Nothing is deleted.')) return; act(e.target, async () => { if (job.phase === 'DRY_RUN') { const r = await call('storage.start'); if (r.done) return; } await run(); }); } }, job && job.phase === 'COPY' ? 'Resume copy' : '6–7. Back up & copy'),
+        h('button', { disabled: !(job && ['COPIED', 'VERIFIED'].indexOf(job.phase) >= 0), onclick: e => act(e.target, () => call('storage.verify')).then(r => show((r.ok ? 'PASSED' : 'FAILED') + '\n' + r.checks.map(c => (c.ok ? '✓ ' : '✗ ') + c.name + ': expected ' + c.expected + ', got ' + c.actual).join('\n'))) }, '8. Verify'),
+        h('button', { class: 'ok', disabled: !(job && job.phase === 'VERIFIED'), onclick: async e => { const c = await ask('Switch active storage', 'Type SWITCH to confirm', { input: 1, note: 'The new location becomes active. The old location is kept, renamed LEGACY and protected. You can roll back.' }); if (c) act(e.target, () => call('storage.switch', { confirm: c }), 'Switched').then(() => go('admin', { tab: 'storage' })); } }, '9–10. Switch'),
+        job ? h('button', { class: 'ghost', onclick: e => { if (confirm('Cancel this migration job? Copied files are left in place.')) act(e.target, () => call('storage.cancel'), 'Cancelled').then(() => go('admin', { tab: 'storage' })); } }, 'Cancel job') : null,
+        s.history.length ? h('button', { class: 'bad', onclick: async e => { const c = await ask('Roll back', 'Type ROLLBACK to confirm', { input: 1, note: 'Returns to ' + s.history[s.history.length - 1].ssId + '. Records created since the switch stay only in the current location.' }); if (c) act(e.target, () => call('storage.rollback', { confirm: c }), 'Rolled back').then(() => go('admin', { tab: 'storage' })); } }, 'Rollback') : null), out),
+    h('div', { class: 'card' }, h('h2', {}, 'Other options'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Staff account email' }, m)), h('div', { class: 'row', style: 'margin-top:8px' },
+      h('button', { onclick: e => act(e.target, () => call('storage.grant', { email: m.email }), 'Editor access granted') }, 'Grant editor access'),
+      h('button', { onclick: e => { if (confirm('Transfer ownership of all system files to ' + m.email + '? Works only inside the same Google Workspace domain.')) act(e.target, () => call('storage.transfer', { email: m.email })).then(show); } }, 'Transfer ownership (same Workspace)')),
+      h('h3', {}, 'A. Change active folder (attach existing system copy)'), h('div', { class: 'grid' }, field({ k: 'rootId', l: 'Root folder ID' }, m), field({ k: 'ssId', l: 'Master spreadsheet ID' }, m)),
+      h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => { if (confirm('Point the app to this folder and spreadsheet?')) act(e.target, () => call('storage.attach', { rootId: m.rootId, ssId: m.ssId }), 'Active storage changed').then(() => go('admin', { tab: 'storage' })); } }, 'Attach')),
+    h('div', { class: 'card' }, h('h2', {}, 'Moving the system to the HR account – checklist'), h('div', { class: 'alert' }, 'Changing the Drive folder does NOT move the Apps Script project, its triggers or the Gmail sender. Copies made by this deployment are owned by ' + s.runningAs + '. For HR to own everything, run the migration from an HR-owned copy of the project:'),
+      h('ol', {}, checklist.map(c => h('li', { style: 'margin-bottom:6px' }, c)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Recent backups'), table([{ l: 'Name', f: b => h('a', { href: b.url, target: '_blank' }, b.name) }, { l: 'Created', f: b => fmtDT(b.at) }], s.backups)));
+};
+
+/* ============ BA undertaking (restricted page) ============ */
+async function renderUndertaking() {
+  render(h('div', { class: 'boot' }, h('span', { class: 'spin' }), ' Loading undertaking…'));
+  let u; try { u = await call('und.view', { t: BOOT.t }); } catch (e) { return render(h('div', { class: 'login card' }, h('div', { class: 'alert bad' }, e.message))); }
+  const wrap = h('div', { class: 'main', style: 'margin:0 auto;max-width:860px' });
+  const top = h('div', { class: 'top' }, h('div', { class: 'brand' }, 'Crux India', h('small', {}, 'BA Undertaking')), h('div', { class: 'sp' }), h('div', { class: 'user' }, u.signed_in_as), h('button', { class: 'sm', onclick: signOut }, 'Sign out'));
+  render(h('div', {}, top, wrap));
+  if (!u.email_matches) return wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, 'Different Google account needed'), h('p', {}, 'This undertaking is addressed to ' + u.addressed_to + '. You are signed in as ' + u.signed_in_as + '.'), h('button', { class: 'primary', onclick: signOut }, 'Sign in with another account')));
+  const done = u.status !== 'PENDING';
+  const m = { name: '', auth: false, read: false };
+  wrap.appendChild(h('div', { class: 'card' }, h('h1', {}, (u.type === 'SALARY_RECOVERY' ? 'Salary recovery undertaking' : 'Recruitment assistance undertaking') + ' · ' + u.req_id),
+    h('div', { class: 'kv', style: 'margin:10px 0' }, 'Position', u.positions + ' × ' + u.designation + ' – ' + u.location, 'Requested by', u.requester_name, ...(u.fee ? ['Fee', inr(u.fee) + ' per position + tax ' + u.tax_pct + '% (rate ' + u.rate_id + ' v' + u.rate_version + ')'] : []), 'Status', u.status),
+    h('div', { class: 'pre', style: 'border:1px solid var(--line);border-radius:8px;padding:14px;background:#fbfcfe' }, u.terms_text),
+    done ? h('div', { class: 'alert ' + (/ACCEPTED/.test(u.status) ? 'ok' : 'bad'), style: 'margin-top:12px' }, /ACCEPTED/.test(u.status) ? 'Accepted by ' + u.accepted_by_name + ' on ' + fmtDT(u.accepted_at) + '. Thank you – Crux HR has been notified.' : 'This undertaking is ' + u.status.toLowerCase() + '.')
+      : u.expired ? h('div', { class: 'alert bad', style: 'margin-top:12px' }, 'This link has expired. Please ask Crux HR to resend it.')
+      : h('div', { style: 'margin-top:14px' }, field({ k: 'read', l: '', t: 'bool', cb: 'I have read the terms above, including the fee/recovery components, taxes, expenses and payment terms.' }, m),
+        field({ k: 'auth', l: '', t: 'bool', cb: 'I am authorised to accept this undertaking on behalf of the Business Associate.' }, m), h('div', { style: 'max-width:360px;margin-top:8px' }, field({ k: 'name', l: 'Type your full name as signature', req: 1 }, m)),
+        h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'ok', onclick: e => { if (!m.read || !m.auth || m.name.trim().length < 3) return toast('Tick both boxes and type your full name.', true);
+          act(e.target, () => call('und.accept', { t: BOOT.t, name: m.name }), 'Undertaking accepted').then(renderUndertaking); } }, 'Accept undertaking'),
+          h('button', { onclick: async e => { const why = await ask('Decline undertaking', 'Reason'); if (why) act(e.target, () => call('und.decline', { t: BOOT.t, reason: why }), 'Declined – HR notified').then(renderUndertaking); } }, 'Decline'))),
+    h('div', { class: 'small muted', style: 'margin-top:12px' }, 'Your Google account (' + u.signed_in_as + '), the date/time and the rate-card version are recorded with your acceptance.')));
+}
+
+/* ============ start ============ */
+document.addEventListener('DOMContentLoaded', boot);
+if (document.readyState !== 'loading') boot();
+</script>

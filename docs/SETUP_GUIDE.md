@@ -1,0 +1,50 @@
+# Setup & Deployment Guide (≈30 minutes)
+
+Do this signed in as **operations.alert@cruxindia.co.in** (initial technical admin).
+
+## 1. Create the Apps Script project
+1. Go to script.google.com → **New project** → name it `Crux Hiring Requisitions`.
+2. Project Settings (⚙) → tick **Show "appsscript.json" manifest file**.
+3. Create files with exactly these names and paste the contents from `src/`:
+   - Script files (+ → Script): `Config`, `Database`, `Auth`, `DriveService`, `RequestService`, `ApprovalService`, `UndertakingService`, `JDService`, `RateCardService`, `EmailService`, `AdminService`, `MigrationService`, `BackupService`, `ReportService`, `Code` (paste the `.gs` content; delete the default `myFunction`).
+   - HTML files (+ → HTML): `Index`, `CSS`, `JavaScript`.
+   - Replace `appsscript.json` with `src/appsscript.json`.
+
+## 2. Run setup
+1. Select `setup` in the toolbar → **Run** → approve permissions (Drive, Sheets, Gmail, external requests, triggers).
+2. The log shows the new Drive folder `CRUX_HR_HIRING_REQUISITION_SYSTEM`, the master spreadsheet and warnings. Re-running `setup` is safe (it adds missing tabs/columns only).
+
+## 3. Google Sign-In (one-time)
+1. console.cloud.google.com → create/select a project → **APIs & Services → OAuth consent screen** → External, app name "Crux Hiring Requisitions", publish.
+2. **Credentials → Create credentials → OAuth client ID → Web application.** Leave origins empty for now; copy the **Client ID**.
+3. Apps Script → Project Settings → **Script properties** → add `GIS_CLIENT_ID` = the client ID.
+
+## 4. Deploy the web app
+1. **Deploy → New deployment → Web app**: Execute as **Me**; Who has access **Anyone with Google account**. Copy the `/exec` URL.
+2. Open the URL. If the Google button shows an "origin not allowed" error, open browser DevTools → Console: it prints the origin (`https://n-…-0lu-script.googleusercontent.com`). Add that exact origin under the OAuth client's **Authorised JavaScript origins**, save, wait ~5 minutes, reload.
+3. Sign in as operations.alert@ → complete the profile (choose "Crux – Branch Manager") → you are Admin.
+
+## 5. Admin configuration (Admin → Settings / Master data / Rate card)
+| Item | Where |
+|---|---|
+| **Confirm the HR mailbox.** Supplied addresses differ (`hr@cruxinida.co.in`, `HR@crusindia.co.in`) and neither matches `cruxindia.co.in`. Set `HR_EMAIL` to the correct one, then `HR_EMAIL_CONFIRMED=TRUE`. | Settings |
+| `FINANCE_EMAILS` (comma-separated) | Settings |
+| `APP_URL` = the `/exec` URL | Settings |
+| Department Head routing (category `ROUTING`): Department → Dept Head email, alternate | Master data & routing |
+| Grade slabs, fees, tax, expenses, payment terms | BA Commercials & Rate Card |
+| Locations, designations, cost centres | Master data |
+| Review/approve the 8 starter JDs (they are generic, marked *starter*) | JD library |
+| `ESCALATION_APPROVER` (used if a requester is their own Dept Head and no alternate exists) | Settings |
+| If cruxindia.co.in is Google Workspace: `STAFF_REQUIRE_HD=TRUE` | Settings |
+| Finally `EMAIL_ENABLED=TRUE`, then Admin → Email → **Send test** | Settings / Email |
+
+Until email is enabled, notifications are logged as **HELD** and can be retried from Admin → Email.
+
+## 6. Day-to-day
+- Daily trigger (07:00 IST): approver reminders, spreadsheet backup (keeps 30), archive closed requisitions after 90 days.
+- Code update: paste changed files → run `setup` once → **Deploy → Manage deployments → Edit → New version** (keeps the same URL).
+
+## 7. Moving everything to the HR account later
+Use Admin → **Storage, Ownership & Migration**. The on-screen checklist covers: granting HR access, HR making its own copy of the script, setting Script Properties (`GIS_CLIENT_ID`, `ACTIVE_SS_ID`, `ROOT_ID`), running `setup` as HR (re-authorisation and triggers), redeploying, adding the new origin to the OAuth client, confirming the Gmail sender, then running the migration wizard (check → dry-run → copy → verify → switch) **from the HR deployment**, so the copies are owned by HR. The old data is kept as LEGACY, and you can roll back.
+
+Limits to know: Gmail sends about 100 recipients/day on a consumer account and 1,500 on Workspace. Uploads are capped at 10 MB. A script can transfer ownership only inside the same Workspace domain.

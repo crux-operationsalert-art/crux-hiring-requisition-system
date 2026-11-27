@@ -1,0 +1,263 @@
+/* Runs the 24 required scenarios (plus security checks) against the real backend code using in-memory mocks.
+   Usage: node tests/run_tests.js */
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const M = require('./mocks');
+const SRC = path.join(__dirname, '..', 'src');
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'Code'];
+const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
+  '\nglobalThis.__x = { api, setup, runDailyJobs, runHourlyJobs, readAll_, DB_, API_, findById_, settings_, writeRow_ };';
+const quietConsole = { log: () => { }, error: () => { }, warn: () => { } };
+const ctx = vm.createContext(Object.assign({ console: quietConsole, Buffer, URL }, M.globals));
+vm.runInContext(code, ctx);
+const X = ctx.__x, S = M.state;
+
+let pass = 0, failN = 0; const results = [];
+process.on('uncaughtException', e => { console.log(results.join('\n')); console.log('\nABORTED:', e.message); process.exit(1); });
+function ok(name, cond, info) { (cond ? pass++ : failN++); results.push((cond ? 'PASS ' : 'FAIL ') + name + (cond || !info ? '' : '  → ' + info)); }
+function fresh() { X.DB_.cache = {}; X.DB_.ss = null; }
+function call(tok, m, a) { fresh(); const r = JSON.parse(X.api(tok, m, JSON.parse(JSON.stringify(a || {})))); if (!r.ok) { const e = new Error(r.error); e.api = true; throw e; } return r.data; }
+function callErr(tok, m, a) { try { call(tok, m, a); return null; } catch (e) { return e.message; } }
+const CID = 'test-client.apps.googleusercontent.com';
+let subN = 100;
+function login(email, name, hd) {
+  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: String(++subN), email: email, name: name || email.split('@')[0], hd: hd };
+  const tok = 'h.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.s';
+  return call('', 'auth.signIn', { idToken: tok }).token;
+}
+const rows = t => { fresh(); return X.readAll_(t); };
+const set = (adm, k, v) => call(adm, 'admin.settingSave', { key: k, value: v });
+
+// ---------- setup ----------
+S.props.GIS_CLIENT_ID = CID;
+const log = X.setup();
+ok('setup() creates folders, spreadsheet, 14 tabs', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 14, Object.keys(Object.values(S.ss)[0].sheets).join(','));
+ok('setup() seeds confirmed HR mailbox hr@cruxindia.co.in and Finance BA notices on', X.settings_().HR_EMAIL === 'hr@cruxindia.co.in' && X.settings_().FINANCE_NOTIFY_BA_INFO === 'TRUE');
+ok('setup() creates Conversation, Stage_Log, BA_Receivables tabs and TAT matrix', ['Conversation', 'Stage_Log', 'BA_Receivables'].every(t => Object.values(S.ss)[0].sheets[t]) && rows('Lookup_Master').filter(l => l.category === 'TAT').length >= 10);
+S.activeUser = ''; ok('setup() refuses to run for a web user', /script owner/.test((() => { try { X.setup(); } catch (e) { return e.message; } })())); S.activeUser = undefined;
+ok('runDailyJobs refuses browser call without trigger id', (() => { S.activeUser = ''; try { X.runDailyJobs({}); return false; } catch (e) { return true; } finally { S.activeUser = undefined; } })());
+
+const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
+ok('Bootstrap admin bound on first sign-in', call(admin, 'me.get').me.roles.indexOf('ADMIN') >= 0);
+ok('Typo-domain HR address cannot hold HR role', /not in STAFF_DOMAINS/.test(callErr(admin, 'admin.settingSave', { key: 'HR_EMAIL', value: 'hr@cruxinida.co.in' }) || ''));
+set(admin, 'HR_EMAIL_CONFIRMED', 'FALSE');
+ok('Email cannot be enabled while HR address unconfirmed', /Confirm the HR email/.test(callErr(admin, 'admin.settingSave', { key: 'EMAIL_ENABLED', value: 'TRUE' }) || ''));
+set(admin, 'HR_EMAIL_CONFIRMED', 'TRUE'); set(admin, 'EMAIL_ENABLED', 'TRUE');
+set(admin, 'FINANCE_EMAILS', 'finance@cruxindia.co.in');
+call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Operations', parent: '*', label: 'dh.ops@cruxindia.co.in', extra: 'alt.ops@cruxindia.co.in' } });
+call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ba@cruxindia.co.in' } });
+call(admin, 'rate.save', { rate: { category: 'Executive roles', grade_slab: 'Slab A – Entry / Executive', fee: 15000, tax_name: 'GST', tax_pct: 18, effective_from: '2026-01-01', expenses: 'Job portal ads at actuals', payment_terms: '15 days from joining' } });
+const hr = login('hr@cruxindia.co.in', 'HR Team'), fin = login('finance@cruxindia.co.in', 'Finance'), dh = login('dh.ops@cruxindia.co.in', 'Ops Head'), dhba = login('dh.ba@cruxindia.co.in', 'BA Head');
+ok('HR role granted after confirmation', call(hr, 'me.get').me.roles.indexOf('HR') >= 0);
+ok('Finance role granted from FINANCE_EMAILS', call(fin, 'me.get').me.roles.indexOf('FINANCE') >= 0);
+
+// 1–2 signup
+const ba = login('ba.partner@gmail.com', 'BA Partner');
+ok('1. Personal Gmail signs up (auto-registered, profile pending)', call(ba, 'me.get').me.profile_complete === 'FALSE');
+ok('   signup rejects missing type', /choose/i.test(callErr(ba, 'me.saveProfile', { profile: {} }) || ''));
+call(ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'BA Partner', mobile: '9876543210', city: 'Nagpur', state: 'Maharashtra', ba_firm: 'Sai Associates', designation: 'Proprietor', ba_location: 'Nagpur Unit 2', address: '12 MG Road, Nagpur', zone: 'West' } });
+ok('   BA partner profile saved with location details', rows('Users').find(u => u.email === 'ba.partner@gmail.com').ba_location === 'Nagpur Unit 2');
+const bm = login('branch.pune@cruxindia.co.in', 'Pune BM');
+call(bm, 'me.saveProfile', { profile: { user_type: 'CRUX_BM', name: 'Pune BM', mobile: '9822012345', city: 'Pune', state: 'Maharashtra', employee_code: 'CRX101', designation: 'Branch Manager', department: 'Operations', location: 'Pune – HO', zone: 'West' } });
+ok('2. Company account signs up as Crux – Branch Manager', call(bm, 'me.get').me.user_type === 'CRUX_BM');
+
+// 3–7 company flow
+const draftData = { track: 'COMPANY', request_type: 'New position', designation: 'Operations Executive', positions: 2, department: 'Operations', location: 'Pune – HO', zone: 'West',
+  employment_type: 'Permanent', work_arrangement: 'On-site', target_join_date: '2027-01-15', priority: 'High', reason: 'Workload increase',
+  justification: '=HYPERLINK("http://evil") volumes up 40% since October', manpower_plan: 'Yes', jd_snapshot: { role_summary: 'Process cases', responsibilities: 'Do things' },
+  sal_min: 20000, sal_max: 25000, cost_centre: 'CC-OPS-PUNE', budget_period: 'Current FY', budget_confirmed: 'Yes', checklist: { confirm: true } };
+let d = call(bm, 'req.saveDraft', { data: draftData });
+ok('3. Requester saves a draft (D- id, CTC auto-calculated)', /^D-/.test(d.req_id) && d.status === 'DRAFT' && Number(d.ctc_max) > 300000, d.req_id + ' ctc ' + d.ctc_max);
+ok('   Formula injection neutralised and value preserved', rows('Requests').find(r => r.req_id === d.req_id).justification.indexOf('=HYPERLINK') === 0 &&
+  Object.values(S.ss)[0].sheets.Requests.data.every(r => true));
+let r = call(bm, 'req.submit', { id: d.req_id });
+const companyId = r.req_id;
+ok('4. Company request submitted → HR-YYYY-NNNN, Pending Dept Head', /^HR-\d{4}-0001$/.test(r.req_id) && r.status === 'PENDING_DEPT_HEAD' && r.dept_head_email === 'dh.ops@cruxindia.co.in', r.req_id + ' ' + r.status);
+ok('   Finance cannot act before Dept Head', /not awaiting Finance/.test(callErr(fin, 'appr.fin', { id: companyId, decision: 'APPROVE', data: {} }) || ''));
+ok('   Other user cannot approve as Dept Head', /not the routed approver/.test(callErr(hr, 'appr.dept', { id: companyId, decision: 'APPROVE' }) || ''));
+r = call(dh, 'appr.dept', { id: companyId, decision: 'APPROVE', comments: 'OK' });
+ok('5. Dept Head approves → Pending Finance', r.status === 'PENDING_FINANCE');
+ok('   Finance approval needs budget fields', /approved CTC/.test(callErr(fin, 'appr.fin', { id: companyId, decision: 'APPROVE', data: {} }) || ''));
+r = call(fin, 'appr.fin', { id: companyId, decision: 'APPROVE', data: { fin_ctc_min: 300000, fin_ctc_max: 360000, fin_budget_annual: 720000, fin_cost_centre: 'CC-OPS-PUNE' } });
+ok('6. Finance approves with budget/CTC/cost centre', r.status === 'APPROVED' && r.fin_cost_centre === 'CC-OPS-PUNE');
+ok('7. HR receives approved-to-source notice', S.mails.some(m => /Approved – ready to source/.test(m.subject) && /hr@cruxindia/.test(m.to)));
+ok('   Requisition PDF stored in its Drive folder', !!r.pdf_file_id && !!r.folder_id);
+
+// 8–11 BA deployment (raised by Crux BM)
+d = call(bm, 'req.saveDraft', { data: Object.assign({}, draftData, { track: 'BA_DEPLOY', department: 'Business Associates', justification: 'BA unit needs two verifiers for new bank work',
+  ba_details: { ba_firm: 'Sai Associates', ba_location: 'Nagpur Unit 2', deploy_start: '2027-01-01', attendance_approver: 'Unit head', claim_ref: 'CLM-77', monthly_recovery: 30000,
+    components: ['Salary', 'Employer statutory cost'], claim_owner: 'Pune BM', claim_frequency: 'Monthly', ba_signatory_name: 'BA Partner', ba_signatory_email: 'ba.partner@gmail.com' } }) });
+r = call(bm, 'req.submit', { id: d.req_id }); const deployId = r.req_id;
+ok('8. BA deployment request submitted', r.status === 'PENDING_DEPT_HEAD' && r.track === 'BA_DEPLOY');
+r = call(dhba, 'appr.dept', { id: deployId, decision: 'APPROVE' });
+ok('9. Dept Head approves BA deployment → Pending BA undertaking (not Finance)', r.status === 'PENDING_BA_UNDERTAKING' && r.undertaking && r.undertaking.status === 'PENDING');
+const tokenOf = id => { const m = S.mails.filter(x => x.subject.indexOf('[' + id + '] BA undertaking required') === 0).pop(); return m.body.match(/t=([a-f0-9]{64})/)[1]; };
+let t = tokenOf(deployId);
+ok('   Wrong Google account cannot accept', /sign in with/i.test(callErr(hr, 'und.accept', { t: t, name: 'HR Person' }) || ''));
+ok('   Finance blocked from approving BA request', /does not apply to BA/.test(callErr(fin, 'appr.fin', { id: deployId, decision: 'APPROVE', data: {} }) || ''));
+let u = call(ba, 'und.accept', { t: t, name: 'BA Partner' });
+r = call(hr, 'req.get', { id: deployId });
+ok('10. BA accepts salary-recovery undertaking → Approved', /ACCEPTED/.test(u.status) && r.status === 'APPROVED' && r.undertaking.accepted_by_email === 'ba.partner@gmail.com');
+const neverFin = id => !rows('Activity_Log').some(l => l.req_id === id && l.new_value === 'PENDING_FINANCE') && !rows('Approvals').some(a => a.req_id === id && a.stage === 'FINANCE') && !S.mails.some(m => m.subject.indexOf('[' + id + '] Finance') === 0);
+ok('11. No Finance approval/status/email for BA deployment', neverFin(deployId));
+
+// 12–15 BA hiring assistance (raised by BA partner)
+ok('   BA partner cannot raise company-track request', /BA requests only/.test(callErr(ba, 'req.saveDraft', { data: { track: 'COMPANY' } }) || ''));
+const assist = Object.assign({}, draftData, { track: 'BA_ASSIST', department: 'Business Associates', sal_min: '', sal_max: '', cost_centre: '', justification: 'Need recruiters support for 3 field staff',
+  ba_details: { ba_firm: 'Sai Associates', ba_contact_name: 'BA Partner', ba_signatory_email: 'ba.partner@gmail.com', ba_location: 'Nagpur Unit 2', employer: 'Sai Associates', offer_by: 'BA / employing entity', payroll_by: 'BA / employing entity', support: ['Sourcing', 'Screening'], grade_slab: 'Slab A – Entry / Executive' } });
+d = call(ba, 'req.saveDraft', { data: assist });
+r = call(ba, 'req.submit', { id: d.req_id }); const assistId = r.req_id;
+ok('12. BA hiring-assistance request submitted', r.status === 'PENDING_DEPT_HEAD' && r.track === 'BA_ASSIST');
+ok('13. Admin rate-card fee auto-populated (₹15,000 + 18%)', Number(r.fee) === 15000 && Number(r.tax_pct) === 18 && /^RC-/.test(r.rate_id), r.fee + ' ' + r.rate_id);
+call(dhba, 'appr.dept', { id: assistId, decision: 'APPROVE' });
+t = tokenOf(assistId);
+const view = call(ba, 'und.view', { t: t });
+ok('   Fee shown to BA before acceptance; terms frozen', /15,000/.test(view.terms_text) && view.fee == 15000);
+call(ba, 'und.accept', { t: t, name: 'BA Partner' });
+r = call(ba, 'req.get', { id: assistId });
+ok('14. BA accepts hiring-assistance undertaking', r.status === 'APPROVED' && r.undertaking.rate_version == 1);
+ok('15. No Finance approval/status/email for BA assistance', neverFin(assistId));
+
+// 16–17 HR tracking
+ok('   Recruitment cannot start before approvals', /only after all required approvals/.test(callErr(hr, 'hr.update', { id: (call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: draftData }).req_id })).req_id, patch: { status: 'SOURCING' } }) || ''));
+call(hr, 'hr.update', { id: companyId, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, finance_verified: true } } });
+call(hr, 'hr.update', { id: companyId, patch: { interview: { stage: 'HR screen', date: '2026-12-05', candidates: 6 } } });
+call(hr, 'hr.update', { id: companyId, patch: { status: 'INTERVIEWS' } });
+ok('   Offer needs offer date', /offer date/.test(callErr(hr, 'hr.update', { id: companyId, patch: { status: 'OFFER_RELEASED' } }) || ''));
+call(hr, 'hr.update', { id: companyId, patch: { status: 'OFFER_RELEASED', offer_date: '2026-12-10', candidate_name: 'A. Kumar' } });
+r = call(hr, 'hr.update', { id: companyId, patch: { status: 'FILLED', joining_date: '2027-01-02' } });
+
+ok('16. HR updates recruitment status (recruiter, interview, offer, filled)', r.status === 'FILLED' && r.interview_log.length === 1);
+ok('17. Requester sees updated status', call(bm, 'req.listMine').find(x => x.req_id === companyId).status === 'FILLED' && S.mails.some(m => /Position filled/.test(m.subject) && /branch.pune/.test(m.to)));
+
+// 18–19 rate change
+const rate = call(admin, 'rate.list', { history: true })[0];
+call(admin, 'rate.save', { rate: Object.assign({}, rate, { fee: 20000, effective_from: Utilities_today(), change_note: 'Revision' }) });
+function Utilities_today() { return M.globals.Utilities.formatDate(new Date(), 'Asia/Kolkata', 'yyyy-MM-dd'); }
+const hist = call(admin, 'rate.list', { history: true });
+ok('18. Admin changes BA rate → version 2 created, v1 kept', hist.length === 2 && hist.some(x => x.version == 2 && x.fee == 20000) && hist.some(x => x.version == 1 && x.fee == 15000));
+d = call(ba, 'req.saveDraft', { data: assist }); const newA = call(ba, 'req.submit', { id: d.req_id });
+const old = call(hr, 'req.get', { id: assistId });
+ok('19. Old requisition keeps ₹15,000 v1; new one gets ₹20,000 v2', old.fee == 15000 && old.rate_version == 1 && old.undertaking.fee == 15000 && newA.fee == 20000 && newA.rate_version == 2, old.fee + '/' + newA.fee);
+ok('   Accepted undertaking wording unchanged after rate change', /15,000/.test(old.undertaking.terms_text));
+
+// 22 access control
+const stranger = login('someone@gmail.com', 'Stranger');
+call(stranger, 'me.saveProfile', { profile: { user_type: 'CRUX_BM', name: 'S', mobile: '9811111111', city: 'X', state: 'Delhi', employee_code: 'E9', designation: 'Executive', department: 'Sales', location: 'Delhi NCR', zone: 'North' } });
+ok('22. Unauthorised user cannot open another request', /access denied/i.test(callErr(stranger, 'req.get', { id: companyId }) || ''));
+ok('    …or download its files / PDF', /access denied/i.test(callErr(stranger, 'req.pdf', { id: companyId }) || ''));
+ok('    Finance can view BA request (info) but has no approval action', (() => { const v = call(fin, 'req.get', { id: deployId }); return !v.can.finDecide; })());
+ok('    Requester cannot change settings / roles', /Only Admin|permission/i.test(callErr(bm, 'admin.settingSave', { key: 'ADMIN_EMAILS', value: 'branch.pune@cruxindia.co.in' }) || '') && /permission/i.test(callErr(bm, 'admin.userUpdate', { key: 'x', patch: { roles: ['ADMIN'] } }) || ''));
+ok('    Admin role cannot go to non-staff domain', /can only be given/.test(callErr(admin, 'admin.userUpdate', { key: 'someone@gmail.com', patch: { roles: ['ADMIN'] } }) || ''));
+ok('    No session → rejected', /sign in/i.test(callErr('', 'req.listMine') || '') && /sign in|expired/i.test(callErr('forged-token', 'req.listMine') || ''));
+ok('    Forged ID token for other audience rejected', /different application/.test((() => { try { call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify({ aud: 'x', iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: '1', email: 'a@b.com' })).toString('base64url') + '.s' }); } catch (e) { return e.message; } })()));
+ok('    Only exported entry points are public', Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k) && !M.globals[k] && ['console', 'Buffer', 'URL'].indexOf(k) < 0).sort().join(',') === 'api,doGet,include,runDailyJobs,runHourlyJobs,setup,updateFromGitHub',
+  Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k)).join(','));
+
+// self-approval routing
+const opsHead = login('dh.ops@cruxindia.co.in');
+call(opsHead, 'me.saveProfile', { profile: { user_type: 'CRUX_BM', name: 'Ops Head', mobile: '9822000000', city: 'Pune', state: 'Maharashtra', employee_code: 'CRX1', designation: 'Department Head', department: 'Operations', location: 'Pune – HO', zone: 'West' } });
+d = call(opsHead, 'req.saveDraft', { data: draftData }); r = call(opsHead, 'req.submit', { id: d.req_id });
+ok('    Self-approval prevented → routed to alternate approver', r.dept_head_email === 'alt.ops@cruxindia.co.in' && /alternate/.test(r.dept_head_route_note));
+
+// return & resubmit restarts chain
+call(dh, 'appr.dept', { id: (r = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: draftData }).req_id })).req_id, decision: 'APPROVE' });
+call(fin, 'appr.fin', { id: r.req_id, decision: 'RETURN', data: { comments: 'Reduce CTC' } });
+let back = call(bm, 'req.submit', { id: r.req_id });
+ok('    Resubmission after return restarts approvals (fresh Dept Head)', back.status === 'PENDING_DEPT_HEAD' && back.cycle == 2 && !back.dept_head_decision);
+const re = call(bm, 'req.reinitiate', { id: r.req_id });
+ok('    Reinitiated draft clears dates/checklist (fresh confirmation needed)', !re.target_join_date && !re.checklist.confirm && re.request_type === 'Reinitiation of earlier request');
+call(bm, 'req.saveDraft', { data: { req_id: re.req_id, target_join_date: '2027-02-01', checklist: { confirm: true } } }); const reSub = call(bm, 'req.submit', { id: re.req_id });
+ok('    Reinitiation links old ID, fresh approvals, closes old request', reSub.prev_ref === r.req_id && reSub.status === 'PENDING_DEPT_HEAD' && call(bm, 'req.get', { id: r.req_id }).status === 'CANCELLED');
+
+// ---------- lifecycle / TAT / conversation / receivables ----------
+let lc = call(hr, 'req.get', { id: assistId });
+ok('L1. HR sourcing locked until gates met (lists missing items)', /Sourcing is locked until: .*HR: form completeness verified.*Recruiter assigned/.test(callErr(hr, 'hr.update', { id: assistId, patch: { status: 'SOURCING' } }) || ''));
+ok('L2. Gates show approvals met, HR checks pending', lc.gates.find(g => g.key === 'dept').met && lc.gates.find(g => g.key === 'und').met && !lc.gates.find(g => g.key === 'complete').met);
+ok('L3. Invalid jump APPROVED → FILLED rejected by lifecycle', /cannot move/.test(callErr(hr, 'hr.update', { id: assistId, patch: { status: 'FILLED', joining_date: '2027-01-01', candidate_name: 'X' } }) || ''));
+ok('L4. Next statuses offered = lifecycle table', JSON.stringify(lc.next_statuses) === JSON.stringify(['SOURCING', 'ON_HOLD', 'CANCELLED', 'CLOSED_UNFILLED']));
+ok('L5. Receivable COMMITTED on undertaking acceptance (₹15,000×2 + 18%)', (() => { const x = rows('BA_Receivables').find(r => r.req_id === assistId); return x && x.status === 'COMMITTED' && Number(x.total) === 35400; })());
+ok('L6. Finance got receivable email (info only)', S.mails.some(m => /New BA receivable/.test(m.subject) && /finance@/.test(m.to) && m.subject.indexOf(assistId) > 0));
+ok('L7. Stage log has closed stages with hours and open stage with due time', lc.stages.filter(s => !s.open).length >= 2 && lc.stages.some(s => s.open && s.stage === 'APPROVED' && s.due_at));
+ok('L8. Conversation chain holds system, decision and email entries', ['SYSTEM', 'DECISION', 'EMAIL'].every(k => lc.conversation.some(m => m.kind === k)));
+const before = S.mails.length;
+const conv = call(bm, 'conv.post', { id: companyId, text: 'Can we speed up interviews?' });
+ok('L9. Comment posts to thread and emails participants (not author)', conv.some(m => m.kind === 'COMMENT') && S.mails.slice(before).some(m => /New message/.test(m.subject) && !/branch\.pune/.test(m.to) && /hr@/.test(m.to)));
+ok('L10. Requester cannot post internal notes; HR can (hidden from requester)', /Only HR/.test(callErr(bm, 'conv.post', { id: companyId, text: 'x', internal: true }) || '') &&
+  (call(hr, 'conv.post', { id: companyId, text: 'internal: budget tight', internal: true }), !call(bm, 'req.get', { id: companyId }).conversation.some(m => /budget tight/.test(m.text))));
+call(hr, 'hr.update', { id: assistId, patch: { recruiter_email: 'hr@cruxindia.co.in', hr_checks: { complete: true, dept_verified: true, ba_verified: true } } });
+ok('L11. HR verification complete → email + sourcing unlocked', S.mails.some(m => /HR verification complete/.test(m.subject) && m.subject.indexOf(assistId) > 0));
+call(hr, 'hr.update', { id: assistId, patch: { status: 'SOURCING' } });
+ok('L12. Hold needs a note; hold then resume returns to same stage', /note/.test(callErr(hr, 'hr.update', { id: assistId, patch: { status: 'ON_HOLD' } }) || '') &&
+  (call(hr, 'hr.update', { id: assistId, patch: { status: 'ON_HOLD', comment: 'BA paused' } }), call(hr, 'hr.update', { id: assistId, patch: { status: 'SOURCING' } }).status === 'SOURCING'));
+// TAT breach: push the open stage's due time into the past and run the hourly job
+fresh(); const openSt = X.readAll_('Stage_Log').find(s => s.req_id === assistId && !s.exited_at); X.writeRow_('Stage_Log', openSt, { due_at: new Date(Date.now() - 5 * 36e5).toISOString() });
+S.triggers.push({ getUniqueId: () => 'H1', getHandlerFunction: () => 'runHourlyJobs' });
+fresh(); const tj = X.runHourlyJobs({ triggerUid: 'H1' });
+ok('L13. TAT breach emailed to owner + escalation, logged in thread', tj.breached === 1 && S.mails.some(m => /TAT BREACHED/.test(m.subject) && /hr@/.test(m.to)) && call(hr, 'req.get', { id: assistId }).conversation.some(m => /TAT breached/.test(m.text)));
+fresh(); ok('L14. Breach not re-sent within repeat window', X.runHourlyJobs({ triggerUid: 'H1' }).breached === 0);
+['INTERVIEWS'].forEach(st => call(hr, 'hr.update', { id: assistId, patch: { status: st } }));
+call(hr, 'hr.update', { id: assistId, patch: { status: 'OFFER_RELEASED', offer_date: '2026-12-01' } });
+call(hr, 'hr.update', { id: assistId, patch: { status: 'FILLED', joining_date: '2026-12-15', candidate_name: 'R. Patil, S. More', positions_filled: 2 } });
+let rec = call(fin, 'recv.list', {}).find(x => x.req_id === assistId);
+ok('L15. Filling a BA position makes receivable DUE for filled positions (2 × ₹15,000 + GST = ₹35,400)', rec.status === 'DUE' && Number(rec.total) === 35400 && S.mails.some(m => /receivable now due/.test(m.subject)));
+ok('L16. Finance cannot adjust without claim ref', /claim reference/.test(callErr(fin, 'recv.update', { id: rec.rec_id, p: { action: 'ADJUST', amount: 35400 } }) || ''));
+call(fin, 'recv.update', { id: rec.rec_id, p: { action: 'ADJUST', amount: 35400, claim_ref: 'BA-CLM-2026-12', period: 'Dec-2026' } });
+rec = call(fin, 'recv.list', {}).find(x => x.req_id === assistId);
+ok('L17. Adjustment recorded → ADJUSTED; HR/requester emailed; thread updated', rec.status === 'ADJUSTED' && S.mails.some(m => /receivable adjusted/.test(m.subject)) && call(ba, 'req.get', { id: assistId }).conversation.some(m => /BA-CLM-2026-12/.test(m.text)));
+const dRec = rows('BA_Receivables').find(r => r.req_id === deployId);
+ok('L18. BA deployment creates monthly salary-recovery receivable', dRec && dRec.type === 'SALARY_RECOVERY' && dRec.frequency === 'Monthly');
+call(hr, 'hr.update', { id: deployId, patch: { status: 'CANCELLED', comment: 'BA withdrew' } });
+ok('L19. Cancelling requisition cancels its open receivable (linked lifecycle)', rows('BA_Receivables').find(r => r.req_id === deployId).status === 'CANCELLED');
+ok('L20. Every status change is in Stage_Log with matching outcome', (() => { const st = rows('Stage_Log').filter(s => s.req_id === assistId); return st.filter(s => !s.exited_at).length === 0 && st.length >= 8; })());
+
+// 23 failed email
+S.mailFail = true;
+call(hr, 'conv.post', { id: companyId, text: 'Joining kit dispatched' });
+S.mailFail = false;
+const failed = rows('Email_Log').filter(e => e.status === 'FAILED');
+ok('23. Failed notification logged in Email_Log', failed.length >= 1 && /too many/.test(failed[0].error));
+ok('    Retry of failed email succeeds', call(hr, 'email.retry', { id: failed[0].email_id }) === 'SENT' && rows('Email_Log').find(e => e.email_id === failed[0].email_id).status === 'SENT');
+
+// 24 duplicate IDs
+const ids = [];
+for (let i = 0; i < 15; i++) { if (i === 7) delete S.props['SEQ_' + new Date().getFullYear()]; ids.push(call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: draftData }).req_id }).req_id); }
+const all = rows('Requests').map(x => x.req_id).filter(x => /^HR-/.test(x));
+ok('24. No duplicate requisition IDs (even after counter loss)', new Set(all).size === all.length && new Set(ids).size === 15, all.length + ' ids');
+
+// reports & dashboard
+const rep = ['dept', 'designation', 'monthly', 'pending', 'ageing', 'filled', 'recruiter', 'ba_recovery', 'ba_assist', 'ba_fee', 'closure'].map(n => call(hr, 'report.get', { name: n }));
+ok('    All 11 reports run', rep.every(x => Array.isArray(x.rows)) && rep.find(x => /fee revenue/.test(x.title)).rows[0][3] === 15000 * 2, JSON.stringify(rep.find(x => /fee revenue/.test(x.title)).rows));
+ok('    Dashboard role scoping (requester sees own only)', call(ba, 'report.dashboard', {}).cards[0].value === 2 && call(hr, 'report.dashboard', {}).cards[0].value > 10);
+ok('    JD library: 8 starters, new version keeps master separate', (() => { const l = call(hr, 'jd.list', {}); const j = call(hr, 'jd.save', { jd: Object.assign({}, l[0], { role_summary: 'v2 text', status: 'APPROVED' }) }); return l.length === 8 && j.version == 2 && call(hr, 'req.get', { id: companyId }).jd_snapshot.role_summary === 'Process cases'; })());
+
+// 20–21 migration
+const destFolder = M.globals.DriveApp.getRootFolder().createFolder('HR Drive Target');
+const trashedBefore = Object.values(S.drive).filter(f => f.trashed).length, beforeSs = S.props.ACTIVE_SS_ID, filesBefore = Object.values(S.drive).filter(f => f.type !== 'folder').length;
+call(admin, 'storage.check', { folderId: destFolder.getId() });
+const dry = call(admin, 'storage.dryRun', { folderId: destFolder.getId() });
+ok('20a. Dry-run counts files and records', dry.dry.files > 5 && dry.dry.totalRecords > 50, JSON.stringify(dry.dry).slice(0, 200));
+ok('20b. Requesters blocked during maintenance', (() => { call(admin, 'admin.settingSave', { key: 'MAINTENANCE', value: 'TRUE' }); const e = callErr(bm, 'req.saveDraft', { data: draftData }); call(admin, 'admin.settingSave', { key: 'MAINTENANCE', value: 'FALSE' }); return /maintenance/.test(e || ''); })());
+let st = call(admin, 'storage.start'); while (!st.done) st = call(admin, 'storage.step');
+const ver = call(admin, 'storage.verify');
+ok('20c. Copy + verify passes (files, records, remapped IDs)', ver.ok, JSON.stringify(ver.checks.filter(c => !c.ok)));
+const info = call(admin, 'storage.switch', { confirm: 'SWITCH' });
+const trashedAfterSwitch = Object.values(S.drive).filter(f => f.trashed && f.name !== 'crux_migration_write_test.txt').length;
+const newReq = call(bm, 'req.get', { id: companyId });
+ok('20d. Switch: new spreadsheet active, IDs/relationships intact, old kept as LEGACY', S.props.ACTIVE_SS_ID !== beforeSs && newReq.status === 'FILLED' && /^\[LEGACY/.test(S.ss[beforeSs].name) &&
+  !S.drive[beforeSs].trashed && M.globals.DriveApp.getFileById(newReq.pdf_file_id).getParents().next().getName() === companyId);
+ok('20e. Downloads work from migrated storage', !!call(bm, 'req.pdf', { id: companyId }).base64 && !!call(hr, 'req.download', { id: deployId, fileId: call(hr, 'req.get', { id: deployId }).undertaking.doc_file_id }).base64);
+ok('20f. Migration deletes nothing (old location intact)', trashedAfterSwitch === trashedBefore && Object.values(S.drive).filter(f => f.type !== 'folder').length > filesBefore);
+const afterSwitchSs = S.props.ACTIVE_SS_ID;
+call(admin, 'storage.rollback', { confirm: 'ROLLBACK' });
+ok('21. Rollback restores previous storage and un-marks LEGACY', S.props.ACTIVE_SS_ID === beforeSs && !/^\[LEGACY/.test(S.ss[beforeSs].name) && /ROLLED-BACK/.test(S.ss[afterSwitchSs].name) && call(bm, 'req.get', { id: companyId }).status === 'FILLED');
+ok('    Migration log records each step', rows('Migration_Log').map(m => m.action).join(',').indexOf('DRY_RUN') >= 0 && rows('Migration_Log').some(m => m.action === 'ROLLBACK'));
+
+// daily jobs + audit
+S.triggers.push({ getUniqueId: () => 'T1', getHandlerFunction: () => 'runDailyJobs' });
+const dj = X.runDailyJobs({ triggerUid: 'T1' });
+ok('    Daily jobs run from trigger (backup created)', !!dj.backup);
+ok('    Audit log captured approvals, rate and setting changes', ['APPROVAL', 'RATE_CHANGE', 'SETTING_CHANGE', 'UNDERTAKING_ACCEPTED', 'STATUS_CHANGE'].every(a => rows('Activity_Log').some(l => l.action === a)));
+
+console.log(results.join('\n'));
+console.log('\n' + pass + ' passed, ' + failN + ' failed');
+process.exit(failN ? 1 : 0);

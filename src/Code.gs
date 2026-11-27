@@ -1,0 +1,213 @@
+/**
+ * Code.gs — web app entry, single authenticated API router, setup and scheduled jobs.
+ *
+ * SECURITY: google.script.run can call ANY top-level function without a trailing underscore.
+ * The only such functions are: doGet, include, api, setup, runDailyJobs, runHourlyJobs, updateFromGitHub. Everything else is private (name_).
+ * api() verifies the server session on every call; setup()/runDailyJobs() refuse to run for web users.
+ */
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  let cid = '', ready = false;
+  try { ready = !!props_().getProperty('ACTIVE_SS_ID'); cid = ready ? clientId_() : (props_().getProperty('GIS_CLIENT_ID') || ''); } catch (err) { console.error(err); }
+  const t = HtmlService.createTemplateFromFile('Index');
+  t.boot = JSON.stringify({ clientId: cid, appName: APP.NAME, ready: ready, page: str_(p.page, 20), id: str_(p.id, 40), t: str_(p.t, 80) }).replace(/</g, '\\u003c');
+  return t.evaluate().setTitle(APP.NAME).addMetaTag('viewport', 'width=device-width, initial-scale=1')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+function include(name) {
+  if (['CSS', 'JavaScript'].indexOf(name) < 0) return '';
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
+}
+
+/** Method table. w = writes data (blocked for non-admins in MAINTENANCE mode). */
+const API_ = {
+  'auth.signIn': { pub: true, fn: a => authSignIn_(a.idToken) },
+  'me.get': { fn: ctx => ({ me: meView_(ctx), lookups: lookupsPublic_(ctx), queue: myQueue_(ctx), warnings: has_(ctx, 'ADMIN') ? setupWarnings_() : [],
+    tracks: TRACK_LABEL, statuses: ST_LABEL, reports: isStaff_(ctx) || has_(ctx, 'FINANCE') ? REPORTS_ : {}, emailEvents: Object.keys(EMAIL_EVENTS) }) },
+  'me.saveProfile': { w: true, fn: (ctx, a) => saveProfile_(ctx, a.profile || {}) },
+  'req.listMine': { fn: ctx => listMine_(ctx) },
+  'req.list': { fn: (ctx, a) => listScoped_(ctx, a.filters) },
+  'req.queue': { fn: ctx => myQueue_(ctx) },
+  'req.get': { fn: (ctx, a) => fullView_(ctx, getReq_(ctx, a.id)) },
+  'req.saveDraft': { w: true, fn: (ctx, a) => saveDraft_(ctx, a.data || {}) },
+  'req.submit': { w: true, fn: (ctx, a) => submit_(ctx, a.id) },
+  'req.cancel': { w: true, fn: (ctx, a) => cancel_(ctx, a.id, a.reason) },
+  'req.duplicate': { w: true, fn: (ctx, a) => copyAsDraft_(ctx, a.id, false) },
+  'req.reinitiate': { w: true, fn: (ctx, a) => copyAsDraft_(ctx, a.id, true) },
+  'req.suggest': { fn: (ctx, a) => suggest_(ctx, a.designation, a.department) },
+  'req.calc': { fn: (ctx, a) => calcCost_(a) },
+  'req.upload': { w: true, fn: (ctx, a) => uploadAttachment_(ctx, a.id, a.file, a.label) },
+  'req.download': { fn: (ctx, a) => downloadFile_(ctx, a.id, a.fileId) },
+  'req.pdf': { fn: (ctx, a) => downloadPdf_(ctx, a.id) },
+  'appr.dept': { w: true, fn: (ctx, a) => deptDecide_(ctx, a.id, a.decision, a.comments) },
+  'appr.fin': { w: true, fn: (ctx, a) => finDecide_(ctx, a.id, a.decision, a.data) },
+  'appr.hrReturn': { w: true, fn: (ctx, a) => hrReturn_(ctx, a.id, a.comments) },
+  'hr.update': { w: true, fn: (ctx, a) => hrUpdate_(ctx, a.id, a.patch || {}) },
+  'conv.post': { w: true, fn: (ctx, a) => convPost_(ctx, a.id, a.text, !!a.internal) },
+  'recv.list': { fn: (ctx, a) => recvList_(ctx, a.filters) },
+  'recv.update': { w: true, fn: (ctx, a) => recvUpdate_(ctx, a.id, a.p || {}) },
+  'und.view': { fn: (ctx, a) => undView_(ctx, a.t) },
+  'und.accept': { w: true, fn: (ctx, a) => undAccept_(ctx, a.t, a.name) },
+  'und.decline': { w: true, fn: (ctx, a) => undDecline_(ctx, a.t, a.reason) },
+  'und.resend': { w: true, fn: (ctx, a) => undResend_(ctx, a.id, a.email) },
+  'und.uploadSigned': { w: true, fn: (ctx, a) => undUploadSigned_(ctx, a.id, a.file, a.name) },
+  'jd.list': { fn: (ctx, a) => jdList_(ctx, a.filters) },
+  'jd.get': { fn: (ctx, a) => jdGet_(ctx, a.id, a.version) },
+  'jd.save': { w: true, fn: (ctx, a) => jdSave_(ctx, a.jd || {}) },
+  'jd.clone': { w: true, fn: (ctx, a) => jdClone_(ctx, a.id) },
+  'jd.status': { w: true, fn: (ctx, a) => jdSetStatus_(ctx, a.id, a.status) },
+  'jd.upload': { w: true, fn: (ctx, a) => jdUpload_(ctx, a.jd || {}, a.file) },
+  'jd.file': { fn: (ctx, a) => jdFile_(ctx, a.id, a.version) },
+  'rate.list': { fn: (ctx, a) => { requireRole_(ctx, ['ADMIN', 'HR', 'FINANCE']); return rateList_(ctx, !!a.history); } },
+  'rate.lookup': { fn: (ctx, a) => { const r = rateFor_(a.grade_slab, a.ba_code); return r ? { rate_id: r.rate_id, version: r.version, fee: num_(r.fee), tax_name: r.tax_name, tax_pct: num_(r.tax_pct), expenses: r.expenses, payment_terms: r.payment_terms } : null; } },
+  'rate.save': { fn: (ctx, a) => rateSave_(ctx, a.rate || {}) },
+  'rate.toggle': { fn: (ctx, a) => rateToggle_(ctx, a.id, a.version, a.active) },
+  'email.log': { fn: (ctx, a) => emailLog_(ctx, a.filters) },
+  'email.retry': { fn: (ctx, a) => emailRetry_(ctx, a.id) },
+  'email.test': { fn: (ctx, a) => emailTest_(ctx, a.to) },
+  'email.templates': { fn: ctx => templatesGet_(ctx) },
+  'email.templateSave': { fn: (ctx, a) => templateSave_(ctx, a.event, a.t || {}) },
+  'admin.settings': { fn: ctx => settingsGet_(ctx) },
+  'admin.settingSave': { fn: (ctx, a) => settingSave_(ctx, a.key, a.value) },
+  'admin.users': { fn: ctx => usersList_(ctx) },
+  'admin.userUpdate': { fn: (ctx, a) => userUpdate_(ctx, a.key, a.patch || {}) },
+  'admin.userAdd': { fn: (ctx, a) => userAdd_(ctx, a.email, a.roles, a.name) },
+  'admin.lookups': { fn: ctx => lookupsAdmin_(ctx) },
+  'admin.lookupSave': { fn: (ctx, a) => lookupSave_(ctx, a.row || {}, a.original) },
+  'admin.audit': { fn: (ctx, a) => auditList_(ctx, a.filters) },
+  'admin.undTemplates': { fn: ctx => undTemplatesGet_(ctx) },
+  'admin.undTemplateSave': { fn: (ctx, a) => undTemplateSave_(ctx, a.type, a.text) },
+  'storage.info': { fn: ctx => storageInfo_(ctx) },
+  'storage.check': { fn: (ctx, a) => migCheck_(ctx, a.folderId) },
+  'storage.dryRun': { fn: (ctx, a) => migDryRun_(ctx, a.folderId) },
+  'storage.start': { fn: ctx => migStart_(ctx) },
+  'storage.step': { fn: ctx => migStep_(ctx) },
+  'storage.verify': { fn: ctx => migVerify_(ctx) },
+  'storage.switch': { fn: (ctx, a) => migSwitch_(ctx, a.confirm) },
+  'storage.rollback': { fn: (ctx, a) => migRollback_(ctx, a.confirm) },
+  'storage.cancel': { fn: ctx => migCancel_(ctx) },
+  'storage.attach': { fn: (ctx, a) => migAttach_(ctx, a.rootId, a.ssId) },
+  'storage.grant': { fn: (ctx, a) => grantAccess_(ctx, a.email) },
+  'storage.transfer': { fn: (ctx, a) => transferOwnership_(ctx, a.email) },
+  'storage.backup': { fn: ctx => ({ id: backupNow_(ctx, 'MANUAL'), backups: backupList_() }) },
+  'storage.dailyJobs': { fn: ctx => { requireRole_(ctx, ['ADMIN']); return Object.assign(dailyJobs_(), hourlyJobs_()); } },
+  'report.dashboard': { fn: (ctx, a) => dashboard_(ctx, a.filters) },
+  'report.get': { fn: (ctx, a) => report_(ctx, a.name, a.filters) },
+  'report.export': { fn: (ctx, a) => reportExport_(ctx, a.name, a.filters) }
+};
+
+/** The single browser entry point. Returns a JSON string {ok, data} | {ok:false, error, auth}. */
+function api(token, method, args) {
+  try {
+    const def = API_[method];
+    if (!def) throw new Error('Unknown action.');
+    let data;
+    if (def.pub) data = def.fn(args || {});
+    else if (method === 'auth.signOut') data = authSignOut_(token);
+    else {
+      const ctx = requireSession_(token);
+      if (def.w && settingBool_('MAINTENANCE') && !has_(ctx, 'ADMIN')) throw new Error('The system is in maintenance mode (storage migration). Please try again later.');
+      data = def.fn(ctx, args || {});
+    }
+    return JSON.stringify({ ok: true, data: data === undefined ? null : data });
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    if (!/^AUTH:/.test(msg)) console.error(method, msg, e && e.stack);
+    return JSON.stringify({ ok: false, error: msg.replace(/^AUTH:\s*/, ''), auth: /^AUTH:/.test(msg) });
+  }
+}
+API_['auth.signOut'] = {};
+
+/** Owner-only guard for editor-run functions (web users executing as owner have a different/blank active user). */
+function assertOwner_() {
+  const a = String(Session.getActiveUser().getEmail() || '').toLowerCase(), eff = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  if (!a || a !== eff) throw new Error('setup() must be run by the script owner from the Apps Script editor.');
+}
+
+/**
+ * Run once from the editor (and again after code updates – it is idempotent).
+ * Creates Drive folders, the master spreadsheet, tabs/headers, default settings, seeds, admin bootstrap and triggers.
+ */
+function setup() {
+  assertOwner_();
+  const p = props_(), log = [];
+  const root = ensureFolders_();
+  log.push('Root folder: ' + root.getUrl());
+  let ss = null;
+  try { ss = p.getProperty('ACTIVE_SS_ID') ? SpreadsheetApp.openById(p.getProperty('ACTIVE_SS_ID')) : null; } catch (e) { ss = null; }
+  if (!ss) {
+    ss = SpreadsheetApp.create(APP.SS_NAME);
+    DriveApp.getFileById(ss.getId()).moveTo(folder_('00_Master_Data'));
+    p.setProperty('ACTIVE_SS_ID', ss.getId());
+    log.push('Created master spreadsheet: ' + ss.getUrl());
+  } else log.push('Using master spreadsheet: ' + ss.getUrl());
+  DB_.ss = ss; DB_.cache = {};
+  Object.keys(SCHEMA).forEach(name => {
+    let sh = ss.getSheetByName(name) || ss.insertSheet(name);
+    const want = SCHEMA[name], lastCol = sh.getLastColumn();
+    const have = lastCol ? sh.getRange(1, 1, 1, lastCol).getValues()[0].map(String) : [];
+    const add = want.filter(h => have.indexOf(h) < 0);
+    if (add.length) sh.getRange(1, have.filter(String).length + 1, 1, add.length).setValues([add]);
+    const n = sh.getLastColumn();
+    if (sh.getMaxColumns() > n) sh.deleteColumns(n + 1, sh.getMaxColumns() - n);
+    sh.getRange(1, 1, sh.getMaxRows(), n).setNumberFormat('@');
+    sh.getRange(1, 1, 1, n).setFontWeight('bold').setBackground('#0b2a5b').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+  });
+  const def = ss.getSheetByName('Sheet1'); if (def && def.getLastRow() === 0) ss.deleteSheet(def);
+  withLock_(() => {
+    const have = readAll_('Settings').map(s => s.key);
+    DEFAULT_SETTINGS.forEach(s => { if (have.indexOf(s[0]) < 0) append_('Settings', { key: s[0], value: s[1], description: s[2], updated_by: 'setup', updated_at: now_() }); });
+    if (have.indexOf('MAINTENANCE') < 0) append_('Settings', { key: 'MAINTENANCE', value: 'FALSE', description: 'Maintenance / legacy mode (blocks requester writes)', updated_by: 'setup', updated_at: now_() });
+    if (!readAll_('Lookup_Master').length) appendMany_('Lookup_Master', LOOKUP_SEED.map(r => ({ category: r[0], value: r[1], label: r[2], parent: r[3], extra: r[4], sort: r[5], active: r[6] })));
+    if (!readAll_('JD_Library').length) appendMany_('JD_Library', JD_SEED.map(j => ({ jd_id: 'JD-ST' + ('0' + (JD_SEED.indexOf(j) + 1)).slice(-2), version: 1, is_current: 'TRUE',
+      status: 'DRAFT', title: j[2] + ' (generic starter)', department: j[0], job_family: j[1], designation: j[2], seniority: j[3], exp_min: j[4], exp_max: j[5],
+      role_summary: j[6], responsibilities: j[7], qualifications: j[8], min_experience: j[4] + ' years', pref_experience: j[5] + ' years', essential_skills: j[9],
+      source: 'STARTER', created_by: 'setup', created_at: now_(), notes: 'Generic starter template – NOT a company-approved JD. Review and approve before use.' })));
+    emails_(setting_('ADMIN_EMAILS')).forEach(e => {
+      if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))
+        append_('Users', { user_id: '', email: e, name: e, roles: 'REQUESTER,ADMIN', status: 'ACTIVE', profile_complete: 'FALSE', created_at: now_(), notes: 'Bootstrap admin (setup)' });
+    });
+  });
+  installTriggers_();
+  log.push('Triggers installed: daily 07:00 IST (backup, archive) and hourly (TAT due-soon / breach / escalation emails).');
+  if (!clientId_()) log.push('ACTION: add Script Property GIS_CLIENT_ID (OAuth web client ID) – see SETUP_GUIDE.');
+  setupWarnings_().forEach(w => log.push('WARNING: ' + w));
+  audit_(null, 'SETUP', 'System', '', '', '', '', log.join(' | '));
+  console.log(log.join('\n'));
+  return log;
+}
+
+/** Time-driven trigger handler. Refuses to run when called from the browser. */
+function runDailyJobs(e) {
+  const fromTrigger = e && e.triggerUid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === String(e.triggerUid));
+  if (!fromTrigger) assertOwner_();
+  return dailyJobs_();
+}
+
+/** Hourly trigger: TAT due-soon reminders, breach alerts and escalations. */
+function runHourlyJobs(e) {
+  const fromTrigger = e && e.triggerUid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === String(e.triggerUid));
+  if (!fromTrigger) assertOwner_();
+  return hourlyJobs_();
+}
+
+/**
+ * Editor-only: pull the latest code from the public GitHub repo into this project (Apps Script API).
+ * Needs: Apps Script API enabled at script.google.com/home/usersettings. Run setup() afterwards.
+ */
+function updateFromGitHub() {
+  assertOwner_();
+  const repo = props_().getProperty('GITHUB_REPO') || (props_().getProperty('ACTIVE_SS_ID') ? setting_('GITHUB_REPO') : '');
+  if (!repo) throw new Error('Set Script Property GITHUB_REPO = owner/repo');
+  const base = 'https://raw.githubusercontent.com/' + repo + '/main/src/';
+  const list = JSON.parse(UrlFetchApp.fetch(base + 'manifest.json').getContentText());
+  const files = list.map(f => ({ name: f.name, type: f.type, source: UrlFetchApp.fetch(base + f.file).getContentText() }));
+  const res = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + ScriptApp.getScriptId() + '/content', {
+    method: 'put', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, payload: JSON.stringify({ files: files }) });
+  if (res.getResponseCode() !== 200) throw new Error('Update failed: ' + res.getContentText().slice(0, 500));
+  console.log('Updated ' + files.length + ' files from ' + repo + '. Reload the editor, run setup(), then redeploy a new version.');
+  return files.length;
+}
