@@ -2,7 +2,7 @@
  * Code.gs — web app entry, single authenticated API router, setup and scheduled jobs.
  *
  * SECURITY: google.script.run can call ANY top-level function without a trailing underscore.
- * The only such functions are: doGet, include, api, setup, runDailyJobs, runHourlyJobs, runQueue, updateFromGitHub. Everything else is private (name_).
+ * The only such functions are: doGet, include, api, setup, runDailyJobs, runHourlyJobs, runQueue, sendTestEmail, updateFromGitHub. Everything else is private (name_).
  * api() verifies the server session on every call; setup()/runDailyJobs() refuse to run for web users.
  */
 function doGet(e) {
@@ -52,6 +52,7 @@ const API_ = {
   'req.pdf': { fn: (ctx, a) => downloadPdf_(ctx, a.id) },
   'appr.dept': { w: true, fn: (ctx, a) => deptDecide_(ctx, a.id, a.decision, a.comments) },
   'appr.fin': { w: true, fn: (ctx, a) => finDecide_(ctx, a.id, a.decision, a.data) },
+  'appr.onBehalf': { w: true, fn: (ctx, a) => onBehalf_(ctx, a) },
   'appr.hrReturn': { w: true, fn: (ctx, a) => hrReturn_(ctx, a.id, a.comments) },
   'hr.update': { w: true, fn: (ctx, a) => hrUpdate_(ctx, a.id, a.patch || {}) },
   'conv.post': { w: true, fn: (ctx, a) => convPost_(ctx, a.id, a.text, !!a.internal) },
@@ -203,6 +204,19 @@ function runHourlyJobs(e) {
   try { return hourlyJobs_(); } finally { finish_(); }
 }
 
+/** Editor only: send one test email to HR right now (through the hr@ relay when set) and log the outcome. */
+function sendTestEmail() {
+  assertOwner_();
+  try {
+    const to = setting_('HR_EMAIL') || Session.getEffectiveUser().getEmail();
+    notify_('TEST', { status: 'TEST' }, { to: to });
+    processMailQueue_();
+    const last = tailRows_('Email_Log', 3).pop() || {};
+    const msg = 'Test email to ' + to + ': ' + last.status + (last.error ? ' – ' + last.error : '') + (last.message_id === 'relay' || /^[0-9a-f-]{36}$/.test(String(last.message_id)) ? ' (sent FROM hr@ via relay)' : ' (sent directly from ' + Session.getEffectiveUser().getEmail() + ')');
+    console.log(msg); return msg;
+  } finally { finish_(); }
+}
+
 /** Every-minute trigger: sends queued emails and builds PDFs. Exits immediately when there is nothing to do. */
 function runQueue(e) {
   const fromTrigger = e && e.triggerUid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === String(e.triggerUid));
@@ -233,6 +247,7 @@ function updateFromGitHub() {
 /** Adds new default master data to an existing database without touching what Admin has edited. */
 function upgradeSeeds_() {
   // settings that were blank in earlier versions
+  if (String(setting_('BA_FEE_PCT')) === '8.33') putSetting_(null, 'BA_FEE_PCT', '9'); // default fee is 9% of gross annual salary
   [['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in'], ['COMPANY_ADDRESS', '#301, Surya Sadan, Ram Maruti Road, Naupada, Thane (W), Maharashtra 400602'], ['COMPANY_PHONE', '+91 77100 77167']]
     .forEach(x => { if (!setting_(x[0])) putSetting_(null, x[0], x[1]); });
   // TAT hours become WORKING hours (10 AM – 7 PM, Mon–Sat): convert an existing matrix once

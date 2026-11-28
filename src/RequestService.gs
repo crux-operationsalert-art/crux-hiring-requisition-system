@@ -90,8 +90,10 @@ function fullView_(ctx, r) {
     finDecide: r.status === ST.PENDING_FINANCE && r.track === TRACKS.COMPANY && has_(ctx, 'FINANCE') && !isOwner_(ctx, r),
     hr: isStaff_(ctx) && r.status !== ST.DRAFT,
     reinitiate: (isOwner_(ctx, r) || isStaff_(ctx)) && r.status !== ST.DRAFT,
-    duplicate: isOwner_(ctx, r) || isStaff_(ctx)
+    duplicate: isOwner_(ctx, r) || isStaff_(ctx),
+    onBehalf: (has_(ctx, 'HR') || has_(ctx, 'ADMIN')) && !isOwner_(ctx, r) && [ST.PENDING_DEPT_HEAD, ST.PENDING_FINANCE, ST.PENDING_BA_UNDERTAKING].indexOf(r.status) >= 0
   };
+  if (v.can.onBehalf) v.on_behalf_default = r.status === ST.PENDING_DEPT_HEAD ? r.dept_head_email : r.status === ST.PENDING_FINANCE ? (emails_(setting_('FINANCE_EMAILS'))[0] || '') : (J_(r.ba_details, {}).ba_signatory_email || '');
   return v;
 }
 

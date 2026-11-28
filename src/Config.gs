@@ -158,7 +158,7 @@ var DEFAULT_SETTINGS = [
   ['EXP_MULT', '{"0-1":1,"1-3":1.12,"3-5":1.28,"5-8":1.5,"8+":1.75}', 'Salary multiplier by years of experience above the position\'s base experience'],
   ['QUAL_MULT', '{"10th / 12th pass":0.92,"Graduate":1,"Post-graduate":1.12,"Professional (CA / MBA / B.E.)":1.2}', 'Salary multiplier by education'],
   ['CITY_MULT', '{"Mumbai – HO":1,"Delhi NCR":1,"Bengaluru":1,"Pune":0.95,"Hyderabad":0.95,"Chennai":0.95,"Ahmedabad":0.9,"Kolkata":0.9,"*":0.88}', 'Salary multiplier by work location (* = other)'],
-  ['BA_FEE_PCT', '8.33', 'Default BA hiring-assistance fee = this % of the annual gross (8.33% = one month) when the position has no fixed fee'],
+  ['BA_FEE_PCT', '9', 'Default BA hiring-assistance fee = this % of the gross annual salary (monthly gross × 12) when the position has no fixed fee'],
   ['COMPANY_WEBSITE', 'https://cruxindia.co.in', 'Company website'],
   ['LOGO_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo.png', 'Company logo (PNG on a white background)'],
   ['LOGO_WHITE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo-white.png', 'White logo for dark backgrounds'],
@@ -216,6 +216,7 @@ var EMAIL_EVENTS = {
   TAT_DUE_SOON: { to: 'OWNER', subject: '[{{reqId}}] Due soon: {{stage}} (due {{due}})', action: 'This stage is due by {{due}} IST (TAT {{tat}} h). Please act in the application.' },
   TAT_BREACH: { to: 'OWNER,ESCALATION', subject: '[{{reqId}}] TAT BREACHED: {{stage}} – overdue {{overdue}} h', action: 'Stage owner: {{owner}}. Due {{due}} IST (TAT {{tat}} h). Please act immediately.' },
   INVITE: { to: 'APPROVER', subject: 'You are invited to Crux Hiring Requisitions', action: '{{inviter}} has added you as {{inviteRole}}.\nClick the button below and sign in with your Google account ({{to}}). You will see anything waiting for you on your dashboard.' },
+  ON_BEHALF: { to: 'APPROVER', subject: '[{{reqId}}] Approval recorded on your behalf by HR – {{designation}}', action: '{{hrName}} (HR) has recorded your approval of this requisition on your behalf, as received by {{channel}}.\nNote: {{note}}\nThe evidence is saved in the requisition. If you did NOT approve this, reply to this email immediately.' },
   TEST: { to: 'SELF', subject: 'Test email – Crux Hiring Requisition System', action: 'Email delivery is working.' }
 };
 

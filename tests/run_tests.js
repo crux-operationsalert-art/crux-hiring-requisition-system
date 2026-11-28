@@ -159,7 +159,7 @@ ok('    Forged ID token for other audience rejected', /different application/.te
 ok('    Token without app-issued nonce rejected; nonce is single-use', (() => { const n = call('', 'auth.start').nonce, mk = x => 'h.' + Buffer.from(JSON.stringify(Object.assign({ aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: '77', email: 'x@gmail.com' }, x))).toString('base64url') + '.s';
   const noNonce = /not started from this app/.test(callErr('', 'auth.signIn', { idToken: mk({}) }) || ''); call('', 'auth.signIn', { idToken: mk({ nonce: n }) });
   return noNonce && /not started from this app/.test(callErr('', 'auth.signIn', { idToken: mk({ nonce: n }) }) || ''); })());
-ok('    Only exported entry points are public', Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k) && !M.globals[k] && ['console', 'Buffer', 'URL'].indexOf(k) < 0).sort().join(',') === 'api,doGet,include,runDailyJobs,runHourlyJobs,runQueue,setup,updateFromGitHub',
+ok('    Only exported entry points are public', Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k) && !M.globals[k] && ['console', 'Buffer', 'URL'].indexOf(k) < 0).sort().join(',') === 'api,doGet,include,runDailyJobs,runHourlyJobs,runQueue,sendTestEmail,setup,updateFromGitHub',
   Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k)).join(','));
 
 // self-approval routing
@@ -322,6 +322,22 @@ const relBefore = (S.relay || []).length;
 call(hr, 'conv.post', { id: companyId, text: 'Relay check' });
 ok('v1.3 With the relay set, emails go out from hr@ (signed with the app identity, no password)', (S.relay || []).length > relBefore && S.relay[S.relay.length - 1].auth === 'Bearer OAUTH-TOKEN' && rows('Email_Log').some(e => e.status === 'SENT' && e.message_id === 'R1'));
 set(admin, 'MAIL_RELAY_URL', '');
+
+// ---- v1.4: HR approves on behalf, Finance edits rate card, 9% fee ----
+const ob = call(mgrUser, 'req.submit', { id: call(mgrUser, 'req.saveDraft', { data: Object.assign({}, draftData, { department: 'Back Office', designation: 'MIS Executive' }) }).req_id });
+ok('v1.4 Only HR/Admin can record an approval on behalf', /role|permission|not allowed|Only/i.test(callErr(bm, 'appr.onBehalf', { id: ob.req_id, channel: 'WhatsApp', note: 'ok on phone', confirm: true }) || ''));
+ok('v1.4 On-behalf needs evidence or a note, and confirmation', /evidence|note/i.test(callErr(hr, 'appr.onBehalf', { id: ob.req_id, channel: 'WhatsApp', confirm: true }) || '') && /confirmation/i.test(callErr(hr, 'appr.onBehalf', { id: ob.req_id, channel: 'WhatsApp', note: 'Approved on WhatsApp 11:40' }) || ''));
+const shot = { name: 'whatsapp.png', mimeType: 'image/png', base64: Buffer.from('png').toString('base64') };
+const obv = call(hr, 'appr.onBehalf', { id: ob.req_id, channel: 'WhatsApp', note: 'Approved on WhatsApp at 11:40', confirm: true, file: shot });
+ok('v1.4 HR records Dept Head approval with screenshot → moves to Finance', obv.status === 'PENDING_FINANCE' && (obv.attachments || []).some(x => /Approval evidence/.test(x.label || '')), obv.status);
+ok('v1.4 Dept Head is emailed that HR approved on their behalf', S.mails.some(m => /on your behalf/.test(m.subject) && /head.bo@cruxindia.co.in/.test(m.to)));
+ok('v1.4 Approval record shows who recorded it, channel and evidence', rows('Approvals').some(a => a.req_id === ob.req_id && a.stage === 'DEPT_HEAD' && a.approver_email === 'head.bo@cruxindia.co.in' && /WhatsApp/.test(a.comments) && /evidence_file_id/.test(JSON.stringify(a.data))));
+const obf = call(hr, 'appr.onBehalf', { id: ob.req_id, channel: 'Email', note: 'Budget OK per email from Finance', confirm: true });
+ok('v1.4 HR records Finance approval on behalf → Approved, Finance notified', obf.status === 'APPROVED' && S.mails.some(m => /on your behalf/.test(m.subject) && /finance@cruxindia.co.in/.test(m.to)));
+const fr = call(fin, 'rate.list', {}).find(x => x.grade_slab === 'Data Entry Operator');
+call(fin, 'rate.save', { rate: Object.assign({}, fr, { fee: 2500 }) });
+ok('v1.4 Finance can edit BA recruitment rates', call(fin, 'rate.list', {}).some(x => x.grade_slab === 'Data Entry Operator' && Number(x.fee) === 2500));
+ok('v1.4 Default BA fee is 9% of gross annual salary', fs.readFileSync(path.join(SRC, 'Config.gs'), 'utf8').indexOf("['BA_FEE_PCT', '9'") >= 0 && (() => { set(admin, 'BA_FEE_PCT', '9'); const sg = call(bm, 'rate.suggest', { designation: 'Back Office Executive', experience_years: 0, education: 'Graduate', location: 'Mumbai – HO' }); return sg.fee === Math.round((sg.sal_min + sg.sal_max) / 2 * 12 * 0.09); })());
 
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

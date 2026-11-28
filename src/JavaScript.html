@@ -168,6 +168,7 @@ function navItems() {
   items.push(['jd', 'JD library', 'book']);
   if (staff() || has('FINANCE')) items.push(['recv', 'BA receivables', 'rupee']);
   if (staff() || has('FINANCE')) items.push(['reports', 'Reports', 'chart']);
+  if (has('FINANCE') || has('ADMIN')) items.push(['rates', 'Rate card', 'rupee']);
   if (staff()) items.push(['admin', has('ADMIN') ? 'Admin' : 'Email & settings', 'gear']);
   items.push(['help', 'Help & escalation', 'help'], ['profile', 'My profile', 'user']);
   return items;
@@ -387,7 +388,7 @@ function payDefs(d) {
 function statM(g) { const s = S.L.STAT || {}; g = num(g); if (!g) return 0; const b = g * s.basic / 100; return Math.round(Math.min(b, s.pfCap) * s.pf / 100 + (g <= s.esicLimit ? g * s.esic / 100 : 0) + b * s.gratuity / 100); }
 function costs(d) {
   const mn = num(d.sal_min), mx = num(d.sal_max) || mn, extra = num(d.variable_pay), sm = statM(mn), sx = statM(mx);
-  const cmin = mn ? mn * 12 + sm * 12 + extra : 0, cmax = mx ? mx * 12 + sx * 12 + extra : 0, pct = ((S.L.MULT || {}).feePct || 8.33) / 100;
+  const cmin = mn ? mn * 12 + sm * 12 + extra : 0, cmax = mx ? mx * 12 + sx * 12 + extra : 0, pct = ((S.L.MULT || {}).feePct || 9) / 100;
   return { statMonthly: sx, statAnnual: sx * 12, ctcMin: cmin, ctcMax: cmax, total: Math.round(cmax * Math.max(1, num(d.positions))), fee: Math.round((mn + mx) / 2 * 12 * pct) };
 }
 /** Pay suggestion from the rate card (position × experience × education × city), computed in the browser. */
@@ -484,7 +485,8 @@ function jdHelper(d) {
     w.dirty = true; drawWizard(); };
   const fill = async id => { const x = await call('jd.get', { id: id }); if ((j.role_summary || j.responsibilities) && !confirm('Replace what you have written with "' + x.title + '"?')) return; apply(x); toast('Filled from the JD library – edit freely.'); };
   const show = sg => { wrap.innerHTML = ''; const jds = sg.jds || [];
-    if (!j.role_summary && !j.responsibilities && jds.length && !w.autoJd) { w.autoJd = true; call('jd.get', { id: jds[0].jd_id }).then(x => { apply(x); toast('Filled from the JD library (' + x.title + ') – edit as needed.'); }).catch(() => null); }
+    const pos = String(d.designation || '').trim().toLowerCase(), best = pos && jds.find(x => String(x.title || '').toLowerCase().replace(/\s*\(.*\)\s*$/, '') === pos || String(x.designation || '').toLowerCase() === pos);
+    if (!j.role_summary && !j.responsibilities && best && !w.autoJd) { w.autoJd = true; call('jd.get', { id: best.jd_id }).then(x => { apply(x); toast('Filled from the JD library (' + x.title + ') – edit as needed.'); }).catch(() => null); }
     if (S.L.AI) wrap.append(h('button', { class: 'sm ai', style: 'margin:2px 8px 2px 0', onclick: e => { if ((j.role_summary || j.responsibilities) && !confirm('Replace the role details with an AI draft?')) return;
       act(e.target, () => call('ai.jd', { designation: d.designation, department: d.department, location: d.location, employment_type: d.employment_type, experience: d.experience_years ? d.experience_years + ' years' : '', notes: d.justification }), 'AI draft ready – please check it')
         .then(x => { apply(Object.assign(x, { jd_id: '', version: '' })); }); } }, '✨ Write it all with AI'));
@@ -519,7 +521,7 @@ function calcBox(d) {
   const paint = () => { const c = costs(d); box.innerHTML = '';
     const tile = (l, v, sub) => h('div', {}, h('span', {}, l), h('b', {}, v), sub ? h('small', {}, sub) : null);
     if (!num(d.sal_min)) { box.append(h('div', { class: 'muted small' }, 'Enter the monthly salary to see the yearly cost.')); return; }
-    if (d.track === 'BA_ASSIST') { const sg = paySuggest(d), fee = sg && sg.fee ? sg.fee : c.fee; box.append(tile('One-time hiring fee per person', inr(fee), sg && sg.fee ? 'fixed rate' : ((S.L.MULT || {}).feePct || 8.33) + '% of yearly salary'), tile('For ' + Math.max(1, num(d.positions)) + ' people', inr(fee * Math.max(1, num(d.positions))), '+ GST, payable by the BA')); return; }
+    if (d.track === 'BA_ASSIST') { const sg = paySuggest(d), fee = sg && sg.fee ? sg.fee : c.fee; box.append(tile('One-time hiring fee per person', inr(fee), sg && sg.fee ? 'fixed rate' : ((S.L.MULT || {}).feePct || 9) + '% of gross yearly salary'), tile('For ' + Math.max(1, num(d.positions)) + ' people', inr(fee * Math.max(1, num(d.positions))), '+ GST, payable by the BA')); return; }
     box.append(tile('Employer PF / ESIC / gratuity', inr(c.statMonthly) + ' /month', 'calculated for you'), tile('Yearly cost to company (CTC)', inr(c.ctcMin) + ' – ' + inr(c.ctcMax), 'per person, calculated'),
       d.track === 'BA_DEPLOY' ? tile('Recover from BA each month', inr(num(d.sal_max) + c.statMonthly), 'per person') : tile('Total yearly cost', inr(c.total), 'for ' + Math.max(1, num(d.positions)) + ' people')); };
   paint(); S.w.paintCalc = paint; return box;
@@ -644,8 +646,26 @@ function actionPanels(r) {
   if (c.deptDecide) out.push(decisionPanel('Your approval is needed', r.dept_head_route_note, (dec, cm, e) => act(e.target, () => call('appr.dept', { id: r.req_id, decision: dec, comments: cm }), 'Decision recorded').then(() => { quiet(refreshMe()); go('detail', { id: r.req_id }); })));
   if (c.finDecide) out.push(financePanel(r));
   if (r.status === 'PENDING_BA_UNDERTAKING') out.push(h('div', { class: 'alert info' }, 'Waiting for ' + ((r.undertaking || {}).ba_email || 'the BA') + ' to accept the undertaking via the secure link. Finance approval is not required.'));
+  if (c.onBehalf) out.push(onBehalfPanel(r));
   if (c.hr) out.push(hrPanel(r));
   return out;
+}
+/** HR records an approval received outside the tool (WhatsApp, email, phone…) with evidence; the approver is emailed. */
+function onBehalfPanel(r) {
+  const who = { PENDING_DEPT_HEAD: 'Department Head', PENDING_FINANCE: 'Finance', PENDING_BA_UNDERTAKING: 'BA (undertaking)' }[r.status];
+  const m = { email: r.on_behalf_default || '', channel: 'WhatsApp', note: '', name: '', confirm: false };
+  const fi = h('input', { type: 'file', accept: 'image/*,.pdf', style: 'width:auto' });
+  return h('details', { class: 'card', style: 'border-left:4px solid var(--warn)' }, h('summary', {}, '✔ ' + who + ' approved outside the tool? Record it on their behalf'),
+    h('div', { class: 'small muted', style: 'margin:8px 0' }, 'Use this when the approval came by WhatsApp, email, phone or a signed form. Attach a screenshot as proof. The approver is emailed that HR approved on their behalf, and the request moves to the next step.'),
+    h('div', { class: 'grid' }, field({ k: 'email', l: who + ' email (gets the notification)', t: 'email', req: 1 }, m),
+      field({ k: 'channel', l: 'How did they approve?', t: 'opts', o: ['WhatsApp', 'Email', 'Phone call', 'In person', 'Signed form'], req: 1 }, m),
+      r.status === 'PENDING_BA_UNDERTAKING' ? field({ k: 'name', l: 'BA signatory name' }, m) : null,
+      field({ k: 'note', l: 'Note (when / what they said)', t: 'textarea', full: 1, ph: 'e.g. Approved on WhatsApp at 11:40 today – "Go ahead with 2 positions"' }, m)),
+    h('div', { class: 'row', style: 'margin:10px 0' }, h('label', { class: 'f', style: 'margin:0' }, 'Screenshot / evidence'), fi),
+    field({ k: 'confirm', l: '', t: 'bool', cb: 'I confirm this person has approved, and the evidence is genuine.' }, m),
+    h('button', { class: 'ok', style: 'margin-top:10px', onclick: e => act(e.target, async () => {
+      const file = fi.files[0] ? await fileToPayload(fi.files[0]) : null;
+      return call('appr.onBehalf', Object.assign({ id: r.req_id, file: file }, m)); }, 'Recorded – ' + (m.email || 'the approver') + ' has been notified').then(() => { quiet(refreshMe()); go('detail', { id: r.req_id }); }) }, 'Mark approved on their behalf'));
 }
 function decisionPanel(title, note, onDecide) {
   const cm = h('textarea', { placeholder: 'Comments (needed only to send back or reject)' });
@@ -675,7 +695,7 @@ function hrPanel(r) {
   const fi = h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png', style: 'width:auto' });
   const waiting = r.gates.filter(g => !g.met && ['dept', 'fin', 'und'].indexOf(g.key) >= 0).map(g => g.label);
   return h('div', { class: 'card', style: 'border-left:4px solid var(--navy)' }, h('h2', {}, 'HR review & tracking'),
-    pre ? h('div', { class: 'lockmsg' }, '🔒 Recruitment actions are locked until all approvals are received. Waiting for: ' + (waiting.join(', ') || 'requester resubmission') + '. You can still return the requisition as incomplete, put it on hold or cancel it.') : null,
+    pre ? h('div', { class: 'lockmsg' }, '🔒 Recruitment actions are locked until all approvals are received. Waiting for: ' + (waiting.join(', ') || 'requester resubmission') + '. If they approved by WhatsApp / email / phone, use "Record it on their behalf" above. You can also return the requisition, put it on hold or cancel it.') : null,
     !pre && !gatesOk && !closed ? h('div', { class: 'lockmsg' }, '🔒 Sourcing unlocks when every requirement below is met: ' + r.gates.filter(g => !g.met).map(g => g.label).join('; ') + '.') : null,
     h('div', { class: pre || closed ? 'locked' : '' }, h('h3', {}, 'Verification'), h('div', { class: 'opts' }, [['complete', 'Form complete'], ['dept_verified', 'Dept Head approval verified']].concat(r.track === 'COMPANY' ? [['finance_verified', 'Finance approval verified']] : [['ba_verified', 'BA undertaking / claim controls verified']])
       .map(c => h('span', { class: 'opt' + (checks[c[0]] ? ' on' : ''), onclick: e => { checks[c[0]] = !checks[c[0]]; e.target.classList.toggle('on'); } }, c[1]))),
@@ -856,6 +876,7 @@ ADMIN.lookups = async () => {
         [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, () => call('admin.lookupSave', { row: m, original: r }), 'Saved').then(() => { c(); go('admin', { tab: 'lookups' }); }) }]); } }, 'Edit')) }],
       rows.filter(r => r.category === st.cat)));
 };
+VIEWS.rates = async () => h('div', {}, h('h1', {}, 'Rate card'), await ADMIN.rates());
 ADMIN.approvers = async () => {
   const d = await call('admin.routing'), adm = has('ADMIN');
   const stB = st => st === 'ACTIVE' ? h('span', { class: 'badge ok' }, 'Using the tool') : st === 'INVITED' ? h('span', { class: 'badge warn' }, 'Invited') : st === 'NOT_INVITED' ? h('span', { class: 'badge grey' }, 'Not invited') : '';
@@ -878,7 +899,7 @@ ADMIN.approvers = async () => {
 ADMIN.rates = async () => {
   const all = await call('rate.list', { history: false }), today = new Date().toISOString().slice(0, 10), M = S.L.MULT || {};
   const pos = all.filter(r => !r.ba_code && (Number(r.sal_max) || r.category === 'Position')), legacy = all.filter(r => pos.indexOf(r) < 0);
-  const save = (r, e) => act(e.target, () => call('rate.save', { rate: Object.assign({}, r, { effective_from: today, change_note: r.change_note && r.rate_id ? 'Updated in rate card' : (r.change_note || 'Added in rate card') }) }), 'Saved – new version from today').then(() => { delete S.L.RATES; quiet(refreshMe()); go('admin', { tab: 'rates' }); });
+  const save = (r, e) => act(e.target, () => call('rate.save', { rate: Object.assign({}, r, { effective_from: today, change_note: r.change_note && r.rate_id ? 'Updated in rate card' : (r.change_note || 'Added in rate card') }) }), 'Saved – new version from today').then(() => { delete S.L.RATES; quiet(refreshMe()); go(S.view, S.params); });
   const num$ = (r, k, ph) => h('input', { type: 'number', value: r[k], placeholder: ph || '', style: 'max-width:120px', oninput: e => r[k] = e.target.value });
   const depts = Array.from(new Set(pos.map(r => r.department || 'Other')));
   const nr = { grade_slab: '', department: '', exp_base: 0, sal_min: '', sal_max: '', fee: 0, category: 'Position', tax_pct: 18 };
@@ -886,16 +907,16 @@ ADMIN.rates = async () => {
   const multTable = (k, title, unit) => h('div', {}, h('h3', {}, title), h('div', { class: 'mults' }, Object.keys(mult[k]).map(x => h('label', {}, h('span', {}, x + unit), h('input', { type: 'number', step: '0.01', value: mult[k][x], oninput: e => mult[k][x] = e.target.value })))));
   return h('div', {}, h('div', { class: 'alert info' }, 'Monthly gross pay per position for a Graduate at the base experience, Mumbai/Thane. Requests use it to fill pay automatically, adjusted by experience, education and city below. Values marked "proposed" came from Nov-2026 job-board and salary-survey ranges – review and change with one click. Every change keeps the old version for audit.'),
     h('details', { class: 'card' }, h('summary', {}, 'Adjustments: experience, education, city and BA fee %'), h('div', { class: 'grid' }, multTable('EXP_MULT', 'Years above base', ' yrs'), multTable('QUAL_MULT', 'Education', ''), multTable('CITY_MULT', 'City (* = other)', '')),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('label', { class: 'f' }, 'BA hiring fee when no fixed fee (% of yearly salary)'), h('input', { type: 'number', step: '0.01', value: mult.BA_FEE_PCT, style: 'max-width:100px', oninput: e => mult.BA_FEE_PCT = e.target.value }),
-        h('button', { class: 'sm primary', onclick: e => act(e.target, () => call('rate.multipliers', mult), 'Adjustments saved').then(() => { quiet(refreshMe()); go('admin', { tab: 'rates' }); }) }, 'Save adjustments'))),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('label', { class: 'f' }, 'BA hiring fee when no fixed fee (% of gross annual salary, default 9%)'), h('input', { type: 'number', step: '0.01', value: mult.BA_FEE_PCT, style: 'max-width:100px', oninput: e => mult.BA_FEE_PCT = e.target.value }),
+        h('button', { class: 'sm primary', onclick: e => act(e.target, () => call('rate.multipliers', mult), 'Adjustments saved').then(() => { quiet(refreshMe()); go(S.view, S.params); }) }, 'Save adjustments'))),
     depts.map(dep => h('div', { class: 'card' }, h('h2', {}, dep), table([{ l: 'Position', f: r => [h('b', {}, r.grade_slab), /proposed|Admin to review/i.test(r.change_note || '') ? h('span', { class: 'badge warn', style: 'margin-left:6px' }, 'proposed') : null] },
       { l: 'Base exp (yrs)', f: r => num$(r, 'exp_base') }, { l: 'Monthly gross from (₹)', f: r => num$(r, 'sal_min') }, { l: 'to (₹)', f: r => num$(r, 'sal_max') },
-      { l: 'Fixed BA fee (₹, 0 = auto %)', f: r => num$(r, 'fee', '0') }, { l: '', f: r => h('button', { class: 'sm primary', onclick: e => save(r, e) }, 'Save') }], pos.filter(r => (r.department || 'Other') === dep)))),
+      { l: 'Fixed BA fee (₹, 0 = 9% auto)', f: r => num$(r, 'fee', '0') }, { l: '', f: r => h('button', { class: 'sm primary', onclick: e => save(r, e) }, 'Save') }], pos.filter(r => (r.department || 'Other') === dep)))),
     h('div', { class: 'card' }, h('h2', {}, 'Add a position'), h('div', { class: 'grid' }, field({ k: 'grade_slab', l: 'Position', req: 1 }, nr), field({ k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT' }, nr),
       field({ k: 'exp_base', l: 'Base experience (yrs)', t: 'number' }, nr), field({ k: 'sal_min', l: 'Monthly gross from (₹)', t: 'number' }, nr), field({ k: 'sal_max', l: 'to (₹)', t: 'number' }, nr), field({ k: 'fee', l: 'Fixed BA fee (optional)', t: 'number' }, nr)),
       h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => save(nr, e) }, 'Add position')),
     legacy.length ? h('details', { class: 'card' }, h('summary', {}, 'Older grade-slab / BA-specific fees (' + legacy.length + ')'), table([{ l: 'Rate', f: r => r.rate_id + ' v' + r.version }, { l: 'Slab / position', k: 'grade_slab' }, { l: 'BA code', k: 'ba_code' },
-      { l: 'Fee', f: r => inr(r.fee) + ' + ' + r.tax_name + ' ' + r.tax_pct + '%' }, { l: '', f: r => h('button', { class: 'sm', onclick: e => act(e.target, () => call('rate.toggle', { id: r.rate_id, version: r.version, active: false }), 'Deactivated').then(() => go('admin', { tab: 'rates' })) }, 'Deactivate') }], legacy)) : null);
+      { l: 'Fee', f: r => inr(r.fee) + ' + ' + r.tax_name + ' ' + r.tax_pct + '%' }, { l: '', f: r => h('button', { class: 'sm', onclick: e => act(e.target, () => call('rate.toggle', { id: r.rate_id, version: r.version, active: false }), 'Deactivated').then(() => go(S.view, S.params)) }, 'Deactivate') }], legacy)) : null);
 };
 ADMIN.und = async () => {
   const t = await call('admin.undTemplates');

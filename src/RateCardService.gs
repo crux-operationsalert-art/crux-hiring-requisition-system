@@ -19,7 +19,7 @@ function rateFor_(gradeSlab, baCode, onDate) {
 }
 
 function rateSave_(ctx, d) {
-  requireRole_(ctx, ['ADMIN']);
+  requireRole_(ctx, ['ADMIN', 'FINANCE']);
   const row = { category: str_(d.category, 120), grade_slab: str_(d.grade_slab, 120), ba_code: str_(d.ba_code, 60), fee: num_(d.fee),
     currency: 'INR', tax_name: str_(d.tax_name || 'GST', 40), tax_pct: d.tax_pct === undefined || d.tax_pct === '' ? 18 : num_(d.tax_pct), expenses: str_(d.expenses, 1000),
     payment_terms: str_(d.payment_terms, 1000), effective_from: str_(d.effective_from, 10) || today_(), change_note: str_(d.change_note, 500),
@@ -51,7 +51,7 @@ function rateSave_(ctx, d) {
 }
 
 function rateToggle_(ctx, rateId, version, active) {
-  requireRole_(ctx, ['ADMIN']);
+  requireRole_(ctx, ['ADMIN', 'FINANCE']);
   return withLock_(() => {
     const r = readAll_('BA_Rate_Card').find(x => x.rate_id === rateId && num_(x.version) === num_(version));
     if (!r) throw new Error('Rate not found.');
@@ -68,7 +68,7 @@ function rateSuggest_(a) {
   a = a || {};
   const row = rateFor_(a.designation, a.ba_code);
   const em = J_(setting_('EXP_MULT'), {}), qm = J_(setting_('QUAL_MULT'), {}), cm = J_(setting_('CITY_MULT'), {});
-  const pct = num_(setting_('BA_FEE_PCT', 8.33)) / 100;
+  const pct = num_(setting_('BA_FEE_PCT', 9)) / 100;
   if (!row || !num_(row.sal_max)) return { found: false, fee: row && num_(row.fee) ? num_(row.fee) : 0, rate_id: row ? row.rate_id : '', version: row ? row.version : '' };
   const base = num_(row.exp_base), yrs = a.experience_years === '' || a.experience_years === undefined ? base : num_(a.experience_years);
   const band = expBand_(Math.max(0, yrs - base)), fe = num_(em[band]) || 1, fq = num_(qm[a.education]) || 1;
@@ -80,7 +80,7 @@ function rateSuggest_(a) {
 }
 /** BA hiring-assistance fee: fixed fee on the rate card, else BA_FEE_PCT of the requested (or suggested) annual gross. */
 function baFee_(r) {
-  const ba = J_(r.ba_details, {}), pct = num_(setting_('BA_FEE_PCT', 8.33)) / 100;
+  const ba = J_(r.ba_details, {}), pct = num_(setting_('BA_FEE_PCT', 9)) / 100;
   const pos = rateFor_(r.designation, ba.ba_code), slab = ba.grade_slab ? rateFor_(ba.grade_slab, ba.ba_code) : null;
   const fixed = [pos, slab].find(x => x && num_(x.fee) > 0);
   if (fixed) return { rate_id: fixed.rate_id, version: fixed.version, fee: num_(fixed.fee), tax_name: fixed.tax_name || 'GST', tax_pct: num_(fixed.tax_pct), basis: 'fixed fee' };
@@ -98,7 +98,7 @@ function seedRates_() {
   return add.length;
 }
 function multipliersSave_(ctx, m) {
-  requireRole_(ctx, ['ADMIN']);
+  requireRole_(ctx, ['ADMIN', 'FINANCE']);
   ['EXP_MULT', 'QUAL_MULT', 'CITY_MULT'].forEach(k => { if (m[k]) { const o = {}; Object.keys(m[k]).forEach(x => { const v = num_(m[k][x]); if (v <= 0 || v > 5) throw new Error('Multiplier for ' + x + ' must be between 0 and 5'); o[str_(x, 60)] = v; }); withLock_(() => putSetting_(ctx, k, JSON.stringify(o))); } });
   if (m.BA_FEE_PCT !== undefined) { const v = num_(m.BA_FEE_PCT); if (v < 0 || v > 50) throw new Error('Fee % must be 0–50'); withLock_(() => putSetting_(ctx, 'BA_FEE_PCT', String(v))); }
   return { EXP_MULT: J_(setting_('EXP_MULT'), {}), QUAL_MULT: J_(setting_('QUAL_MULT'), {}), CITY_MULT: J_(setting_('CITY_MULT'), {}), BA_FEE_PCT: setting_('BA_FEE_PCT') };

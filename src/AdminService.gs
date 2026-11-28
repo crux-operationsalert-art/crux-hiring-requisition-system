@@ -120,7 +120,7 @@ function lookupsPublic_(ctx) {
   // Position pay bands (for instant salary suggestions). Not sent to Business Associates – they get a server-side suggestion.
   g.RATES = ctx.user.user_type === USER_TYPES.BA && !isStaff_(ctx) ? [] : rateList_(ctx, false).filter(r => !r.ba_code && num_(r.sal_max))
     .map(r => ({ p: r.grade_slab, d: r.department, e: num_(r.exp_base), a: num_(r.sal_min), b: num_(r.sal_max), f: num_(r.fee) }));
-  g.MULT = { exp: J_(setting_('EXP_MULT'), {}), qual: J_(setting_('QUAL_MULT'), {}), city: J_(setting_('CITY_MULT'), {}), feePct: num_(setting_('BA_FEE_PCT', 8.33)) };
+  g.MULT = { exp: J_(setting_('EXP_MULT'), {}), qual: J_(setting_('QUAL_MULT'), {}), city: J_(setting_('CITY_MULT'), {}), feePct: num_(setting_('BA_FEE_PCT', 9)) };
   g.WORK = { start: num_(setting_('WORK_START', 10)), end: num_(setting_('WORK_END', 19)) };
   g.HR_USERS = !isStaff_(ctx) ? [] : readAll_('Users').filter(u => /HR|ADMIN/.test(effectiveRoles_(u, '').join(','))).map(u => ({ value: String(u.email).toLowerCase(), label: u.name }));
   g.COMPANY = companyInfo_();
