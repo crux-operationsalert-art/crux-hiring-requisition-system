@@ -55,6 +55,7 @@ Replace the email/Word requisition process (HR-FRM-TA-001) with a Google Apps Sc
 | D38 | HR can record an approval given outside the tool (WhatsApp, email, phone, in person, signed form) for Department Head, Finance or BA undertaking: approver email (editable), channel, note and screenshot/evidence, plus a confirmation tick. The request moves on, the approval history shows "recorded by HR", and the approver is emailed that HR approved on their behalf. | Management 28-Nov |
 | D39 | Finance (and Admin) can edit the rate card and BA recruitment fees (sidebar → Rate card). Default BA fee = 9% of gross annual salary (monthly gross × 12, midpoint of the range) when no fixed fee is set. | Management 28-Nov |
 | D40 | HR mail relay deployed in hr@ (Web app, execute as hr@, domain access). MAIL_RELAY_URL set as Script Property; `sendTestEmail` (editor) verifies mail goes out from hr@. | Management 28-Nov ("critical") |
+| D41 | Relay redeployed with access "Anyone" and caller check by Google token (tokeninfo, only operations.alert allowed). Main app sends the token in the request body, with no Authorization header, because that header caused HTTP 403. Verified 28-Nov 10:39: `sendTestEmail` → "SENT (sent FROM hr@ via relay)". Live app redeployed as version 7. | Management 28-Nov |
 | D14 | Statutory cost auto-estimate uses Admin-editable rates (PF 12% on basic capped ₹15,000, ESIC 3.25% if gross ≤ ₹21,000, gratuity 4.81% of basic, basic = 50% of gross). Labelled "estimate". | Brief §14; rates change. |
 
 ## 5. Platform limitations (Google)
