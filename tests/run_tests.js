@@ -320,7 +320,7 @@ ok('v1.3 TAT matrix in working hours (Dept Head = 1 working day)', rows('Lookup_
 set(admin, 'MAIL_RELAY_URL', 'https://script.google.com/macros/s/mail-relay/exec');
 const relBefore = (S.relay || []).length;
 call(hr, 'conv.post', { id: companyId, text: 'Relay check' });
-ok('v1.3 With the relay set, emails go out from hr@ (signed with the app identity, no password)', (S.relay || []).length > relBefore && S.relay[S.relay.length - 1].auth === 'Bearer OAUTH-TOKEN' && rows('Email_Log').some(e => e.status === 'SENT' && e.message_id === 'R1'));
+ok('v1.3 With the relay set, emails go out from hr@ (signed with the app identity, no password)', (S.relay || []).length > relBefore && S.relay[S.relay.length - 1].body.token === 'OAUTH-TOKEN' && rows('Email_Log').some(e => e.status === 'SENT' && e.message_id === 'R1'));
 set(admin, 'MAIL_RELAY_URL', '');
 
 // ---- v1.4: HR approves on behalf, Finance edits rate card, 9% fee ----

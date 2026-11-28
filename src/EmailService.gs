@@ -122,7 +122,6 @@ function tailRows_(name, n) {
 function relaySend_(p, opts) {
   const url = setting_('MAIL_RELAY_URL') || props_().getProperty('MAIL_RELAY_URL') || ''; if (!url) return null;
   const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
-    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
     payload: JSON.stringify({ token: ScriptApp.getOAuthToken(), secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: p.to.join(','), cc: (p.cc || []).join(','), subject: p.subject, html: p.html, plain: p.plain, name: opts.name }) });
   const o = J_(res.getContentText(), {});
   if (res.getResponseCode() !== 200 || !o.ok) throw new Error('Relay: ' + (o.error || ('HTTP ' + res.getResponseCode())));
