@@ -51,9 +51,9 @@ Apps Script editor → Project Settings → Script Properties → add `GEMINI_AP
 Gmail's "Send mail as" for another Workspace mailbox needs that mailbox's SMTP password, so the app uses a tiny relay that runs inside hr@ instead:
 1. Signed in as hr@cruxindia.co.in, open script.google.com → New project → name "Crux HR Mail Relay" → paste `installer/mail-relay.gs`.
 2. Run `authorize` once and allow Gmail.
-3. Deploy → New deployment → Web app → Execute as **Me** → Who has access **Anyone within cruxindia.co.in** → Deploy → copy the URL.
+3. Deploy → New deployment → Web app → Execute as **Me** → Who has access **Anyone** (the relay itself checks the caller's Google sign-in token) → Deploy → copy the URL.
 4. In the hiring app: Admin → Settings → `MAIL_RELAY_URL` = that URL. From the next email on, mail is sent from hr@.
-The relay only accepts calls signed in as operations.alert@ (the account that runs the app). If the relay is down, mail falls back to operations.alert@ with Reply-To hr@.
+The relay sends only when Google confirms the request carries operations.alert@'s live sign-in token (the account that runs the app). If the relay is down, mail falls back to operations.alert@ with Reply-To hr@.
 
 ## 5c. Approvers, rate card and shift hours
 * Admin → **Approvers**: Finance approver (default sneha.radhe@), a Department Head per department (Save & invite emails them), and the reporting managers people gave at signup.
