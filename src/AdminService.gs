@@ -2,7 +2,7 @@
  * AdminService.gs — settings, users & roles, master data, approval routing, undertaking templates, audit.
  */
 const BOOL_KEYS_ = ['HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE', 'EMAIL_ALWAYS_REQUESTER', 'AI_ENABLED', 'TAT_EXCLUDE_SUNDAY'];
-const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_APPROVER', 'EMAIL_GLOBAL_CC', 'EMAIL_FROM_ALIAS'];
+const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_APPROVER', 'EMAIL_GLOBAL_CC', 'EMAIL_FROM_ALIAS', 'DOC_APPROVERS'];
 const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
   'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT', 'WORK_START', 'WORK_END', 'BA_FEE_PCT'];
 const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_EMAIL', 'SIGNATURE_NAME', 'SIGNATURE_DESIGNATION', 'SIGNATURE_MOBILE'];
@@ -47,7 +47,7 @@ function settingSave_(ctx, key, value) {
   if (EMAIL_KEYS_.indexOf(key) >= 0 && value) {
     const parts = value.split(/[,;\s]+/).filter(Boolean);
     parts.forEach(e => { if (!isEmail_(e)) throw new Error('Invalid email: ' + e); });
-    if (['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS'].indexOf(key) >= 0) parts.forEach(e => { if (!staffEligible_(e.toLowerCase(), e.split('@')[1].toLowerCase())) throw new Error(e + ' is not in STAFF_DOMAINS (' + setting_('STAFF_DOMAINS') + ').'); });
+    if (['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'DOC_APPROVERS'].indexOf(key) >= 0) parts.forEach(e => { if (!staffEligible_(e.toLowerCase(), e.split('@')[1].toLowerCase())) throw new Error(e + ' is not in STAFF_DOMAINS (' + setting_('STAFF_DOMAINS') + ').'); });
     value = parts.map(e => e.toLowerCase()).join(',');
   }
   if (key === 'ADMIN_EMAILS' && emails_(value).indexOf(ctx.email) < 0 && !String(ctx.user.roles).match(/ADMIN/)) throw new Error('You cannot remove your own admin access here.');

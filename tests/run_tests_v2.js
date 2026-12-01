@@ -1,0 +1,329 @@
+/* v2.0 acceptance tests: HR Document Centre, onboarding (HRMS Onboarding Status), BA charge control, Accounts MIS,
+   role/permission isolation. Runs the real backend on in-memory mocks.  Usage: node tests/run_tests_v2.js [--keep-docx DIR] */
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const M = require('./mocks');
+const SRC = path.join(__dirname, '..', 'src');
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
+  'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
+  '\nglobalThis.__x = { api, setup, readAll_, DB_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
+const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
+vm.runInContext(code, ctx);
+const X = ctx.__x, S = M.state;
+let pass = 0, failN = 0; const results = [];
+process.on('uncaughtException', e => { console.log(results.join('\n')); console.log('\nABORTED:', e.stack); process.exit(1); });
+function ok(name, cond, info) { (cond ? pass++ : failN++); results.push((cond ? 'PASS ' : 'FAIL ') + name + (cond || !info ? '' : '  → ' + info)); }
+function fresh() { Object.assign(X.DB_, { cache: {}, ss: null, ssId: '', head: {}, pending: {}, dirty: {}, props: null, locked: false, actor: null }); }
+function drain() { fresh(); if (S.props.JOBS) { X.queueJobs_(); X.finish_(); } }
+function call(tok, m, a) { fresh(); const r = JSON.parse(X.api(tok, m, JSON.parse(JSON.stringify(a || {})))); drain(); if (!r.ok) { const e = new Error(r.error); throw e; } return r.data; }
+function err(tok, m, a) { try { call(tok, m, a); return ''; } catch (e) { return e.message; } }
+const rows = t => { fresh(); return X.readAll_(t); };
+const CID = 'test-client.apps.googleusercontent.com'; let subN = 100;
+function login(email, name) {
+  const nonce = call('', 'auth.start').nonce;
+  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: String(++subN), email: email, name: name || email, nonce: nonce };
+  return call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.s' }).token;
+}
+const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); return d.toISOString().slice(0, 10); };
+const TODAY = day(0);
+
+/* ---------- setup ---------- */
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY';
+X.setup();
+const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
+const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
+set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
+call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Operations', parent: '*', label: 'dh.ops@cruxindia.co.in' } });
+call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ba@cruxindia.co.in' } });
+call(admin, 'rate.save', { rate: { category: 'Executive', grade_slab: 'Slab A – Entry / Executive', fee: 15000, tax_name: 'GST', tax_pct: 18, effective_from: '2026-01-01', payment_terms: 'Payable on joining' } });
+const hr = login('hr@cruxindia.co.in', 'HR Team'), fin = login('finance@cruxindia.co.in', 'Finance'), dh = login('dh.ops@cruxindia.co.in', 'Ops Head'), dhba = login('dh.ba@cruxindia.co.in', 'BA Head');
+const prof = { name: 'Pune BM', mobile: '9822012345', city: 'Pune', state: 'Maharashtra', employee_code: 'CRX101', designation: 'Branch Manager', department: 'Operations', location: 'Pune – HO', zone: 'West', reporting_manager_email: 'zonal.west@cruxindia.co.in' };
+const bm = login('branch.pune@cruxindia.co.in', 'Pune BM'); call(bm, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof) });
+const bm2 = login('branch.nagpur@cruxindia.co.in', 'Nagpur BM'); call(bm2, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'Nagpur BM', location: 'Nagpur' }) });
+const ba = login('ba.partner@gmail.com', 'BA Partner');
+call(ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'BA Partner', mobile: '9876543210', city: 'Nagpur', state: 'Maharashtra', ba_firm: 'Sai Associates', designation: 'Proprietor', ba_location: 'Nagpur Unit 2', address: '12 MG Road, Nagpur 440001' } });
+const ba2 = login('other.ba@gmail.com', 'Other BA');
+call(ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'BA Partner', mobile: '9876543210', ba_firm: 'Sai Associates', ba_location: 'Nagpur Unit 2', designation: 'Proprietor', address: '12 MG Road, Nagpur 440001', gstin: '27ABCDE1234F1Z5' } });
+call(ba2, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Other BA', mobile: '9876500001', ba_firm: 'Other Firm', ba_location: 'Pune', address: 'Pune' } });
+
+ok('S1. setup() seeds 29 PROPOSED starter templates (Employee and BA libraries separate)', rows('Doc_Templates').length === 29 && rows('Doc_Templates').every(t => t.status === 'PROPOSED') &&
+  rows('Doc_Templates').filter(t => t.library === 'BA').length === 11 && rows('Doc_Templates').filter(t => t.library === 'EMPLOYEE').length === 18);
+ok('S2. setup() seeds PROPOSED clause library and both onboarding checklists', rows('Doc_Clauses').length === 23 && rows('Doc_Clauses').every(c => c.status === 'PROPOSED') &&
+  rows('Lookup_Master').filter(l => l.category === 'ONB_EMPLOYEE').length === 14 && rows('Lookup_Master').filter(l => l.category === 'ONB_BA').length === 13);
+const reqBefore = rows('Requests').length; X.setup();
+ok('S3. setup() is idempotent (no duplicate templates, clauses or checklist rows)', rows('Doc_Templates').length === 29 && rows('Doc_Clauses').length === 23 && rows('Lookup_Master').filter(l => /^ONB_/.test(l.category)).length === 27 && rows('Requests').length === reqBefore);
+ok('S4. Signatory not configured → Admin warning (letterhead missing list)', call(hr, 'doc.types').letterhead.some(x => /signatory name/.test(x)));
+
+/* ---------- roles & access ---------- */
+ok('R1. Branch requester cannot open the Document Centre', /HR and Admin only/.test(err(bm, 'doc.list')) && /HR and Admin only/.test(err(bm, 'tpl.list')));
+ok('R2. Finance and BA users cannot open the Document Centre', /HR and Admin only/.test(err(fin, 'doc.types')) && /HR and Admin only/.test(err(ba, 'doc.create', { doc_type: 'JD' })));
+ok('R3. DOC_APPROVER role cannot be given to a Gmail account', /can only be given/.test(err(admin, 'admin.userUpdate', { key: 'ba.partner@gmail.com', patch: { roles: ['DOC_APPROVER'] } })));
+call(admin, 'admin.userAdd', { email: 'approver@cruxindia.co.in', roles: ['DOC_APPROVER'], name: 'Doc Approver' });
+const appr = login('approver@cruxindia.co.in', 'Doc Approver');
+ok('R4. Admin grants DOC_APPROVER to a staff account; listed as authorised approver', call(appr, 'me.get').me.roles.indexOf('DOC_APPROVER') >= 0 && call(hr, 'doc.types').approvers.some(a => a.email === 'approver@cruxindia.co.in'));
+ok('R5. Approver role alone gives no HR powers', /HR and Admin only/.test(err(appr, 'doc.create', { doc_type: 'JD' })) && /HR and Admin only/.test(err(appr, 'onb.create', { kind: 'EMPLOYEE' })));
+
+/* ---------- templates & clauses ---------- */
+ok('T1. HR cannot edit templates or clauses (Admin only)', /permission/.test(err(hr, 'tpl.save', { t: { doc_type: 'JD', body: 'x' } })) && /permission/.test(err(hr, 'clause.save', { c: { clause_key: 'X', text: 'y' } })));
+ok('T2. Unknown placeholder rejected in a template', /Unknown placeholder/.test(err(admin, 'tpl.save', { t: { doc_type: 'JD', body: '# JD {{emp.salary_secret}}', fields: '' } })));
+ok('T3. Template approval is blocked until its clauses are approved', /Approve clause/.test(err(admin, 'tpl.approve', { id: 'TPL-OFFER_LETTER-v1' })));
+const t2 = call(admin, 'tpl.save', { t: { doc_type: 'JD', body: rows('Doc_Templates').find(t => t.doc_type === 'JD').body + '\n\nUpdated', fields: 'role.designation,role.department,role.location,role.reporting_to,role.employment_type' } });
+ok('T4. Admin edit creates version 2 (PROPOSED); version 1 kept, no longer current', t2.version === 2 && t2.status === 'PROPOSED' && rows('Doc_Templates').filter(t => t.doc_type === 'JD').length === 2 && call(hr, 'tpl.history', { doc_type: 'JD' }).length === 2);
+
+/* ---------- requisitions for onboarding ---------- */
+const draft = { track: 'COMPANY', request_type: 'New position', designation: 'Operations Executive', positions: 1, department: 'Operations', location: 'Pune – HO', zone: 'West', employment_type: 'Permanent',
+  work_arrangement: 'On-site', target_join_date: day(40), priority: 'High', reason: 'Workload increase', justification: 'Volumes up 40% since October in Pune', manpower_plan: 'Yes',
+  jd_snapshot: { role_summary: 'Process cases', responsibilities: 'Do things' }, sal_min: 20000, sal_max: 25000, checklist: { confirm: true }, reporting_to: 'Branch Manager' };
+function companyReq(tok, offer) {
+  let r = call(tok, 'req.submit', { id: call(tok, 'req.saveDraft', { data: draft }).req_id });
+  call(dh, 'appr.dept', { id: r.req_id, decision: 'APPROVE' }); r = call(fin, 'appr.fin', { id: r.req_id, decision: 'APPROVE', data: {} });
+  if (offer) { call(hr, 'hr.update', { id: r.req_id, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, finance_verified: true } } });
+    call(hr, 'hr.update', { id: r.req_id, patch: { status: 'INTERVIEWS' } }); r = call(hr, 'hr.update', { id: r.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: 'Anil Kumar' } }); }
+  return r.req_id;
+}
+const reqA = companyReq(bm, true), reqPending = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: draft }).req_id }).req_id;
+
+/* ---------- onboarding (employee) ---------- */
+ok('O1. Employee onboarding needs an approved requisition', /must be approved/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqPending, subject_name: 'X' })));
+let onb = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA });
+ok('O2. Onboarding created from requisition; candidate name pre-filled', onb.subject_name === 'Anil Kumar' && onb.kind === 'EMPLOYEE' && onb.designation === 'Operations Executive');
+ok('O3. Duplicate onboarding for the same candidate is refused; position cap enforced', /already exists/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA, subject_name: 'anil kumar' })) &&
+  /already have an onboarding/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA, subject_name: 'Second Person' })));
+ok('O4. Parent status is calculated: In progress with % and pending items with owners', onb.status === 'IN_PROGRESS' && onb.percent > 0 && onb.percent < 30 && onb.pending.some(p => p.label === 'Offer Letter' && p.owner === 'HR') &&
+  onb.items.find(i => i.key === 'REQ_APPROVED').status === 'DONE' && onb.items.find(i => i.key === 'CANDIDATE_SELECTED').status === 'DONE');
+ok('O5. System items cannot be ticked; final HR verification blocked while items pending', /calculated by the system/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'SIGNED_DOCS' })) &&
+  /Complete these first/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'HR_VERIFICATION', note: 'ok' })));
+ok('O6. There is no API to set the onboarding status directly', !Object.keys(X.API_).some(k => /^onb\.(set|status|complete)/.test(k)));
+ok('O7. Branch requester sees their onboarding (statuses only, no document ids or HR notes)', (() => { const v = call(bm, 'onb.get', { id: onb.onb_id }); return v.items.every(i => !i.doc_id && !i.note) && !v.documents && call(bm, 'onb.list').length === 1; })());
+ok('O8. Another branch cannot see it (cross-location isolation)', call(bm2, 'onb.list').length === 0 && /access denied/.test(err(bm2, 'onb.get', { id: onb.onb_id })));
+ok('O9. BA user cannot see employee onboarding', call(ba, 'onb.list').length === 0 && /access denied/.test(err(ba, 'onb.get', { id: onb.onb_id })));
+
+/* ---------- documents (employee) ---------- */
+const pack = call(hr, 'doc.pack', { onb_id: onb.onb_id, doc_types: ['JD', 'KRA_KPI', 'OFFER_LETTER', 'APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'POLICY_ACK', 'CODE_OF_CONDUCT_ACK'] });
+ok('D1. Document pack creates 7 drafts in one go', pack.created.length === 7 && !pack.skipped.length, JSON.stringify(pack.skipped));
+const docOf = t => rows('HR_Documents').find(d => d.onb_id === onb.onb_id && d.doc_type === t && ['SUPERSEDED', 'VOIDED'].indexOf(d.status) < 0);
+let offer = call(hr, 'doc.get', { id: docOf('OFFER_LETTER').doc_id });
+ok('D2. Verified data pre-filled from the requisition (designation, location, candidate)', offer.fields['role.designation'] === 'Operations Executive' && offer.fields['role.location'] === 'Pune – HO' && offer.fields['emp.name'] === 'Anil Kumar' && offer.status === 'DRAFT');
+ok('D3. Same document type twice in one onboarding is refused', /already exists/.test(err(hr, 'doc.create', { doc_type: 'OFFER_LETTER', onb_id: onb.onb_id })));
+ok('D4. Missing information listed before generation (salary, joining date, address…)', ['Gross salary per month (₹)', 'Employee address', 'Offer valid till'].every(m => offer.missing.indexOf(m) >= 0));
+ok('D5. Submit is blocked while information is missing', /Fill these before submitting/.test(err(hr, 'doc.submit', { id: offer.doc_id, reviewer: 'approver@cruxindia.co.in' })));
+ok('D6. Field validation: negative salary and offer validity after joining are rejected', /cannot be negative/.test(err(hr, 'doc.save', { id: offer.doc_id, p: { fields: { 'terms.gross_monthly': -5 } } })) &&
+  /on or before the date of joining/.test(err(hr, 'doc.save', { id: offer.doc_id, p: { fields: { 'terms.joining_date': day(20), 'terms.offer_valid_till': day(25) } } })));
+ok('D7. Locked clause / signature markers cannot be removed or added by editing the text', /locked parts cannot be removed/.test(err(hr, 'doc.save', { id: offer.doc_id, p: { body: offer.body.replace('[[CLAUSE:OFFER_CONDITIONS]]', 'We can withdraw anytime.') } })) &&
+  /only be added through the template/.test(err(hr, 'doc.save', { id: offer.doc_id, p: { body: offer.body + '\n[[CLAUSE:BA_INDEMNITY]]' } })) &&
+  /locked parts/.test(err(hr, 'doc.save', { id: offer.doc_id, p: { body: offer.body.replace('[[SIGN:COMPANY,CANDIDATE]]', '') } })));
+offer = call(hr, 'doc.save', { id: offer.doc_id, p: { fields: { 'emp.address': 'Flat 4, Baner, Pune 411045', 'emp.email': 'anil@example.com', 'terms.gross_monthly': 22000, 'terms.ctc_annual': 290000, 'terms.joining_date': day(20), 'terms.offer_valid_till': day(10), 'role.employment_type': 'Permanent' } } });
+ok('D8. Field edits are audited (old → new)', rows('Activity_Log').some(l => l.action === 'DOC_FIELD' && l.entity_id === offer.doc_id && l.field === 'terms.gross_monthly' && /22000/.test(l.new_value)));
+ok('D9. Body edit cannot change salary: it is a placeholder resolved from the fields form', (() => { const p = call(hr, 'doc.preview', { id: offer.doc_id }); return /22,000/.test(p.html) && /Anil Kumar/.test(p.html) && /DRAFT/.test(p.html) && !p.missing.length; })());
+
+// AI
+let kra = call(hr, 'doc.get', { id: docOf('KRA_KPI').doc_id });
+call(hr, 'doc.save', { id: kra.doc_id, p: { fields: { 'terms.review_period': 'Apr 2027 – Mar 2028', 'emp.email': 'anil@example.com' } } });
+S.aiNext = { text: '| KRA | KPI (measurable) | Target / measure | Weightage % |\n| Case processing | Cases closed within TAT | 95% within 48 h | 40 |\n| Quality | Audit error rate | < 2% | 30 |\nIncentive of ₹ 5,000 per month on target\n| Reporting | Daily MIS on time | 100% | 30 |', missing_info: ['Confirm TAT target with Ops'] };
+const aiRes = call(hr, 'doc.ai', { id: kra.doc_id, section: 'kra_kpi' });
+ok('A1. Gemini drafts the KRA/KPI section (structured table) through the backend', /Case processing/.test(aiRes.view.fields['ai.kra_kpi']) && aiRes.missing_info.length === 1 && aiRes.view.ai_used === 'kra_kpi');
+ok('A2. AI output with an amount is filtered (AI never sets money)', aiRes.removed === 1 && !/5,000/.test(aiRes.view.fields['ai.kra_kpi']));
+ok('A3. No personal data in the AI prompt (no candidate name, email, address or salary)', !/Anil|anil@example|Baner|22000|290000/.test(S.lastPrompt) && /Operations Executive/.test(S.lastPrompt));
+ok('A4. API key is never returned to the browser', !JSON.stringify(call(hr, 'doc.get', { id: kra.doc_id })).includes('TEST-KEY') && !JSON.stringify(call(admin, 'admin.settings')).includes('TEST-KEY'));
+S.aiNext = { text: 'Rewritten {{emp.name}} text that drops the review period placeholder' };
+ok('A5. "Improve language" that changes placeholders/numbers is discarded', /discarded/.test(err(hr, 'doc.improve', { id: kra.doc_id, key: 'ai.kra_kpi' })));
+S.aiNext = { code: 503 };
+ok('A6. Gemini unavailable → clear error, document unchanged, HR can still write it', /did not respond.*write this section yourself/.test(err(hr, 'doc.ai', { id: docOf('JD').doc_id, section: 'jd' })));
+call(admin, 'admin.settingSave', { key: 'AI_ENABLED', value: 'FALSE' });
+ok('A7. Admin AI switch is respected', /switched off/.test(err(hr, 'doc.ai', { id: docOf('JD').doc_id, section: 'jd' })));
+call(admin, 'admin.settingSave', { key: 'AI_ENABLED', value: 'TRUE' });
+
+// review & approval
+ok('W1. Only authorised approvers can be chosen; self-review blocked', /authorised approver/.test(err(hr, 'doc.submit', { id: offer.doc_id, reviewer: 'dh.ops@cruxindia.co.in' })) &&
+  (call(admin, 'admin.userUpdate', { key: 'hr@cruxindia.co.in', patch: { roles: ['DOC_APPROVER'] } }), /cannot review your own/.test(err(hr, 'doc.submit', { id: offer.doc_id, reviewer: 'hr@cruxindia.co.in' }))));
+offer = call(hr, 'doc.submit', { id: offer.doc_id, reviewer: 'approver@cruxindia.co.in' });
+ok('W2. Submitted → approver emailed; HR can no longer edit', offer.status === 'SUBMITTED' && S.mails.some(m => /for your approval/.test(m.subject) && /approver@/.test(m.to)) && /Only drafts/.test(err(hr, 'doc.save', { id: offer.doc_id, p: { fields: { 'terms.gross_monthly': 99999 } } })));
+ok('W3. Approver sees only documents assigned to them', call(appr, 'doc.list').length === 1 && /access denied/.test(err(appr, 'doc.get', { id: docOf('JD').doc_id })));
+ok('W4. Creator / HR cannot approve their own document; non-approvers cannot decide', /authorised approver|created/.test(err(hr, 'doc.decide', { id: offer.doc_id, decision: 'APPROVE' })) && /authorised approver/.test(err(bm, 'doc.decide', { id: offer.doc_id, decision: 'APPROVE' })));
+ok('W5. Request changes needs a reason; returns the draft to HR', /reason/.test(err(appr, 'doc.decide', { id: offer.doc_id, decision: 'CHANGES' })) && call(appr, 'doc.decide', { id: offer.doc_id, decision: 'CHANGES', comments: 'Correct the address format' }).status === 'CHANGES_REQUESTED');
+call(hr, 'doc.save', { id: offer.doc_id, p: { fields: { 'emp.address': 'Flat 4, Baner Road, Pune 411045' } } });
+call(hr, 'doc.submit', { id: offer.doc_id, reviewer: 'approver@cruxindia.co.in' });
+offer = call(appr, 'doc.decide', { id: offer.doc_id, decision: 'APPROVE', comments: 'OK' });
+ok('W6. Approver approves → Approved for issue (approval recorded with name and date)', offer.status === 'APPROVED' && offer.approved_by === 'approver@cruxindia.co.in' && !!offer.approved_at);
+
+// issue gates
+ok('I1. Issue blocked: template and clauses not approved, signatory not configured', (() => { const e = err(hr, 'doc.issue', { id: offer.doc_id }); return /not approved by Admin/.test(e) && /Clause OFFER_CONDITIONS/.test(e) && /signatory name/.test(e); })());
+['OFFER_CONDITIONS', 'BACKGROUND_VERIFICATION', 'PROBATION', 'NOTICE_PERIOD', 'CONFIDENTIALITY', 'DATA_PROTECTION', 'CODE_OF_CONDUCT', 'TERMINATION', 'GOVERNING_LAW', 'POLICY_ACKNOWLEDGEMENT'].forEach(k => call(admin, 'clause.approve', { key: k }));
+['OFFER_LETTER', 'JD', 'KRA_KPI', 'APPOINTMENT_LETTER', 'POLICY_ACK'].forEach(t => call(admin, 'tpl.approve', { id: rows('Doc_Templates').find(x => x.doc_type === t && x.is_current === 'TRUE').tpl_id }));
+ok('I2. Still blocked until the authorised signatory is configured', /signatory/.test(err(hr, 'doc.issue', { id: offer.doc_id })));
+set('DOC_SIGNATORY_NAME', 'Authorised Signatory Test'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR');
+offer = call(hr, 'doc.issue', { id: offer.doc_id });
+ok('I3. Issue → DOCX + PDF stored privately; status Pending signature', offer.status === 'PENDING_SIGNATURE' && offer.has_pdf && offer.has_docx && rows('HR_Documents').find(d => d.doc_id === offer.doc_id).pdf_file_id);
+const dx = call(hr, 'doc.download', { id: offer.doc_id, kind: 'docx' });
+const docxBuf = Buffer.from(dx.base64, 'base64'), docxTxt = docxBuf.toString('latin1');
+ok('I4. DOCX: letterhead logo in header, footer with registered office and Page X of Y, no DRAFT mark', docxTxt.indexOf('word/media/logo.png') >= 0 && /NUMPAGES/.test(docxTxt) && /Surya Sadan/.test(docxTxt) && /Crux Risk Management/.test(docxTxt) && !/DRAFT/.test(docxTxt) && /Anil Kumar/.test(docxTxt) && /22,000/.test(docxTxt));
+const keep = process.argv.indexOf('--keep-docx'); if (keep > 0) { fs.mkdirSync(process.argv[keep + 1], { recursive: true }); fs.writeFileSync(path.join(process.argv[keep + 1], 'offer_letter_test.docx'), docxBuf); }
+ok('I5. Clause versions frozen at issue', JSON.parse(rows('HR_Documents').find(d => d.doc_id === offer.doc_id).clause_versions).OFFER_CONDITIONS === 1);
+ok('I6. Issued document cannot be edited', /Only drafts/.test(err(hr, 'doc.save', { id: offer.doc_id, p: { title: 'x' } })));
+
+// signatures → receipt → HRMS → completed
+ok('G1. Receipt before all signatures is refused', /Record all signatures/.test(err(hr, 'doc.receive', { id: offer.doc_id, date: TODAY })));
+ok('G2. Signature dates: not in the future, not before issue', /future/.test(err(hr, 'doc.sign', { id: offer.doc_id, s: { party: 'COMPANY', date: day(2) } })) && /before the issue date/.test(err(hr, 'doc.sign', { id: offer.doc_id, s: { party: 'COMPANY', date: day(-3) } })));
+offer = call(hr, 'doc.sign', { id: offer.doc_id, s: { party: 'COMPANY', name: 'Authorised Signatory Test', date: TODAY } });
+ok('G3. One of two signatures → Partially signed', offer.status === 'PARTIALLY_SIGNED' && offer.company_sign_status === 'SIGNED' && offer.party_sign_status === 'PENDING');
+offer = call(hr, 'doc.sign', { id: offer.doc_id, s: { party: 'CANDIDATE', name: 'Anil Kumar', date: TODAY, place: 'Pune' } });
+ok('G4. All mandatory signatures → Fully executed', offer.status === 'FULLY_EXECUTED');
+ok('G5. Cannot complete before HRMS upload; HRMS needs a reference', /after the HRMS upload/.test(err(hr, 'doc.verify', { id: offer.doc_id, confirm: true })) &&
+  /after the signed copy is received/.test(err(hr, 'doc.hrms', { id: offer.doc_id, date: TODAY, hrms_ref: 'X' })));
+offer = call(hr, 'doc.receive', { id: offer.doc_id, date: TODAY, file: { name: 'signed.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF signed').toString('base64') } });
+ok('G6. Signed copy received (scan stored)', offer.status === 'RECEIVED' && offer.has_signed);
+ok('G7. HRMS upload needs a reference', /HRMS reference/.test(err(hr, 'doc.hrms', { id: offer.doc_id, date: TODAY })));
+offer = call(hr, 'doc.hrms', { id: offer.doc_id, date: TODAY, hrms_ref: 'HRMS-EMP-1001' });
+ok('G8. Verification needs explicit confirmation', /Tick the confirmation/.test(err(hr, 'doc.verify', { id: offer.doc_id })));
+offer = call(hr, 'doc.verify', { id: offer.doc_id, confirm: true, note: 'Checked in HRMS' });
+ok('G9. Completed only after received + HRMS + verification; timeline has every step', offer.status === 'COMPLETED' && ['CREATED', 'SUBMITTED', 'CHANGES_REQUESTED', 'APPROVED', 'ISSUED', 'SIGNATURE', 'RECEIVED', 'UPLOADED_HRMS', 'VERIFIED'].every(a => offer.history.some(h => h.action === a)));
+
+// JD (no signatories) path
+let jd = call(hr, 'doc.get', { id: docOf('JD').doc_id });
+S.aiNext = { text: '## Role summary\nProcesses verification cases.\n## Key responsibilities\n- Process cases\n- Update MIS' };
+call(hr, 'doc.ai', { id: jd.doc_id, section: 'jd' });
+call(hr, 'doc.submit', { id: jd.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(appr, 'doc.decide', { id: jd.doc_id, decision: 'APPROVE' });
+jd = call(hr, 'doc.issue', { id: jd.doc_id });
+ok('G10. Document without signature blocks: Issued → straight to HRMS upload', jd.status === 'ISSUED' && jd.can.hrms && !jd.can.sign);
+call(hr, 'doc.hrms', { id: jd.doc_id, date: TODAY, hrms_ref: 'HRMS-JD-9' }); jd = call(hr, 'doc.verify', { id: jd.doc_id, confirm: true });
+ok('G11. JD completed', jd.status === 'COMPLETED');
+
+// revision & void
+ok('V1. Drafts are edited directly, not revised', /Edit the draft directly/.test(err(hr, 'doc.revise', { id: docOf('COMP_ANNEXURE').doc_id, reason: 'x' })));
+const rev = call(hr, 'doc.revise', { id: offer.doc_id, reason: 'Joining date moved' });
+ok('V2. Revision creates v2 draft; completed v1 kept with superseded link and history', rev.version === 2 && rev.status === 'DRAFT' && rev.versions.length === 2 &&
+  rows('HR_Documents').find(d => d.doc_id === offer.doc_id).status === 'COMPLETED' && rows('HR_Documents').find(d => d.doc_id === offer.doc_id).superseded_by === rev.doc_id);
+ok('V3. Only one revision per version', /newer version already exists/.test(err(hr, 'doc.revise', { id: offer.doc_id, reason: 'again' })));
+ok('V4. Void needs a reason', /reason/.test(err(hr, 'doc.void', { id: rev.doc_id })) && call(hr, 'doc.void', { id: rev.doc_id, reason: 'Revision not needed' }).status === 'VOIDED');
+S.driveConvertFail = true;
+const pdfFallback = call(hr, 'doc.download', { id: docOf('COMP_ANNEXURE').doc_id, kind: 'draft-pdf' }); S.driveConvertFail = false;
+ok('V5. If Drive conversion fails, a PDF is still produced (HTML route)', /pdf/.test(pdfFallback.name) && pdfFallback.base64.length > 0);
+ok('V6. Every lifecycle step is in the audit log', ['DOC_CREATED', 'DOC_SUBMITTED', 'DOC_APPROVED', 'DOC_ISSUED', 'DOC_SIGNATURE', 'DOC_RECEIVED', 'DOC_UPLOADED_HRMS', 'DOC_VERIFIED', 'DOC_REVISION', 'DOC_VOIDED', 'DOC_AI_DRAFT'].every(a => rows('Activity_Log').some(l => l.action === a)));
+
+// onboarding roll-up
+onb = call(hr, 'onb.get', { id: onb.onb_id });
+ok('O10. Document items follow document status (Offer completed, KRA in progress)', onb.items.find(i => i.key === 'OFFER_LETTER').status === 'DONE' && onb.items.find(i => i.key === 'KRA_KPI').status === 'IN_PROGRESS' && onb.items.find(i => i.key === 'JD').status === 'DONE');
+ok('O11. Branch uploads joining documents → waiting for HR verification', call(bm, 'onb.upload', { id: onb.onb_id, key: 'STATUTORY_DOCS', file: { name: 'pan.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF').toString('base64') } }).items.find(i => i.key === 'STATUTORY_DOCS').status === 'SUBMITTED');
+ok('O12. Branch cannot upload to HR items or tick anything', /cannot upload/.test(err(bm, 'onb.upload', { id: onb.onb_id, key: 'OFFER_ACCEPTED', file: { name: 'a.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } })) && /HR and Admin only/.test(err(bm, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED' })));
+ok('O13. Exception needs a reason (≥10 chars) and Admin approval by another person', /clear reason/.test(err(hr, 'onb.exception', { id: onb.onb_id, key: 'KRA_KPI', reason: 'skip' })) &&
+  call(hr, 'onb.exception', { id: onb.onb_id, key: 'KRA_KPI', reason: 'KRA to be set after 30 days per Ops head' }).items.find(i => i.key === 'KRA_KPI').status === 'EXCEPTION_REQUESTED' &&
+  S.mails.some(m => /Onboarding exception/.test(m.subject) && /operations\.alert/.test(m.to)) && /permission/.test(err(hr, 'onb.exceptionDecide', { id: onb.onb_id, key: 'KRA_KPI', approve: true })));
+call(admin, 'onb.exceptionDecide', { id: onb.onb_id, key: 'KRA_KPI', approve: true, comment: 'Approved by Ops head' });
+['OFFER_ACCEPTED', 'STATUTORY_DOCS'].forEach(k => call(hr, 'onb.tick', { id: onb.onb_id, key: k, note: 'Verified' }));
+call(hr, 'onb.tick', { id: onb.onb_id, key: 'HRMS_INFO', note: 'HRMS-EMP-1001' });
+onb = call(hr, 'onb.get', { id: onb.onb_id });
+ok('O14. Still in progress while Appointment/Compensation/Policy/CoC docs are pending', onb.status === 'IN_PROGRESS' && onb.pending.some(p => p.label === 'Appointment Letter') && onb.items.find(i => i.key === 'SIGNED_DOCS').status === 'PENDING');
+// complete remaining docs quickly
+['APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'POLICY_ACK', 'CODE_OF_CONDUCT_ACK'].forEach(t => {
+  ['COMP_ANNEXURE', 'CODE_OF_CONDUCT_ACK'].forEach(tt => { const tp = rows('Doc_Templates').find(x => x.doc_type === tt && x.is_current === 'TRUE'); if (tp.status !== 'APPROVED') call(admin, 'tpl.approve', { id: tp.tpl_id }); });
+  const d = docOf(t);
+  call(hr, 'doc.save', { id: d.doc_id, p: { fields: { 'emp.address': 'Baner, Pune', 'terms.gross_monthly': 22000, 'terms.ctc_annual': 290000, 'terms.joining_date': day(20), 'terms.probation_months': 6, 'terms.notice_days': 30, 'role.shift': '10 AM – 7 PM, Mon–Sat',
+    'comp.components': [['Basic', 11000], ['HRA', 4400], ['Special allowance', 6600]] } } });
+  call(hr, 'doc.submit', { id: d.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(appr, 'doc.decide', { id: d.doc_id, decision: 'APPROVE' });
+  const iss = call(hr, 'doc.issue', { id: d.doc_id });
+  iss.parties.forEach(p => call(hr, 'doc.sign', { id: d.doc_id, s: { party: p, name: 'x', date: TODAY } }));
+  call(hr, 'doc.receive', { id: d.doc_id, date: TODAY }); call(hr, 'doc.hrms', { id: d.doc_id, date: TODAY, hrms_ref: 'H-' + t }); call(hr, 'doc.verify', { id: d.doc_id, confirm: true });
+});
+const comp = call(hr, 'doc.preview', { id: docOf('COMP_ANNEXURE').doc_id });
+ok('O15. Compensation annexure table totals calculated (₹22,000 / ₹2,64,000)', /22,000/.test(comp.html) && /2,64,000/.test(comp.html));
+onb = call(hr, 'onb.get', { id: onb.onb_id });
+ok('O16. Documents roll-up done; only final HR verification pending', onb.items.find(i => i.key === 'SIGNED_DOCS').status === 'DONE' && onb.pending.length === 1 && onb.pending[0].label === 'HR verification');
+onb = call(hr, 'onb.tick', { id: onb.onb_id, key: 'HR_VERIFICATION', note: 'All good' });
+ok('O17. HRMS Onboarding Status = Completed with approved exceptions (100%)', onb.status === 'COMPLETED_WITH_EXCEPTIONS' && onb.percent === 100 && !!rows('Onboarding').find(o => o.onb_id === onb.onb_id).completed_at);
+onb = call(hr, 'onb.untick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', reason: 'Candidate retracted acceptance email' });
+ok('O18. Re-opening an item automatically resets the final verification and the parent status', onb.status === 'IN_PROGRESS' && onb.items.find(i => i.key === 'HR_VERIFICATION').status === 'PENDING');
+ok('O19. Branch user sees the updated status and pending owner', call(bm, 'onb.get', { id: onb.onb_id }).pending.some(p => p.label === 'Offer acceptance' && p.owner === 'HR'));
+
+/* ---------- BA onboarding & BA charges ---------- */
+const assistDraft = Object.assign({}, draft, { track: 'BA_ASSIST', department: 'Business Associates', sal_min: '', sal_max: '', justification: 'Need recruiters support for field staff',
+  ba_details: { ba_firm: 'Sai Associates', ba_code: 'BA-SAI', ba_contact_name: 'BA Partner', ba_signatory_email: 'ba.partner@gmail.com', ba_location: 'Nagpur Unit 2', employer: 'Sai Associates',
+    offer_by: 'BA / employing entity', payroll_by: 'BA / employing entity', support: ['Sourcing'], grade_slab: 'Slab A – Entry / Executive' } });
+const tokenOf = id => S.mails.filter(x => x.subject.indexOf('[' + id + '] BA undertaking required') === 0).pop().body.match(/t=([a-f0-9]{64})/)[1];
+function assistFilled(joining, cand) {
+  const r = call(ba, 'req.submit', { id: call(ba, 'req.saveDraft', { data: Object.assign({}, assistDraft, { positions: 1 }) }).req_id });
+  call(dhba, 'appr.dept', { id: r.req_id, decision: 'APPROVE' }); call(ba, 'und.accept', { t: tokenOf(r.req_id), name: 'BA Partner' });
+  call(hr, 'hr.update', { id: r.req_id, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, ba_verified: true } } });
+  call(hr, 'hr.update', { id: r.req_id, patch: { status: 'INTERVIEWS' } }); call(hr, 'hr.update', { id: r.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: cand } });
+  if (joining) call(hr, 'hr.update', { id: r.req_id, patch: { status: 'FILLED', joining_date: joining, candidate_name: cand } });
+  return r.req_id;
+}
+const recOf = id => rows('BA_Receivables').find(x => x.req_id === id);
+const reqBA1 = assistFilled(day(-10), 'Ravi Patil');
+ok('C1. Before any pause: filled BA hiring fee is DUE (₹15,000 + 18%)', recOf(reqBA1).status === 'DUE' && Number(recOf(reqBA1).total) === 17700);
+ok('C2. Only Admin can pause; Finance/HR can view status', /permission/.test(err(fin, 'charge.save', { state: 'PAUSED', wef: TODAY, reason: 'Festive offer to BAs', authorised_by: 'MD' })) &&
+  /permission/.test(err(hr, 'charge.save', { state: 'PAUSED', wef: TODAY, reason: 'Festive offer to BAs', authorised_by: 'MD' })) && call(fin, 'charge.view').state === 'ACTIVE' && /permission/.test(err(ba, 'charge.view')));
+ok('C3. Pause needs reason and approver', /reason/.test(err(admin, 'charge.save', { state: 'PAUSED', wef: TODAY, reason: 'x', authorised_by: 'MD' })) && /who approved/.test(err(admin, 'charge.save', { state: 'PAUSED', wef: TODAY, reason: 'Management decision for Q4', authorised_by: '' })));
+ok('C4. Back-dated WEF needs explicit retro authorisation', /in the past/.test(err(admin, 'charge.save', { state: 'PAUSED', wef: day(-5), reason: 'Management decision for Q4', authorised_by: 'MD email 28-Nov' })));
+let cc = call(admin, 'charge.save', { state: 'PAUSED', wef: day(-5), reason: 'Management decision for Q4 (back-dating approved by MD)', authorised_by: 'MD email 28-Nov', retro_authorised: true });
+ok('C5. Paused WEF recorded with maker, approver and BACK-DATED audit; Finance/HR emailed', cc.state === 'PAUSED' && cc.history[0].retro_authorised === 'TRUE' && cc.history[0].created_by === 'operations.alert@cruxindia.co.in' &&
+  rows('Activity_Log').some(l => l.action === 'CHARGE_PAUSE' && /BACK-DATED/.test(l.details)) && S.mails.some(m => /hiring charges PAUSED/.test(m.subject) && /finance@/.test(m.to)));
+ok('C6. Charges accrued before the pause are kept (joining before WEF stays DUE)', recOf(reqBA1).status === 'DUE');
+const reqBA2 = assistFilled(day(-2), 'Sunil More');
+ok('C7. Placement inside the paused period → not charged (EXCLUDED_PAUSED)', recOf(reqBA2).status === 'EXCLUDED_PAUSED' && /paused/.test(recOf(reqBA2).notes));
+ok('C8. Finance cannot adjust an excluded fee', /paused/.test(err(fin, 'recv.update', { id: recOf(reqBA2).rec_id, p: { action: 'ADJUST', amount: 100, claim_ref: 'C1' } })));
+ok('C9. Contradictory / overlapping entries refused', /already paused/.test(err(admin, 'charge.save', { state: 'PAUSED', wef: day(3), reason: 'Second pause attempt here', authorised_by: 'MD' })) &&
+  /must be after the last change/.test(err(admin, 'charge.save', { state: 'ACTIVE', wef: day(-6), reason: 'Resume before pause attempt', authorised_by: 'MD', retro_authorised: true })));
+cc = call(admin, 'charge.save', { state: 'ACTIVE', wef: day(7), reason: 'Pause window ends as decided', authorised_by: 'MD email 28-Nov' });
+ok('C10. Resume scheduled for a future WEF (still paused today; periods listed)', cc.state === 'PAUSED' && cc.scheduled.length === 1 && cc.periods.length === 2 && cc.periods[0].to === day(6));
+const reqBA3 = assistFilled(day(10), 'Kiran Rao');
+ok('C11. Placement after the resume WEF → chargeable (DUE)', recOf(reqBA3).status === 'DUE');
+ok('C12. Effective entries cannot be cancelled', /already in effect/.test(err(admin, 'charge.cancel', { id: cc.history.find(h => h.state === 'PAUSED').cc_id, reason: 'oops' })));
+
+// MIS & invoice-ready statements
+let mis = call(fin, 'charge.mis', { filters: { from: day(-30), to: day(30) } });
+const cls = id => mis.rows.find(r => r.req_id === id).class;
+ok('M1. MIS classes: eligible / excluded due to pause', cls(reqBA1) === 'ELIGIBLE' && cls(reqBA2) === 'EXCLUDED_PAUSE' && cls(reqBA3) === 'ELIGIBLE' && mis.totals.eligible === 35400 && mis.totals.excluded === 17700);
+ok('M2. MIS rows carry Accounts columns (BA, location, req, candidate, date, rate, period)', (() => { const r = mis.rows.find(x => x.req_id === reqBA2); return r.ba_firm === 'Sai Associates' && r.location === 'Pune – HO' && r.candidate === 'Sunil More' && r.rate === 15000 && /Paused/.test(r.period) && r.total === 0; })());
+ok('M3. BA-wise, location-wise and period-wise MIS', mis.by_ba.length === 1 && mis.by_ba[0].records === 3 && mis.by_location.length === 1 && mis.by_period.length >= 1);
+ok('M4. HR can view MIS but cannot create invoice drafts; requesters and BAs cannot see MIS', !!call(hr, 'charge.mis') && /permission/.test(err(hr, 'inv.create', { ba: 'BA-SAI', period_from: day(-30), period_to: day(30) })) && /permission/.test(err(bm, 'charge.mis')) && /permission/.test(err(ba, 'charge.mis')));
+let inv = call(fin, 'inv.create', { ba: 'BA-SAI', period_from: day(-30), period_to: day(30) });
+ok('I-1. Invoice-ready draft includes only eligible records (not the paused one)', inv.status === 'DRAFT' && inv.rec_ids.length === 2 && inv.total === 35400 && inv.rec_ids.indexOf(recOf(reqBA2).rec_id) < 0 && !!inv.pdf_file_id);
+ok('I-2. Duplicate invoice drafts impossible (records already in a draft)', /No eligible/.test(err(fin, 'inv.create', { ba: 'BA-SAI', period_from: day(-30), period_to: day(30) })) && call(fin, 'charge.mis').rows.find(r => r.req_id === reqBA1).class === 'PENDING_VERIFICATION');
+ok('I-3. Claim adjustment blocked while in an invoice draft', /invoice-ready statement/.test(err(fin, 'recv.update', { id: recOf(reqBA1).rec_id, p: { action: 'ADJUST', amount: 100, claim_ref: 'C1' } })));
+ok('I-4. Maker cannot verify own draft (Accounts authorisation kept)', /Another Finance/.test(err(fin, 'inv.verify', { id: inv.inv_id })));
+inv = call(admin, 'inv.verify', { id: inv.inv_id, note: 'Checked against joining reports' });
+ok('I-5. Issue needs the accounting-system invoice number (tool never numbers invoices)', /invoice number/.test(err(fin, 'inv.issue', { id: inv.inv_id, invoice_date: TODAY })));
+inv = call(fin, 'inv.issue', { id: inv.inv_id, invoice_ref: 'CRX/BA/2026/101', invoice_date: TODAY });
+ok('I-6. Issued: receivables marked invoiced; MIS shows Already invoiced', inv.status === 'ISSUED' && recOf(reqBA1).status === 'INVOICED' && call(fin, 'charge.mis').rows.find(r => r.req_id === reqBA3).class === 'INVOICED');
+ok('I-7. Issued invoices cannot be voided (credit-note process instead)', /credit note/.test(err(fin, 'inv.void', { id: inv.inv_id, reason: 'x' })));
+const pdf = call(fin, 'inv.pdf', { id: inv.inv_id });
+ok('I-8. Invoice-ready statement PDF downloadable', pdf.base64.length > 0 && /pdf/i.test(pdf.mime));
+// cancelling the scheduled resume puts reqBA3 (already invoiced) inside a pause → never silently changed; flagged
+cc = call(admin, 'charge.cancel', { id: cc.scheduled[0].cc_id, reason: 'Pause extended by management' });
+mis = call(fin, 'charge.mis');
+ok('C13. Cancelling the scheduled resume keeps the invoiced record unchanged but flags it for adjustment', recOf(reqBA3).status === 'INVOICED' && /adjustment/.test(mis.rows.find(r => r.req_id === reqBA3).remarks) && cc.scheduled.length === 0 && cc.history.some(h => h.status === 'CANCELLED'));
+const xl = call(fin, 'charge.xlsx', { filters: {} });
+ok('M5. Excel export (MIS, by BA, by location, by period); temp sheet removed', /\.xlsx$/.test(xl.name) && xl.base64.length > 0 && Object.values(S.drive).filter(f => /^Accounts_MIS_/.test(f.name || '') && !f.trashed).length === 0);
+
+// BA onboarding, documents shared with the BA
+let bon = call(hr, 'onb.create', { kind: 'BA', req_id: reqBA1 });
+ok('B1. BA onboarding prefilled from the BA requisition/profile', bon.kind === 'BA' && bon.ba_firm === 'Sai Associates' && bon.subject_email === 'ba.partner@gmail.com');
+ok('B2. One active BA onboarding per BA', /already exists/.test(err(hr, 'onb.create', { kind: 'BA', subject_email: 'ba.partner@gmail.com', ba_firm: 'Sai Associates' })));
+ok('B3. Employee documents cannot be added to BA onboarding (separate libraries)', /employee document/.test(err(hr, 'doc.create', { doc_type: 'OFFER_LETTER', onb_id: bon.onb_id })));
+ok('B4. BA sees own BA onboarding; other BA does not', call(ba, 'onb.list').length === 1 && call(ba2, 'onb.list').length === 0 && /access denied/.test(err(ba2, 'onb.get', { id: bon.onb_id })));
+bon = call(ba, 'onb.upload', { id: bon.onb_id, key: 'BA_KYC', file: { name: 'gst.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } });
+ok('B5. BA uploads KYC (waits for HR verification) and acknowledges SOP in the app', bon.items.find(i => i.key === 'BA_KYC').status === 'SUBMITTED' && call(ba, 'onb.ack', { id: bon.onb_id, key: 'BA_SOP_ACK', name: 'BA Partner' }).items.find(i => i.key === 'BA_SOP_ACK').status === 'DONE');
+ok('B6. BA cannot tick HR items, cannot read other BA files', /HR and Admin only/.test(err(ba, 'onb.tick', { id: bon.onb_id, key: 'BA_VERIFICATION' })) && /access denied/i.test(err(ba2, 'onb.download', { id: bon.onb_id, fileId: bon.items.find(i => i.key === 'BA_KYC').files[0].fileId })));
+ok('B7. Final approval is Admin-only', (() => { const e = err(hr, 'onb.tick', { id: bon.onb_id, key: 'BA_FINAL_APPROVAL', note: 'x' }); return /Only Admin/.test(e); })());
+let agr = call(hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });
+ok('B8. BA agreement pre-filled from the BA profile (firm, address, signatory)', agr.fields['ba.firm'] === 'Sai Associates' && /MG Road/.test(agr.fields['ba.address']) && agr.fields['ba.signatory_name'] === 'BA Partner' && agr.fields['ba.signatory_designation'] === 'Proprietor' && agr.fields['ba.gstin'] === '27ABCDE1234F1Z5' && agr.library === 'BA');
+const fee = call(hr, 'doc.create', { doc_type: 'BA_COMMERCIAL_ANNEXURE', onb_id: bon.onb_id });
+ok('B9. Commercial annexure fee table comes from the Finance-approved rate card (not typed or AI)', /15,000/.test(call(hr, 'doc.preview', { id: fee.doc_id }).html) && /Slab A/.test(call(hr, 'doc.preview', { id: fee.doc_id }).html));
+ok('B10. BA agreement wording avoids employment terms', !/appoint|salary|your employment|employer/i.test(call(hr, 'doc.preview', { id: agr.doc_id }).html.replace(/<[^>]+>/g, ' ').replace(/Crux India – Hiring Requisitions/g, '')));
+ok('B11. Nothing is visible to the BA before issue', call(ba, 'doc.party').length === 0 && /access denied/.test(err(ba, 'doc.download', { id: fee.doc_id, kind: 'party' })));
+call(hr, 'doc.save', { id: fee.doc_id, p: { fields: { 'ba.code': 'BA-SAI', 'ba.commencement_date': day(1) } } });
+call(admin, 'clause.approve', { key: 'BA_PAYMENT_TERMS' }); call(admin, 'tpl.approve', { id: rows('Doc_Templates').find(x => x.doc_type === 'BA_COMMERCIAL_ANNEXURE' && x.is_current === 'TRUE').tpl_id });
+call(hr, 'doc.submit', { id: fee.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(appr, 'doc.decide', { id: fee.doc_id, decision: 'APPROVE' }); call(hr, 'doc.issue', { id: fee.doc_id });
+ok('B12. Issued + shared BA document visible and downloadable by that BA only', call(ba, 'doc.party').length === 1 && !!call(ba, 'doc.download', { id: fee.doc_id, kind: 'party' }).base64 &&
+  call(ba2, 'doc.party').length === 0 && /access denied/.test(err(ba2, 'doc.download', { id: fee.doc_id, kind: 'party' })));
+ok('B13. BA cannot download through HR routes', /access denied/.test(err(ba, 'doc.download', { id: fee.doc_id, kind: 'pdf' })) && /access denied/.test(err(ba, 'doc.get', { id: fee.doc_id })));
+ok('B14. Employee documents never appear to a BA', call(ba, 'doc.party').every(d => !/Offer|Appointment/.test(d.title)));
+
+// dashboards & regression
+ok('X1. Dashboard counters for HR and approver', call(hr, 'doc.stats').to_issue >= 0 && call(appr, 'doc.stats').review_mine === 0 && call(hr, 'onb.stats').total === 2);
+ok('X2. Existing APIs unchanged (requisition list, receivables, reports still work)', call(bm, 'req.listMine').length >= 2 && call(fin, 'recv.list').length >= 3 && !!call(hr, 'report.dashboard', {}));
+ok('X3. No new record deletes: requisitions only grew', rows('Requests').length >= reqBefore);
+
+console.log(results.join('\n'));
+console.log('\n' + pass + ' passed, ' + failN + ' failed');
+process.exit(failN ? 1 : 0);

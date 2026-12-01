@@ -85,6 +85,31 @@
     "file": "ReportService.gs"
   },
   {
+    "name": "DocSeeds",
+    "type": "SERVER_JS",
+    "file": "DocSeeds.gs"
+  },
+  {
+    "name": "DocRender",
+    "type": "SERVER_JS",
+    "file": "DocRender.gs"
+  },
+  {
+    "name": "DocCentreService",
+    "type": "SERVER_JS",
+    "file": "DocCentreService.gs"
+  },
+  {
+    "name": "OnboardingService",
+    "type": "SERVER_JS",
+    "file": "OnboardingService.gs"
+  },
+  {
+    "name": "ChargeService",
+    "type": "SERVER_JS",
+    "file": "ChargeService.gs"
+  },
+  {
     "name": "Code",
     "type": "SERVER_JS",
     "file": "Code.gs"
@@ -103,6 +128,11 @@
     "name": "JavaScript",
     "type": "HTML",
     "file": "JavaScript.html"
+  },
+  {
+    "name": "JavaScriptHR",
+    "type": "HTML",
+    "file": "JavaScriptHR.html"
   },
   {
     "name": "appsscript",

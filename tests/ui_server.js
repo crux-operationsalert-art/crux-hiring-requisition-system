@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), http = require('http');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_ };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client';

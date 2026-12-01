@@ -7,7 +7,7 @@ var APP = {
   FORM_ID: 'HR-FRM-TA-001',
   ROOT_FOLDER: 'CRUX_HR_HIRING_REQUISITION_SYSTEM',
   SUBFOLDERS: ['00_Master_Data', '01_Job_Requisitions', '02_Job_Description_Library', '03_BA_Undertakings',
-    '04_Reports_Exports', '05_Archive', '99_Backups_and_Migration'],
+    '04_Reports_Exports', '05_Archive', '06_HR_Documents', '99_Backups_and_Migration'],
   SS_NAME: 'CRUX_HR_REQUISITION_MASTER_DB',
   SESSION_HOURS: 8,
   MAX_UPLOAD_MB: 10,
@@ -15,8 +15,8 @@ var APP = {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png']
 };
 
-var ROLES = { REQUESTER: 'REQUESTER', HR: 'HR', FINANCE: 'FINANCE', ADMIN: 'ADMIN' };
-var PRIVILEGED = ['HR', 'FINANCE', 'ADMIN'];
+var ROLES = { REQUESTER: 'REQUESTER', HR: 'HR', FINANCE: 'FINANCE', ADMIN: 'ADMIN', DOC_APPROVER: 'DOC_APPROVER' };
+var PRIVILEGED = ['HR', 'FINANCE', 'ADMIN', 'DOC_APPROVER'];
 var USER_TYPES = { CRUX: 'CRUX_BM', BA: 'BA_PARTNER', STAFF: 'CRUX_STAFF' };
 
 var TRACKS = {
@@ -93,13 +93,32 @@ var SCHEMA = {
   Stage_Log: ['stage_id', 'req_id', 'cycle', 'stage', 'owner', 'owner_email', 'entered_at', 'due_at', 'tat_hours', 'exited_at',
     'hours_taken', 'breached', 'due_soon_sent', 'breach_sent_at', 'escalations', 'outcome'],
   BA_Receivables: ['rec_id', 'req_id', 'und_id', 'type', 'frequency', 'ba_firm', 'ba_code', 'ba_email', 'positions', 'unit_amount',
-    'tax_pct', 'amount', 'tax_amount', 'total', 'status', 'due_from', 'adjusted_total', 'adjustments', 'created_at', 'updated_at', 'notes']
+    'tax_pct', 'amount', 'tax_amount', 'total', 'status', 'due_from', 'adjusted_total', 'adjustments', 'created_at', 'updated_at', 'notes',
+    'charge_status', 'invoice_id'],
+  // ---- v2.0: HR Document Centre, onboarding, BA charge control, Accounts ----
+  Doc_Templates: ['tpl_id', 'version', 'library', 'doc_type', 'name', 'body', 'fields', 'signatories', 'ai_sections', 'status',
+    'is_current', 'created_by', 'created_at', 'approved_by', 'approved_at', 'notes'],
+  Doc_Clauses: ['clause_key', 'version', 'library', 'title', 'text', 'status', 'is_current', 'created_by', 'created_at', 'approved_by', 'approved_at', 'notes'],
+  HR_Documents: ['doc_id', 'root_id', 'version', 'library', 'doc_type', 'title', 'req_id', 'onb_id', 'subject_name', 'subject_email', 'subject_ref',
+    'tpl_id', 'tpl_version', 'body', 'fields', 'clause_versions', 'status', 'created_by', 'created_at', 'updated_at', 'submitted_at', 'reviewer_email',
+    'reviewed_by', 'review_comments', 'approved_by', 'approved_at', 'issued_by', 'issued_at', 'signatories', 'signatures', 'company_sign_status',
+    'party_sign_status', 'received_at', 'received_by', 'hrms_uploaded_at', 'hrms_ref', 'hrms_uploaded_by', 'verified_by', 'verified_at',
+    'completed_at', 'remarks', 'reject_reason', 'pdf_file_id', 'docx_file_id', 'signed_file_id', 'superseded_by', 'ai_used', 'history', 'share_with_party'],
+  Onboarding: ['onb_id', 'kind', 'req_id', 'subject_name', 'subject_email', 'subject_ref', 'employment_type', 'designation', 'department',
+    'location', 'ba_firm', 'ba_code', 'owner_email', 'requester_sub', 'items', 'percent', 'status', 'pending', 'created_by', 'created_at',
+    'updated_at', 'completed_at', 'notes'],
+  Charge_Control: ['cc_id', 'state', 'wef', 'reason', 'authorised_by', 'retro_authorised', 'status', 'created_by', 'created_at',
+    'cancelled_by', 'cancelled_at', 'cancel_reason'],
+  Invoice_Drafts: ['inv_id', 'ba_code', 'ba_firm', 'ba_email', 'period_from', 'period_to', 'rec_ids', 'lines', 'amount', 'tax_amount', 'total',
+    'status', 'created_by', 'created_at', 'verified_by', 'verified_at', 'invoice_ref', 'invoice_date', 'issued_by', 'issued_at', 'void_reason',
+    'pdf_file_id', 'remarks']
 };
 
 /** Key columns per sheet (used by update/find). */
 var KEYS = { Users: 'user_id', Requests: 'req_id', Approvals: 'appr_id', Activity_Log: 'log_id', JD_Library: 'jd_id',
   BA_Rate_Card: 'rate_id', BA_Undertakings: 'und_id', Email_Log: 'email_id', Settings: 'key', Migration_Log: 'mig_id',
-  Conversation: 'msg_id', Stage_Log: 'stage_id', BA_Receivables: 'rec_id' };
+  Conversation: 'msg_id', Stage_Log: 'stage_id', BA_Receivables: 'rec_id', Doc_Templates: 'tpl_id', Doc_Clauses: 'clause_key',
+  HR_Documents: 'doc_id', Onboarding: 'onb_id', Charge_Control: 'cc_id', Invoice_Drafts: 'inv_id' };
 
 /**
  * Requisition lifecycle – the single source of truth for allowed status changes.
@@ -123,7 +142,7 @@ var ALLOWED = {
 /** Who owns each stage (drives "pending with", TAT reminders and escalations). */
 var STAGE_OWNER = { PENDING_DEPT_HEAD: 'DEPT_HEAD', PENDING_FINANCE: 'FINANCE', PENDING_BA_UNDERTAKING: 'BA', RETURNED: 'REQUESTER',
   APPROVED: 'RECRUITER', SOURCING: 'RECRUITER', SCREENING: 'RECRUITER', INTERVIEWS: 'RECRUITER', OFFER_RELEASED: 'RECRUITER', ON_HOLD: 'HR' };
-var REC_STATUS = ['COMMITTED', 'DUE', 'RECOVERING', 'ADJUSTED', 'CLOSED', 'CANCELLED', 'WAIVED'];
+var REC_STATUS = ['COMMITTED', 'DUE', 'RECOVERING', 'ADJUSTED', 'CLOSED', 'CANCELLED', 'WAIVED', 'EXCLUDED_PAUSED', 'INVOICED'];
 
 /** Default settings. [key, value, description] */
 var DEFAULT_SETTINGS = [
@@ -160,6 +179,12 @@ var DEFAULT_SETTINGS = [
   ['CITY_MULT', '{"Mumbai – HO":1,"Delhi NCR":1,"Bengaluru":1,"Pune":0.95,"Hyderabad":0.95,"Chennai":0.95,"Ahmedabad":0.9,"Kolkata":0.9,"*":0.88}', 'Salary multiplier by work location (* = other)'],
   ['BA_FEE_PCT', '9', 'Default BA hiring-assistance fee = this % of the gross annual salary (monthly gross × 12) when the position has no fixed fee'],
   ['COMPANY_WEBSITE', 'https://cruxindia.co.in', 'Company website'],
+  ['COMPANY_GSTIN', '', 'Company GSTIN (shown on invoice-ready statements; leave blank until Accounts confirms)'],
+  ['COMPANY_CIN', '', 'Company CIN (optional, shown in the letterhead footer when filled)'],
+  ['DOC_SIGNATORY_NAME', '', 'Authorised signatory name printed on HR letters and BA agreements. Documents cannot be issued until this is filled.'],
+  ['DOC_SIGNATORY_DESIGNATION', '', 'Authorised signatory designation. Documents cannot be issued until this is filled.'],
+  ['DOC_APPROVERS', '', 'Comma-separated emails allowed to approve HR documents (in addition to users with the DOC_APPROVER role and Admin)'],
+  ['DOC_AI_DAILY_LIMIT', '40', 'AI drafting calls per HR user per day in the Document Centre'],
   ['LOGO_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo.png', 'Company logo (PNG on a white background)'],
   ['LOGO_WHITE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/assets/crux-logo-white.png', 'White logo for dark backgrounds'],
   ['AI_ENABLED', 'TRUE', 'AI-assisted JD drafting (Gemini). The API key is kept only in Script Properties as GEMINI_API_KEY'],
@@ -217,6 +242,10 @@ var EMAIL_EVENTS = {
   TAT_BREACH: { to: 'OWNER,ESCALATION', subject: '[{{reqId}}] TAT BREACHED: {{stage}} – overdue {{overdue}} h', action: 'Stage owner: {{owner}}. Due {{due}} IST (TAT {{tat}} h). Please act immediately.' },
   INVITE: { to: 'APPROVER', subject: 'You are invited to Crux Hiring Requisitions', action: '{{inviter}} has added you as {{inviteRole}}.\nClick the button below and sign in with your Google account ({{to}}). You will see anything waiting for you on your dashboard.' },
   ON_BEHALF: { to: 'APPROVER', subject: '[{{reqId}}] Approval recorded on your behalf by HR – {{designation}}', action: '{{hrName}} (HR) has recorded your approval of this requisition on your behalf, as received by {{channel}}.\nNote: {{note}}\nThe evidence is saved in the requisition. If you did NOT approve this, reply to this email immediately.' },
+  DOC_REVIEW: { to: 'APPROVER', subject: 'HR document for your approval – {{docTitle}}', action: '{{hrName}} (HR) has submitted the document "{{docTitle}}" ({{docId}}) for your review.\nPlease open it in the app and approve, request changes or reject.' },
+  DOC_DECISION: { to: 'APPROVER', subject: 'HR document {{decision}} – {{docTitle}}', action: 'Your document "{{docTitle}}" ({{docId}}) is now: {{decision}}.\n{{comments}}' },
+  ONB_EXCEPTION: { to: 'APPROVER', subject: 'Onboarding exception for approval – {{subject}}', action: 'HR has requested an exception on onboarding {{onbId}} ({{subject}}) for the item "{{item}}".\nReason: {{comments}}\nPlease approve or reject it in the app.' },
+  CHARGE_CHANGE: { to: 'APPROVER', subject: 'BA hiring charges {{chargeState}} with effect from {{wef}}', action: 'Business Associate hiring charges are {{chargeState}} with effect from {{wef}}.\n{{comments}}\nThe Accounts MIS and invoice-ready statements use this setting automatically.' },
   TEST: { to: 'SELF', subject: 'Test email – Crux Hiring Requisition System', action: 'Email delivery is working.' }
 };
 

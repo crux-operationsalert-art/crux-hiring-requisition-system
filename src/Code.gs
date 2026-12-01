@@ -17,7 +17,7 @@ function doGet(e) {
 }
 
 function include(name) {
-  if (['CSS', 'JavaScript'].indexOf(name) < 0) return '';
+  if (['CSS', 'JavaScript', 'JavaScriptHR'].indexOf(name) < 0) return '';
   return HtmlService.createHtmlOutputFromFile(name).getContent();
 }
 
@@ -105,7 +105,62 @@ const API_ = {
   'storage.dailyJobs': { fn: ctx => { requireRole_(ctx, ['ADMIN']); return Object.assign(dailyJobs_(), hourlyJobs_()); } },
   'report.dashboard': { fn: (ctx, a) => dashboard_(ctx, a.filters) },
   'report.get': { fn: (ctx, a) => report_(ctx, a.name, a.filters) },
-  'report.export': { fn: (ctx, a) => reportExport_(ctx, a.name, a.filters) }
+  'report.export': { fn: (ctx, a) => reportExport_(ctx, a.name, a.filters) },
+  // ---- v2.0 HR Document Centre ----
+  'doc.types': { fn: ctx => { requireDocHr_(ctx); return { types: DOC_TYPES.map(t => ({ key: t[0], library: t[1], label: t[2], ai: t[4] })), fields: DOC_FIELDS, statuses: DOC_ST_LABEL, approvers: docApprovers_(), letterhead: letterhead_().missing }; } },
+  'doc.list': { fn: (ctx, a) => docList_(ctx, a.filters) },
+  'doc.get': { fn: (ctx, a) => docGet_(ctx, a.id) },
+  'doc.preview': { fn: (ctx, a) => docPreview_(ctx, a.id) },
+  'doc.download': { fn: (ctx, a) => docDownload_(ctx, a.id, a.kind) },
+  'doc.party': { fn: ctx => docListParty_(ctx) },
+  'doc.stats': { fn: ctx => docStats_(ctx) },
+  'doc.create': { w: true, fn: (ctx, a) => docCreate_(ctx, a) },
+  'doc.pack': { w: true, fn: (ctx, a) => docPack_(ctx, a) },
+  'doc.save': { w: true, fn: (ctx, a) => docSave_(ctx, a.id, a.p || {}) },
+  'doc.ai': { w: true, fn: (ctx, a) => docAi_(ctx, a.id, a.section) },
+  'doc.improve': { w: true, fn: (ctx, a) => docAiImprove_(ctx, a.id, a.key) },
+  'doc.submit': { w: true, fn: (ctx, a) => docSubmit_(ctx, a.id, a.reviewer) },
+  'doc.decide': { w: true, fn: (ctx, a) => docDecide_(ctx, a.id, a.decision, a.comments) },
+  'doc.issue': { w: true, fn: (ctx, a) => docIssue_(ctx, a.id) },
+  'doc.sign': { w: true, fn: (ctx, a) => docSign_(ctx, a.id, a.s || {}) },
+  'doc.receive': { w: true, fn: (ctx, a) => docReceive_(ctx, a.id, a) },
+  'doc.hrms': { w: true, fn: (ctx, a) => docHrms_(ctx, a.id, a) },
+  'doc.verify': { w: true, fn: (ctx, a) => docVerify_(ctx, a.id, a) },
+  'doc.void': { w: true, fn: (ctx, a) => docVoid_(ctx, a.id, a.reason) },
+  'doc.revise': { w: true, fn: (ctx, a) => docRevise_(ctx, a.id, a.reason) },
+  'tpl.list': { fn: (ctx, a) => tplList_(ctx, a.library) },
+  'tpl.history': { fn: (ctx, a) => tplHistory_(ctx, a.doc_type) },
+  'tpl.save': { w: true, fn: (ctx, a) => tplSave_(ctx, a.t || {}) },
+  'tpl.approve': { w: true, fn: (ctx, a) => tplApprove_(ctx, a.id) },
+  'clause.list': { fn: ctx => clauseList_(ctx) },
+  'clause.save': { w: true, fn: (ctx, a) => clauseSave_(ctx, a.c || {}) },
+  'clause.approve': { w: true, fn: (ctx, a) => clauseApprove_(ctx, a.key) },
+  // ---- v2.0 onboarding ----
+  'onb.list': { fn: (ctx, a) => onbList_(ctx, a.filters) },
+  'onb.get': { fn: (ctx, a) => onbGet_(ctx, a.id) },
+  'onb.stats': { fn: ctx => onbStats_(ctx) },
+  'onb.download': { fn: (ctx, a) => onbDownload_(ctx, a.id, a.fileId) },
+  'onb.create': { w: true, fn: (ctx, a) => onbCreate_(ctx, a) },
+  'onb.cancel': { w: true, fn: (ctx, a) => onbCancel_(ctx, a.id, a.reason) },
+  'onb.tick': { w: true, fn: (ctx, a) => onbTick_(ctx, a.id, a.key, a) },
+  'onb.untick': { w: true, fn: (ctx, a) => onbUntick_(ctx, a.id, a.key, a.reason) },
+  'onb.upload': { w: true, fn: (ctx, a) => onbUpload_(ctx, a.id, a.key, a.file) },
+  'onb.ack': { w: true, fn: (ctx, a) => onbAck_(ctx, a.id, a.key, a.name) },
+  'onb.exception': { w: true, fn: (ctx, a) => onbException_(ctx, a.id, a.key, a.reason) },
+  'onb.exceptionDecide': { w: true, fn: (ctx, a) => onbExceptionDecide_(ctx, a.id, a.key, !!a.approve, a.comment) },
+  // ---- v2.0 BA charge control & Accounts ----
+  'charge.view': { fn: ctx => ccView_(ctx) },
+  'charge.save': { w: true, fn: (ctx, a) => ccSave_(ctx, a) },
+  'charge.cancel': { w: true, fn: (ctx, a) => ccCancel_(ctx, a.id, a.reason) },
+  'charge.mis': { fn: (ctx, a) => chargeMis_(ctx, a.filters) },
+  'charge.xlsx': { fn: (ctx, a) => chargeExportXlsx_(ctx, a.filters) },
+  'inv.list': { fn: (ctx, a) => invList_(ctx, a.filters) },
+  'inv.pdf': { fn: (ctx, a) => invPdf_(ctx, a.id) },
+  'inv.create': { w: true, fn: (ctx, a) => invCreate_(ctx, a) },
+  'inv.verify': { w: true, fn: (ctx, a) => invVerify_(ctx, a.id, a.note) },
+  'inv.issue': { w: true, fn: (ctx, a) => invIssue_(ctx, a.id, a) },
+  'inv.void': { w: true, fn: (ctx, a) => invVoid_(ctx, a.id, a.reason) },
+  'inv.remark': { w: true, fn: (ctx, a) => invRemark_(ctx, a.id, a.text) }
 };
 
 /** The single browser entry point. Returns a JSON string {ok, data} | {ok:false, error, auth}. */
@@ -174,6 +229,7 @@ function setup() {
     DEFAULT_SETTINGS.forEach(s => { if (have.indexOf(s[0]) < 0) append_('Settings', { key: s[0], value: s[1], description: s[2], updated_by: 'setup', updated_at: now_() }); });
     if (have.indexOf('MAINTENANCE') < 0) append_('Settings', { key: 'MAINTENANCE', value: 'FALSE', description: 'Maintenance / legacy mode (blocks requester writes)', updated_by: 'setup', updated_at: now_() });
     upgradeSeeds_();
+    seedDocLibrary_();
     emails_(setting_('ADMIN_EMAILS')).forEach(e => {
       if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))
         append_('Users', { user_id: '', email: e, name: e, roles: 'REQUESTER,ADMIN', status: 'ACTIVE', profile_complete: 'FALSE', created_at: now_(), notes: 'Bootstrap admin (setup)' });

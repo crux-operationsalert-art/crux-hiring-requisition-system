@@ -239,7 +239,8 @@ function profileDefs(type) {
   const common = [{ k: 'name', l: 'Full name', req: 1 }, { k: 'mobile', l: 'Mobile number', t: 'tel', req: 1, ph: '10-digit mobile' }];
   if (type === 'CRUX_BM') return common.concat([{ k: 'location', l: 'Branch / location', o: 'LOCATION', req: 1, help: 'Pick or type your branch' }, { k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT' },
     { k: 'designation', l: 'Your designation', o: 'DESIGNATION', help: 'e.g. Branch Manager' }, { k: 'reporting_manager_email', l: "Your reporting manager's email", t: 'email', req: 1, help: 'They approve your requests. If they are not on the tool yet we will email them an invite.' }]);
-  if (type === 'BA_PARTNER') return common.concat([{ k: 'ba_firm', l: 'BA / partner firm name', req: 1 }, { k: 'ba_location', l: 'BA location / unit', req: 1 }]);
+  if (type === 'BA_PARTNER') return common.concat([{ k: 'ba_firm', l: 'BA / partner firm name', req: 1 }, { k: 'ba_location', l: 'BA location / unit', req: 1 },
+    { k: 'designation', l: 'Your designation in the firm (optional)', o: 'BA_CONTACT_DESIGNATION' }, { k: 'address', l: 'Registered address of the firm (needed for agreements)', t: 'textarea', full: 1 }, { k: 'gstin', l: 'GSTIN (if registered)', ph: '15-character GSTIN' }]);
   if (type === 'CRUX_STAFF') return [{ k: 'name', l: 'Full name', req: 1 }, { k: 'designation', l: 'Designation (shown in email signatures)', ph: 'e.g. Assistant Manager HR' }, { k: 'mobile', l: 'Mobile number (optional)', t: 'tel' }, { k: 'department', l: 'Department (optional)', t: 'select', o: 'DEPARTMENT' }];
   return [];
 }

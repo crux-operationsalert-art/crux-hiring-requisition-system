@@ -34,8 +34,21 @@ function wrapFile(f) {
 }
 const wrapFolder = wrapFile;
 
+/* Minimal ZIP writer (stored, no compression) so generated .docx files are real and can be opened by Word/LibreOffice in tests. */
+const CRC = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xFFFFFFFF; for (const b of buf) c = CRC[(c ^ b) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStore(files) {
+  const parts = [], central = []; let off = 0;
+  files.forEach(f => { const name = Buffer.from(f.name), data = Buffer.from(f.data.map(x => x & 0xff)), crc = crc32(data);
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0, 6); h.writeUInt16LE(0, 8); h.writeUInt32LE(0, 10); h.writeUInt32LE(crc, 14); h.writeUInt32LE(data.length, 18); h.writeUInt32LE(data.length, 22); h.writeUInt16LE(name.length, 26); h.writeUInt16LE(0, 28);
+    parts.push(h, name, data);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0, 8); c.writeUInt16LE(0, 10); c.writeUInt32LE(0, 12); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24); c.writeUInt16LE(name.length, 28); c.writeUInt32LE(0, 30); c.writeUInt32LE(0, 34); c.writeUInt32LE(0, 38); c.writeUInt32LE(off, 42);
+    central.push(c, name); off += 30 + name.length + data.length; });
+  const cd = Buffer.concat(central), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(off, 16);
+  return Array.from(Buffer.concat(parts.concat([cd, e])));
+}
 function blob(bytes, mime, name) {
-  const b = { getBytes: () => bytes, getContentType: () => mime, getName: () => name, setName: n => { name = n; return b; },
+  const b = { getBytes: () => bytes, getContentType: () => mime, getName: () => name, setName: n => { name = n; return b; }, setContentType: m => { mime = m; return b; }, getDataAsString: () => Buffer.from(bytes.map(x => x & 0xff)).toString('utf8'),
     getAs: m => blob(Array.from(Buffer.from('%PDF ' + Buffer.from(bytes).toString('utf8').length)), m, name) };
   return b;
 }
@@ -91,6 +104,7 @@ const SpreadsheetApp = { flush: () => { },
 /* ---- misc services ---- */
 const pad = n => String(n).padStart(2, '0'), MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const Utilities = {
+  zip: (blobs, name) => blob(zipStore(blobs.map(b => ({ name: b.getName(), data: b.getBytes() }))), 'application/zip', name),
   getUuid: () => crypto.randomUUID(),
   formatDate: (d, tz, fmt) => { const x = new Date(new Date(d).getTime() + 330 * 60000);
     return fmt.replace(/yyyy|MMM|MM|dd|HH|mm|ss|u/g, t => ({ u: x.getUTCDay() === 0 ? 7 : x.getUTCDay(), yyyy: x.getUTCFullYear(), MMM: MON[x.getUTCMonth()], MM: pad(x.getUTCMonth() + 1), dd: pad(x.getUTCDate()), HH: pad(x.getUTCHours()), mm: pad(x.getUTCMinutes()), ss: pad(x.getUTCSeconds()) }[t])); },
@@ -110,11 +124,18 @@ const Session = { getActiveUser: () => ({ getEmail: () => state.activeUser === u
 const ScriptApp = { getProjectTriggers: () => state.triggers, deleteTrigger: t => { state.triggers = state.triggers.filter(x => x !== t); }, getScriptId: () => 'SCRIPT1', getOAuthToken: () => 'OAUTH-TOKEN',
   getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }),
   newTrigger: fn => { const t = { fn: fn, getHandlerFunction: () => fn, getUniqueId: () => 'T1' }; const c = { timeBased: () => c, everyDays: () => c, everyHours: () => c, everyMinutes: () => c, atHour: () => c, inTimezone: () => c, create: () => { state.triggers.push(t); return t; } }; return c; } };
-const UrlFetchApp = { fetch: (url, opt) => { if (/mail-relay/.test(url)) { const b = JSON.parse(opt.payload); state.relay = (state.relay || []).concat([{ url, auth: (opt.headers || {}).Authorization, body: b }]);
+const resp = (code, bytes, mime) => ({ getResponseCode: () => code, getContentText: () => Buffer.from(bytes).toString('utf8'), getBlob: () => blob(Array.from(Buffer.from(bytes)), mime || 'application/octet-stream', 'x') });
+const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
+  if (/github\.io\/.*\.png$/.test(url)) { state.logoFetches = (state.logoFetches || 0) + 1; return resp(200, require('fs').readFileSync(require('path').join(__dirname, '..', 'docs', 'assets', 'crux-logo.png')), 'image/png'); }
+  if (/upload\/drive\/v3\/files/.test(url)) { if (state.driveConvertFail) return resp(500, Buffer.from('err')); const id = nid('GDOC'); state.converted = (state.converted || []).concat([{ id: id, bytes: opt.payload.length }]); mkFile({ id: id, type: 'file', name: 'tmp', parents: [] }); state.drive[id] = Object.assign(state.drive[id] || {}, { id: id, type: 'file', trashed: false, parents: [], name: 'tmp' }); return resp(200, Buffer.from(JSON.stringify({ id: id }))); }
+  if (/drive\/v3\/files\/[^/]+\/export/.test(url)) return resp(200, Buffer.from('%PDF-1.4 converted'), 'application/pdf');
+  if (/docs\.google\.com\/spreadsheets\/d\/.*export\?format=xlsx/.test(url)) return resp(200, Buffer.from('PK-xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  if (/mail-relay/.test(url)) { const b = JSON.parse(opt.payload); state.relay = (state.relay || []).concat([{ url, auth: (opt.headers || {}).Authorization, body: b }]);
     state.mails.push({ to: b.to, subject: b.subject, body: b.plain, opts: { htmlBody: b.html, name: b.name, from: 'hr@cruxindia.co.in' }, relay: true });
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, id: 'R1' }) }; }
   if (/generativelanguage/.test(url)) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt }]);
-    const pr = JSON.parse(opt.payload).contents[0].parts[0].text;
+    const pr = JSON.parse(opt.payload).contents[0].parts[0].text; state.lastPrompt = pr;
+    if (state.aiNext) { const o = state.aiNext; state.aiNext = null; if (o.code) return { getResponseCode: () => o.code, getContentText: () => 'err' }; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(o) }] } }] }) }; }
     if (/"text"/.test(pr)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ text: 'We need more people to clear the growing case volume within TAT.' }) }] } }] }) };
     if (/"sal_min"/.test(pr)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ sal_min: 16234, sal_max: 21890, reason: 'Typical Mumbai range' }) }] } }] }) };
     const out = { role_summary: 'Handles back-office processing for verification cases.', responsibilities: '• Process files\n• Update MIS', qualifications: 'Graduate', min_experience: '1', essential_skills: 'MS Excel', bogus_field: '=HACK()' };

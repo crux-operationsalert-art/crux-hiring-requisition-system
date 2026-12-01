@@ -1,0 +1,288 @@
+/**
+ * OnboardingService.gs — HRMS Onboarding Status (v2.0). Separate checklists for Crux employees (company / BA-deployed
+ * staff) and for Business Associates. The parent "HRMS Onboarding Status" is ALWAYS calculated – there is no action that
+ * marks it complete. Exceptions need an HR reason and Admin approval by a different person, and are audited.
+ *
+ * Item types: system (computed from the requisition / profile / documents), doc (linked HR document must be Completed),
+ * manual (HR or Admin ticks with a note), upload (branch / BA uploads, HR verifies), ack (BA acknowledges in the app).
+ */
+const ONB_KIND = { EMPLOYEE: 'EMPLOYEE', BA: 'BA' };
+const ONB_ITEM_OK_ = ['DONE', 'EXCEPTION', 'NA'];
+
+function onbChecklist_(kind) {
+  const cat = kind === ONB_KIND.BA ? 'ONB_BA' : 'ONB_EMPLOYEE';
+  return readAll_('Lookup_Master').filter(r => r.category === cat && bool_(r.active)).sort((a, b) => num_(a.sort) - num_(b.sort))
+    .map(r => Object.assign({ mandatory: true, applies: '*', owner: 'HR', type: 'manual' }, J_(r.extra, {}), { key: r.value, label: r.label }));
+}
+function onbApplies_(item, onb) {
+  const a = String(item.applies || '*').trim();
+  if (a === '*' || !a) return true;
+  return a.split(',').map(x => x.trim().toLowerCase()).indexOf(String(onb.employment_type || '').toLowerCase()) >= 0;
+}
+function onbRow_(id) { const o = findById_('Onboarding', id); if (!o) throw new Error('Onboarding record not found.'); return o; }
+function onbOwnerEmail_(owner, onb) {
+  if (owner === 'BRANCH') { const r = onb.req_id ? findById_('Requests', onb.req_id) : null; return r ? r.requester_email : ''; }
+  if (owner === 'BA') return onb.subject_email;
+  if (owner === 'ADMIN') return emails_(setting_('ADMIN_EMAILS'))[0] || '';
+  return onb.owner_email || setting_('HR_EMAIL');
+}
+
+/** Pure computation of every item, percentage, parent status and pending list. */
+function onbCompute_(onb, docsByOnb) {
+  const stored = {}; J_(onb.items, []).forEach(i => stored[i.key] = i);
+  const req = onb.req_id ? findById_('Requests', onb.req_id) : null;
+  const docs = (docsByOnb || readAll_('HR_Documents').filter(d => d.onb_id === onb.onb_id)).filter(d => d.onb_id === onb.onb_id && ['VOIDED', 'REJECTED', 'SUPERSEDED'].indexOf(d.status) < 0);
+  const items = onbChecklist_(onb.kind).map(def => {
+    const s = stored[def.key] || {};
+    const it = Object.assign({}, def, { status: 'PENDING', detail: '', note: s.note || '', by: s.by || '', at: s.at || '', files: s.files || [], exception: s.exception || null, doc_id: '' });
+    if (!onbApplies_(def, onb)) { it.status = 'NA'; it.detail = 'Not applicable to ' + (onb.employment_type || 'this record'); return it; }
+    if (def.type === 'system') {
+      if (def.key === 'REQ_APPROVED' || def.key === 'BA_REQ_APPROVED') {
+        if (!req) { if (def.key === 'BA_REQ_APPROVED') { it.status = 'NA'; it.detail = 'Not linked to a requisition'; } else it.detail = 'Link an approved requisition'; }
+        else if (RECRUITMENT_STATUSES.indexOf(req.status) >= 0 && req.status !== 'CLOSED_UNFILLED') { it.status = 'DONE'; it.detail = req.req_id + ' – ' + (ST_LABEL[req.status] || req.status); }
+        else it.detail = req.req_id + ' – ' + (ST_LABEL[req.status] || req.status);
+      } else if (def.key === 'CANDIDATE_SELECTED') {
+        if (req && ['OFFER_RELEASED', 'FILLED'].indexOf(req.status) >= 0 && str_(onb.subject_name)) { it.status = 'DONE'; it.detail = onb.subject_name + ' – ' + ST_LABEL[req.status]; }
+        else it.detail = req ? 'HR marks "Offer made" on ' + req.req_id + ' when the candidate is selected' : 'Link the requisition';
+      } else if (def.key === 'BA_DETAILS') {
+        const u = readAll_('Users').find(x => String(x.email).toLowerCase() === String(onb.subject_email).toLowerCase());
+        const miss = !u ? ['BA has not signed up with ' + onb.subject_email] : [['ba_firm', 'firm name'], ['name', 'contact name'], ['mobile', 'mobile'], ['address', 'address']].filter(x => !str_(u[x[0]])).map(x => x[1]);
+        if (!miss.length) { it.status = 'DONE'; it.detail = 'Profile complete'; } else it.detail = 'Missing: ' + miss.join(', ');
+      } else if (def.key === 'SIGNED_DOCS' || def.key === 'BA_DOCS_UPLOADED') it.status = 'DEFERRED';
+      return it;
+    }
+    if (def.type === 'doc') {
+      const d = docs.filter(x => x.doc_type === def.doc_type).sort((a, b) => num_(b.version) - num_(a.version))[0];
+      if (s.exception && s.exception.status === 'APPROVED') { it.status = 'EXCEPTION'; it.detail = 'Exception approved: ' + s.exception.reason; return it; }
+      if (!d) { it.detail = 'Document not created yet'; if (s.exception && s.exception.status === 'REQUESTED') it.status = 'EXCEPTION_REQUESTED'; return it; }
+      it.doc_id = d.doc_id; it.doc_status = d.status;
+      if (d.status === 'COMPLETED') { it.status = 'DONE'; it.detail = 'Completed – HRMS ref ' + (d.hrms_ref || '—'); }
+      else { it.status = s.exception && s.exception.status === 'REQUESTED' ? 'EXCEPTION_REQUESTED' : 'IN_PROGRESS'; it.detail = DOC_ST_LABEL[d.status] || d.status; }
+      return it;
+    }
+    if (s.exception && s.exception.status === 'APPROVED') { it.status = 'EXCEPTION'; it.detail = 'Exception approved: ' + s.exception.reason; return it; }
+    it.status = s.status === 'DONE' ? 'DONE' : s.status === 'SUBMITTED' ? 'SUBMITTED' : (s.exception && s.exception.status === 'REQUESTED') ? 'EXCEPTION_REQUESTED' : 'PENDING';
+    it.detail = it.status === 'DONE' ? (s.note || 'Done') : it.status === 'SUBMITTED' ? 'Uploaded – waiting for HR verification' : def.type === 'upload' ? 'Upload needed' : def.type === 'ack' ? 'Acknowledgement needed' : '';
+    return it;
+  });
+  // documents roll-up items
+  const docItems = items.filter(i => i.type === 'doc' && i.mandatory && i.status !== 'NA');
+  items.filter(i => i.status === 'DEFERRED').forEach(i => {
+    const open = docItems.filter(x => ONB_ITEM_OK_.indexOf(x.status) < 0);
+    i.status = open.length ? 'PENDING' : 'DONE';
+    i.detail = open.length ? open.length + ' document(s) not yet completed: ' + open.map(x => x.label).join(', ') : 'All required documents received and uploaded';
+  });
+  // final item only counts when everything else is satisfied
+  const others = items.filter(i => !i.final && i.mandatory && i.status !== 'NA');
+  const othersOk = others.every(i => ONB_ITEM_OK_.indexOf(i.status) >= 0);
+  items.filter(i => i.final).forEach(i => { if (i.status === 'DONE' && !othersOk) { i.status = 'PENDING'; i.detail = 'Reset – an earlier item is no longer complete'; i.reset = true; } });
+  const mand = items.filter(i => i.mandatory && i.status !== 'NA'), ok = mand.filter(i => ONB_ITEM_OK_.indexOf(i.status) >= 0);
+  const percent = mand.length ? Math.round(ok.length / mand.length * 100) : 0;
+  const exc = items.some(i => i.status === 'EXCEPTION');
+  const status = onb.status === 'CANCELLED' ? 'CANCELLED' : (ok.length === mand.length && mand.length ? (exc ? 'COMPLETED_WITH_EXCEPTIONS' : 'COMPLETED') : ok.length ? 'IN_PROGRESS' : 'NOT_STARTED');
+  const pending = mand.filter(i => ONB_ITEM_OK_.indexOf(i.status) < 0).map(i => ({ key: i.key, label: i.label, owner: i.owner, owner_email: onbOwnerEmail_(i.owner, onb), detail: i.detail, status: i.status }));
+  return { items: items, percent: percent, status: status, pending: pending };
+}
+const ONB_ST_LABEL = { NOT_STARTED: 'Not started', IN_PROGRESS: 'In progress', COMPLETED: 'Completed', COMPLETED_WITH_EXCEPTIONS: 'Completed with approved exceptions', CANCELLED: 'Cancelled' };
+
+/** Persist the calculated state (inside the caller's lock). */
+function onbRecalc_(ctx, id) {
+  return withLock_(() => {
+    const o = findById_('Onboarding', id); if (!o) return null;
+    const c = onbCompute_(o);
+    const byKey = {}; J_(o.items, []).forEach(i => byKey[i.key] = i);
+    const keep = c.items.map(i => { const s = byKey[i.key] || {};
+      return { key: i.key, status: i.reset ? 'PENDING' : (['manual', 'upload', 'ack'].indexOf(i.type) >= 0 ? (s.status || 'PENDING') : i.status),
+        note: i.reset ? 'Reset: an earlier item was reopened' : (s.note || ''), by: s.by || '', at: s.at || '', files: s.files || [], exception: s.exception || null }; });
+    const patch = { items: JSON.stringify(keep), percent: c.percent, status: c.status, pending: JSON.stringify(c.pending.map(p => p.label + ' (' + p.owner + ')')), updated_at: now_() };
+    if ((c.status === 'COMPLETED' || c.status === 'COMPLETED_WITH_EXCEPTIONS') && !o.completed_at) patch.completed_at = now_();
+    if (c.status !== 'COMPLETED' && c.status !== 'COMPLETED_WITH_EXCEPTIONS' && o.completed_at) patch.completed_at = '';
+    if (String(o.status) !== c.status) audit_(ctx, 'ONB_STATUS', 'Onboarding', id, o.req_id, 'status', o.status, c.status, c.percent + '%');
+    writeRow_('Onboarding', o, patch);
+    return c;
+  });
+}
+
+/* ---------------- access ---------------- */
+function onbCanSee_(ctx, o) {
+  if (isDocHr_(ctx)) return true;
+  if (o.kind === ONB_KIND.EMPLOYEE) return String(o.requester_sub) === ctx.sub;
+  const u = ctx.user || {}, code = String(u.ba_code || '').toLowerCase();
+  return String(u.user_type) === USER_TYPES.BA && (String(o.subject_email).toLowerCase() === ctx.email || (code && String(o.ba_code).toLowerCase() === code));
+}
+function onbView_(ctx, o, docs) {
+  const c = onbCompute_(o, docs), hr = isDocHr_(ctx);
+  const v = { onb_id: o.onb_id, kind: o.kind, req_id: o.req_id, subject_name: o.subject_name, subject_email: hr || o.kind === 'BA' ? o.subject_email : '', subject_ref: o.subject_ref,
+    employment_type: o.employment_type, designation: o.designation, department: o.department, location: o.location, ba_firm: o.ba_firm, ba_code: o.ba_code, owner_email: o.owner_email,
+    created_at: o.created_at, updated_at: o.updated_at, completed_at: o.completed_at, notes: hr ? o.notes : '', percent: c.percent, status: c.status, status_label: ONB_ST_LABEL[c.status], pending: c.pending };
+  v.items = c.items.map(i => {
+    const x = { key: i.key, label: i.label, type: i.type, owner: i.owner, mandatory: i.mandatory, final: !!i.final, status: i.status, detail: i.detail, at: i.at, by: hr ? i.by : '', note: hr ? i.note : '' };
+    if (hr) { x.doc_id = i.doc_id; x.doc_type = i.doc_type; x.doc_status = i.doc_status; x.exception = i.exception; x.files = i.files; }
+    else { x.files = (i.files || []).filter(f => f.by === ctx.email).map(f => ({ fileId: f.fileId, name: f.name, at: f.at })); }
+    x.can = {
+      tick: hr && ['manual', 'upload', 'ack'].indexOf(i.type) >= 0 && ['DONE', 'NA', 'EXCEPTION'].indexOf(i.status) < 0 && (i.owner !== 'ADMIN' || has_(ctx, 'ADMIN')),
+      untick: hr && ['manual', 'upload', 'ack'].indexOf(i.type) >= 0 && i.status === 'DONE',
+      upload: i.type === 'upload' && ['DONE', 'NA', 'EXCEPTION'].indexOf(i.status) < 0 && (hr || (i.owner === 'BRANCH' && o.kind === 'EMPLOYEE' && String(o.requester_sub) === ctx.sub) || (i.owner === 'BA' && o.kind === 'BA' && onbCanSee_(ctx, o))),
+      ack: i.type === 'ack' && i.owner === 'BA' && !hr && o.kind === 'BA' && onbCanSee_(ctx, o) && i.status === 'PENDING',
+      exception: hr && !i.final && i.mandatory && ['PENDING', 'IN_PROGRESS', 'SUBMITTED'].indexOf(i.status) >= 0,
+      decideException: has_(ctx, 'ADMIN') && i.status === 'EXCEPTION_REQUESTED' && i.exception && i.exception.requested_by !== ctx.email
+    };
+    return x;
+  });
+  v.can = { cancel: hr && c.status !== 'CANCELLED' && c.status.indexOf('COMPLETED') < 0, docs: hr, edit: hr && c.status !== 'CANCELLED' };
+  if (hr) v.documents = (docs || readAll_('HR_Documents')).filter(d => d.onb_id === o.onb_id).map(docSummary_);
+  return v;
+}
+function onbList_(ctx, f) {
+  f = f || {};
+  const docs = readAll_('HR_Documents'), q = String(f.q || '').toLowerCase();
+  return readAll_('Onboarding').filter(o => onbCanSee_(ctx, o)).map(o => onbView_(ctx, o, docs))
+    .filter(v => (!f.kind || v.kind === f.kind) && (!f.status || (f.status === 'INCOMPLETE' ? ['COMPLETED', 'COMPLETED_WITH_EXCEPTIONS', 'CANCELLED'].indexOf(v.status) < 0 : v.status === f.status)) &&
+      (!f.location || v.location === f.location) && (!f.owner || v.pending.some(p => p.owner === f.owner)) && (!f.from || String(v.created_at).slice(0, 10) >= f.from) && (!f.to || String(v.created_at).slice(0, 10) <= f.to) &&
+      (!q || [v.onb_id, v.subject_name, v.req_id, v.ba_firm, v.designation].join(' ').toLowerCase().indexOf(q) >= 0))
+    .map(v => { const o = Object.assign({}, v); delete o.items; delete o.documents; return o; })
+    .sort((a, b) => String(b.updated_at).localeCompare(a.updated_at));
+}
+function onbGet_(ctx, id) { const o = onbRow_(id); if (!onbCanSee_(ctx, o)) throw new Error('Onboarding record not found or access denied.'); return onbView_(ctx, o); }
+
+/* ---------------- create / cancel ---------------- */
+function onbCreate_(ctx, a) {
+  requireDocHr_(ctx);
+  const kind = a.kind === ONB_KIND.BA ? ONB_KIND.BA : ONB_KIND.EMPLOYEE;
+  const req = a.req_id ? findById_('Requests', a.req_id) : null;
+  if (a.req_id && !req) throw new Error('Requisition not found.');
+  const row = { onb_id: 'ONB-' + uid_('').slice(0, 8), kind: kind, req_id: req ? req.req_id : '', owner_email: ctx.email, requester_sub: req ? req.requester_sub : '',
+    created_by: ctx.email, created_at: now_(), updated_at: now_(), items: '[]', percent: 0, status: 'NOT_STARTED', notes: str_(a.notes, 500) };
+  if (kind === ONB_KIND.EMPLOYEE) {
+    if (!req) throw new Error('Employee onboarding starts from an approved requisition. Choose the requisition.');
+    if (req.track === TRACKS.BA_ASSIST) throw new Error('This requisition is BA hiring assistance – the person is employed by the BA, so use Business Associate onboarding instead.');
+    if (RECRUITMENT_STATUSES.indexOf(req.status) < 0 || req.status === 'CLOSED_UNFILLED') throw new Error('The requisition must be approved before onboarding starts.');
+    Object.assign(row, { subject_name: str_(a.subject_name, 120) || str_(req.candidate_name, 120), subject_email: str_(a.subject_email, 120).toLowerCase(), subject_ref: str_(a.subject_ref, 60),
+      employment_type: str_(a.employment_type, 40) || req.employment_type || 'Permanent', designation: req.designation, department: req.department, location: req.location });
+    if (!row.subject_name) throw new Error('Enter the selected candidate\'s name.');
+    if (row.subject_email && !isEmail_(row.subject_email)) throw new Error('Candidate email is not valid.');
+  } else {
+    const ba = req ? J_(req.ba_details, {}) : {};
+    const email = (str_(a.subject_email, 120) || ba.ba_signatory_email || '').toLowerCase();
+    if (!isEmail_(email)) throw new Error('Enter the Business Associate\'s email (the account they sign in with).');
+    const u = readAll_('Users').find(x => String(x.email).toLowerCase() === email) || {};
+    Object.assign(row, { subject_email: email, ba_firm: str_(a.ba_firm, 120) || u.ba_firm || ba.ba_firm || '', ba_code: str_(a.ba_code, 60) || u.ba_code || ba.ba_code || '',
+      location: str_(a.location, 120) || u.ba_location || ba.ba_location || (req ? req.location : ''), employment_type: 'Business Associate', designation: 'Business Associate', department: 'Business Associates' });
+    row.subject_name = row.ba_firm || u.name || email; row.subject_ref = row.ba_code;
+    if (!row.ba_firm) throw new Error('Enter the BA firm name.');
+  }
+  return withLock_(() => {
+    const dup = readAll_('Onboarding').find(o => o.status !== 'CANCELLED' && o.kind === kind && (kind === ONB_KIND.EMPLOYEE ? o.req_id === row.req_id && String(o.subject_name).toLowerCase() === row.subject_name.toLowerCase()
+      : (String(o.subject_email).toLowerCase() === row.subject_email || (row.ba_code && String(o.ba_code).toLowerCase() === row.ba_code.toLowerCase())) && ['COMPLETED', 'COMPLETED_WITH_EXCEPTIONS'].indexOf(o.status) < 0));
+    if (dup) throw new Error('An onboarding record already exists: ' + dup.onb_id + ' (' + (ONB_ST_LABEL[dup.status] || dup.status) + ').');
+    if (kind === ONB_KIND.EMPLOYEE) {
+      const n = readAll_('Onboarding').filter(o => o.req_id === row.req_id && o.kind === kind && o.status !== 'CANCELLED').length;
+      if (n >= Math.max(1, num_(req.positions))) throw new Error('All ' + req.positions + ' position(s) of ' + req.req_id + ' already have an onboarding record.');
+    }
+    append_('Onboarding', row);
+    audit_(ctx, 'ONB_CREATED', 'Onboarding', row.onb_id, row.req_id, 'kind', '', kind, row.subject_name);
+    if (req) convSystem_(ctx, req, (kind === 'BA' ? 'Business Associate' : 'Employee') + ' onboarding ' + row.onb_id + ' started for ' + row.subject_name + '.');
+    onbRecalc_(ctx, row.onb_id);
+    return onbView_(ctx, findById_('Onboarding', row.onb_id));
+  });
+}
+function onbCancel_(ctx, id, reason) {
+  requireDocHr_(ctx);
+  reason = str_(reason, 500); if (!reason) throw new Error('Give a reason.');
+  return withLock_(() => {
+    const o = onbRow_(id);
+    if (String(o.status).indexOf('COMPLETED') === 0) throw new Error('A completed onboarding cannot be cancelled.');
+    writeRow_('Onboarding', o, { status: 'CANCELLED', notes: (o.notes ? o.notes + ' | ' : '') + 'Cancelled: ' + reason, updated_at: now_() });
+    audit_(ctx, 'ONB_CANCELLED', 'Onboarding', id, o.req_id, 'status', o.status, 'CANCELLED', reason);
+    return onbView_(ctx, findById_('Onboarding', id));
+  });
+}
+
+/* ---------------- item actions ---------------- */
+function onbItemDef_(o, key) { const d = onbChecklist_(o.kind).find(x => x.key === key); if (!d) throw new Error('Checklist item not found.'); return d; }
+function onbItemPatch_(ctx, id, key, fn, action, note) {
+  return withLock_(() => {
+    const o = onbRow_(id);
+    if (o.status === 'CANCELLED') throw new Error('This onboarding was cancelled.');
+    const def = onbItemDef_(o, key), items = J_(o.items, []);
+    let it = items.find(i => i.key === key); if (!it) { it = { key: key, status: 'PENDING' }; items.push(it); }
+    const before = it.status;
+    fn(it, def, o);
+    writeRow_('Onboarding', o, { items: JSON.stringify(items), updated_at: now_() });
+    audit_(ctx, 'ONB_' + action, 'Onboarding', id, o.req_id, key, before, it.status, str_(note, 300));
+    onbRecalc_(ctx, id);
+    return onbView_(ctx, findById_('Onboarding', id));
+  });
+}
+function onbTick_(ctx, id, key, a) {
+  requireDocHr_(ctx);
+  a = a || {};
+  const note = str_(a.note, 500);
+  return onbItemPatch_(ctx, id, key, (it, def, o) => {
+    if (['manual', 'upload', 'ack'].indexOf(def.type) < 0) throw new Error('"' + def.label + '" is calculated by the system and cannot be ticked.');
+    if (def.owner === 'ADMIN' && !has_(ctx, 'ADMIN')) throw new Error('Only Admin can complete "' + def.label + '".');
+    if (key === 'HRMS_INFO' && !note) throw new Error('Enter the HRMS employee ID / reference.');
+    if (def.type === 'upload' && !(it.files || []).length && !note) throw new Error('No file uploaded yet – add a note on where the documents are kept, or upload them.');
+    if (def.type === 'ack' && !note) throw new Error('Note how the acknowledgement was received (e.g. signed paper copy dated …).');
+    if (def.final) {
+      const c = onbCompute_(o), open = c.items.filter(i => !i.final && i.mandatory && ONB_ITEM_OK_.indexOf(i.status) < 0);
+      if (open.length) throw new Error('Complete these first: ' + open.map(i => i.label).join(', ') + '.');
+    }
+    Object.assign(it, { status: 'DONE', note: note || (def.type === 'upload' ? 'Verified by HR' : 'Done'), by: ctx.email, at: now_() });
+  }, 'ITEM_DONE', note);
+}
+function onbUntick_(ctx, id, key, reason) {
+  requireDocHr_(ctx);
+  reason = str_(reason, 300); if (!reason) throw new Error('Give a reason.');
+  return onbItemPatch_(ctx, id, key, (it, def) => {
+    if (def.owner === 'ADMIN' && !has_(ctx, 'ADMIN')) throw new Error('Only Admin can change "' + def.label + '".');
+    Object.assign(it, { status: (it.files || []).length ? 'SUBMITTED' : 'PENDING', note: 'Reopened: ' + reason, by: ctx.email, at: now_() });
+  }, 'ITEM_REOPENED', reason);
+}
+function onbFolder_(o) { let base; try { base = folder_('06_HR_Documents'); } catch (e) { ensureFolders_(); base = folder_('06_HR_Documents'); } return childFolder_(childFolder_(base, 'Onboarding'), o.onb_id); }
+function onbUpload_(ctx, id, key, file) {
+  const o = onbRow_(id), v = onbView_(ctx, o), it = v.items.find(i => i.key === key);
+  if (!onbCanSee_(ctx, o) || !it || !it.can.upload) throw new Error('You cannot upload to this item.');
+  const meta = saveUpload_(onbFolder_(o), file, ctx, it.label);
+  return onbItemPatch_(ctx, id, key, x => { x.files = (x.files || []).concat([meta]); if (x.status !== 'DONE') x.status = isDocHr_(ctx) ? (x.status || 'PENDING') : 'SUBMITTED'; x.at = now_(); }, 'UPLOAD', meta.name);
+}
+function onbAck_(ctx, id, key, typedName) {
+  const o = onbRow_(id), v = onbView_(ctx, o), it = v.items.find(i => i.key === key);
+  if (!it || !it.can.ack) throw new Error('Nothing to acknowledge here.');
+  typedName = str_(typedName, 120); if (!typedName) throw new Error('Type your name to acknowledge.');
+  return onbItemPatch_(ctx, id, key, x => Object.assign(x, { status: 'DONE', note: 'Acknowledged in the app by ' + typedName + ' (' + ctx.email + ')', by: ctx.email, at: now_() }), 'ACK', typedName);
+}
+function onbException_(ctx, id, key, reason) {
+  requireDocHr_(ctx);
+  reason = str_(reason, 500); if (reason.length < 10) throw new Error('Give a clear reason (at least 10 characters).');
+  const v = onbView_(ctx, onbRow_(id)), it = v.items.find(i => i.key === key);
+  if (!it || !it.can.exception) throw new Error('An exception cannot be requested for this item.');
+  const out = onbItemPatch_(ctx, id, key, x => { x.exception = { status: 'REQUESTED', reason: reason, requested_by: ctx.email, at: now_() }; }, 'EXCEPTION_REQUESTED', reason);
+  notify_('ONB_EXCEPTION', { req_id: out.req_id || '' }, { to: emails_(setting_('ADMIN_EMAILS')).join(','), internal: true, onbId: id, item: it.label, subject: out.subject_name, comments: reason,
+    undLink: appUrl_() + '?page=onb&id=' + id, cta: 'Review exception' });
+  return out;
+}
+function onbExceptionDecide_(ctx, id, key, approve, comment) {
+  requireRole_(ctx, ['ADMIN']);
+  comment = str_(comment, 500);
+  if (!approve && !comment) throw new Error('Give a reason for rejecting the exception.');
+  return onbItemPatch_(ctx, id, key, x => {
+    if (!x.exception || x.exception.status !== 'REQUESTED') throw new Error('No exception is waiting for a decision.');
+    if (x.exception.requested_by === ctx.email) throw new Error('The person who requested an exception cannot approve it.');
+    x.exception = Object.assign({}, x.exception, { status: approve ? 'APPROVED' : 'REJECTED', decided_by: ctx.email, decided_at: now_(), comment: comment });
+  }, approve ? 'EXCEPTION_APPROVED' : 'EXCEPTION_REJECTED', comment);
+}
+function onbDownload_(ctx, id, fileId) {
+  const o = onbRow_(id); if (!onbCanSee_(ctx, o)) throw new Error('Access denied.');
+  const f = J_(o.items, []).reduce((a, i) => a.concat(i.files || []), []).find(x => x.fileId === fileId);
+  if (!f || (!isDocHr_(ctx) && f.by !== ctx.email)) throw new Error('File not found or access denied.');
+  return streamFile_(fileId);
+}
+function onbStats_(ctx) {
+  const rows = onbList_(ctx, {});
+  return { total: rows.length, incomplete: rows.filter(r => ['COMPLETED', 'COMPLETED_WITH_EXCEPTIONS', 'CANCELLED'].indexOf(r.status) < 0).length,
+    employee: rows.filter(r => r.kind === 'EMPLOYEE' && r.status.indexOf('COMPLETED') < 0 && r.status !== 'CANCELLED').length,
+    ba: rows.filter(r => r.kind === 'BA' && r.status.indexOf('COMPLETED') < 0 && r.status !== 'CANCELLED').length,
+    exceptions: readAll_('Onboarding').reduce((n, o) => n + J_(o.items, []).filter(i => i.exception && i.exception.status === 'REQUESTED').length, 0),
+    my_actions: rows.reduce((n, r) => n + r.pending.filter(p => String(p.owner_email).toLowerCase() === ctx.email).length, 0) };
+}

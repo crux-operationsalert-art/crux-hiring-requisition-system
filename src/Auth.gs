@@ -30,6 +30,7 @@ function settingRoles_(email) {
   if (emails_(setting_('ADMIN_EMAILS')).indexOf(email) >= 0) r.push('ADMIN');
   if (emails_(setting_('FINANCE_EMAILS')).indexOf(email) >= 0) r.push('FINANCE');
   if (settingBool_('HR_EMAIL_CONFIRMED') && emails_(setting_('HR_EMAIL')).indexOf(email) >= 0) r.push('HR');
+  if (emails_(setting_('DOC_APPROVERS')).indexOf(email) >= 0) r.push('DOC_APPROVER');
   return r;
 }
 
@@ -147,7 +148,7 @@ function meView_(ctx) {
 const PROFILE_FIELDS_ = {
   common: ['name', 'mobile'],
   CRUX_BM: ['location', 'department', 'designation', 'reporting_manager_email'],
-  BA_PARTNER: ['ba_firm', 'ba_location'],
+  BA_PARTNER: ['ba_firm', 'ba_location', 'designation', 'address', 'gstin'],
   CRUX_STAFF: ['department', 'designation']
 };
 const PROFILE_REQUIRED_ = {
@@ -172,6 +173,7 @@ function saveProfile_(ctx, p) {
   if (patch.reporting_manager_email !== undefined) {
     patch.reporting_manager_email = patch.reporting_manager_email.toLowerCase();
     if (patch.reporting_manager_email && !isEmail_(patch.reporting_manager_email)) throw new Error("Enter your reporting manager's email address.");
+    if (patch.gstin) { patch.gstin = patch.gstin.toUpperCase().replace(/\s/g, ''); if (!/^\d{2}[A-Z0-9]{13}$/.test(patch.gstin)) throw new Error('GSTIN should be 15 characters (e.g. 27ABCDE1234F1Z5).'); }
     if (patch.reporting_manager_email === ctx.email) throw new Error('Your reporting manager must be someone else.');
   }
   patch.profile_complete = 'TRUE';

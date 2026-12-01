@@ -28,9 +28,17 @@ function recvOnStatus_(ctx, r, to) {
     let patch = null;
     if (to === ST.FILLED && x.status === 'COMMITTED') {
       const filled = Math.max(1, num_(r.positions_filled) || num_(r.positions)), amount = num_(x.unit_amount) * filled, taxAmt = Math.round(amount * num_(x.tax_pct) / 100);
-      patch = { status: x.type === 'HIRING_FEE' ? 'DUE' : 'RECOVERING', positions: filled, amount: amount, tax_amount: taxAmt, total: amount + taxAmt, due_from: r.joining_date || today_() };
-      DB_.pendingMail = (DB_.pendingMail || []).concat([['RECEIVABLE_DUE', Object.assign({}, x, patch)]]);
-    } else if ([ST.CANCELLED, ST.CLOSED_UNFILLED, ST.REJECTED].indexOf(to) >= 0 && ['COMMITTED', 'DUE'].indexOf(x.status) >= 0 && !num_(x.adjusted_total)) {
+      patch = { status: x.type === 'HIRING_FEE' ? 'DUE' : 'RECOVERING', positions: filled, amount: amount, tax_amount: taxAmt, total: amount + taxAmt, due_from: String(r.joining_date || today_()).slice(0, 10) };
+      if (x.type === 'HIRING_FEE') {
+        const cs = chargeStateOn_(patch.due_from);
+        patch.charge_status = cs.state === 'PAUSED' ? 'EXCLUDED_PAUSE' : 'CHARGEABLE';
+        if (cs.state === 'PAUSED') {
+          patch.status = 'EXCLUDED_PAUSED';
+          patch.notes = x.notes + ' | Not charged: BA hiring charges paused WEF ' + fmtDateDoc_(String(cs.entry.wef).slice(0, 10)) + ' (joining ' + fmtDateDoc_(patch.due_from) + ')';
+          DB_.pendingMail = (DB_.pendingMail || []).concat([['RECEIVABLE_UPDATED', Object.assign({}, x, patch, { _c: 'Position filled, but BA hiring charges are paused on the joining date – this fee is not charged.' })]]);
+        } else DB_.pendingMail = (DB_.pendingMail || []).concat([['RECEIVABLE_DUE', Object.assign({}, x, patch)]]);
+      } else DB_.pendingMail = (DB_.pendingMail || []).concat([['RECEIVABLE_DUE', Object.assign({}, x, patch)]]);
+    } else if ([ST.CANCELLED, ST.CLOSED_UNFILLED, ST.REJECTED].indexOf(to) >= 0 && ['COMMITTED', 'DUE', 'EXCLUDED_PAUSED'].indexOf(x.status) >= 0 && !num_(x.adjusted_total) && !x.invoice_id) {
       patch = { status: 'CANCELLED', notes: x.notes + ' | Cancelled: requisition ' + ST_LABEL[to] };
       DB_.pendingMail = (DB_.pendingMail || []).concat([['RECEIVABLE_UPDATED', Object.assign({}, x, patch, { _c: 'Requisition ' + ST_LABEL[to] + ' – receivable cancelled.' })]]);
     }
@@ -58,7 +66,9 @@ function recvUpdate_(ctx, recId, p) {
   withLock_(() => {
     const x = findById_('BA_Receivables', recId);
     if (!x) throw new Error('Receivable not found.');
-    if (['CANCELLED', 'ADJUSTED', 'CLOSED', 'WAIVED'].indexOf(x.status) >= 0) throw new Error('This receivable is already ' + x.status.toLowerCase() + '.');
+    if (['CANCELLED', 'ADJUSTED', 'CLOSED', 'WAIVED', 'INVOICED'].indexOf(x.status) >= 0) throw new Error('This receivable is already ' + x.status.toLowerCase() + '.');
+    if (x.status === 'EXCLUDED_PAUSED') throw new Error('Not chargeable – BA hiring charges were paused on the joining date.');
+    if (x.invoice_id) throw new Error('This receivable is in invoice-ready statement ' + x.invoice_id + '. Void that draft first, or record it through Accounts.');
     const patch = { updated_at: now_() }, adj = J_(x.adjustments, []);
     let msg = '';
     if (p.action === 'ADJUST') {
