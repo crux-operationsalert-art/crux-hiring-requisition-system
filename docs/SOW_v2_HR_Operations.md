@@ -78,6 +78,9 @@ Then audit the whole application, fix what the audit finds, and write manuals an
 | E6 | Charge control is an effective-dated log. Each new WEF must be later than every existing one and must change the state. Effective rows can't be deleted, and only future rows can be cancelled. A past WEF needs an explicit retro authorisation. | Spec C.2. |
 | E7 | Chargeability is re-evaluated for receivables that are not yet invoiced or adjusted whenever control changes. Invoiced or adjusted receivables are never altered; the MIS flags them "adjustment needed" instead. | No silent invoice changes. |
 | E8 | A receivable can sit in only one non-void invoice draft. Lifecycle: DRAFT (pending Accounts verification) → VERIFIED → ISSUED (Accounts' own invoice number) / VOID. | Duplicate prevention. |
+| E10 | Web access stays as deployed by the user ("Anyone"); the manifest keeps ANYONE so a code update never changes access silently. | User decision 01-Dec |
+| E11 | Key-value tables render without a header bar; tables with a |---| separator or ≥3 columns get the navy header. | Audit finding |
+| E12 | Non-HR users see generic item details only (no HR notes, HRMS refs, exception reasons). | Audit finding (data isolation) |
 | E9 | New tabs are created by `setup()` (idempotent, adds only): Doc_Templates, Doc_Clauses, HR_Documents, Onboarding, Charge_Control, Invoice_Drafts. Nothing existing is renamed or removed. | Safe migration. |
 
 ## 5. Document lifecycle (E4)
@@ -92,7 +95,8 @@ Gates:
 ## 6. Deliverables / acceptance
 These are tracked in the final delivery checklist (§9 of the master instruction). The acceptance tests are in `tests/run_tests_v2.js` and `tests/ui_test.py`.
 
-## 7. Status
-- Phase 1 audit: done.
-- Phases 2–4: in progress.
-- Deployment: waiting for browser access to the editor. The v1.4.3 access change ("Anyone") is still **awaiting the user's click**.
+## 7. Status (01-Dec-2026)
+- Phases 1–4 done: 131 + 120 backend and 54 + 32 UI checks pass. Audit report: `docs/AUDIT_v2.md`.
+- Phase 5: **live as version 10** (setup ran on live data 14:22 IST; rollback = version 9).
+- Manuals (DOCX + PDF) are in `docs/manuals/`. Announcement emails are drafted and held until Admin completes the setup in AUDIT §4.
+- Open: AUDIT §4 items 1–5 (signatory, approve clauses and templates, approver roles, Q1–Q3).
