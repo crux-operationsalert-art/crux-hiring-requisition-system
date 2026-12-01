@@ -319,6 +319,11 @@ ok('B12. Issued + shared BA document visible and downloadable by that BA only', 
 ok('B13. BA cannot download through HR routes', /access denied/.test(err(ba, 'doc.download', { id: fee.doc_id, kind: 'pdf' })) && /access denied/.test(err(ba, 'doc.get', { id: fee.doc_id })));
 ok('B14. Employee documents never appear to a BA', call(ba, 'doc.party').every(d => !/Offer|Appointment/.test(d.title)));
 
+if (keep > 0) { const dir = process.argv[keep + 1];
+  fs.writeFileSync(path.join(dir, 'ba_agreement_draft.docx'), Buffer.from(call(hr, 'doc.download', { id: agr.doc_id, kind: 'draft-docx' }).base64, 'base64'));
+  fs.writeFileSync(path.join(dir, 'appointment_letter.docx'), Buffer.from(call(hr, 'doc.download', { id: docOf('APPOINTMENT_LETTER').doc_id, kind: 'docx' }).base64, 'base64'));
+  fs.writeFileSync(path.join(dir, 'comp_annexure.docx'), Buffer.from(call(hr, 'doc.download', { id: docOf('COMP_ANNEXURE').doc_id, kind: 'docx' }).base64, 'base64'));
+  fs.writeFileSync(path.join(dir, 'invoice_statement.html'), ctx.markupToHtml_ ? '' : ''); }
 // dashboards & regression
 ok('X1. Dashboard counters for HR and approver', call(hr, 'doc.stats').to_issue >= 0 && call(appr, 'doc.stats').review_mine === 0 && call(hr, 'onb.stats').total === 2);
 ok('X2. Existing APIs unchanged (requisition list, receivables, reports still work)', call(bm, 'req.listMine').length >= 2 && call(fin, 'recv.list').length >= 3 && !!call(hr, 'report.dashboard', {}));

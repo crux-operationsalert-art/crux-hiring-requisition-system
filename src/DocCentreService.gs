@@ -180,7 +180,6 @@ function docSigNames_(doc) {
 function docIssueBlockers_(doc) {
   const r = docResolve_(doc, true), t = findById_('Doc_Templates', doc.tpl_id), lh = letterhead_(), out = [];
   if (!t || t.status !== 'APPROVED') out.push('Template "' + (t ? t.name : doc.doc_type) + '" v' + (t ? t.version : '?') + ' is not approved by Admin yet');
-  if (t && !bool_(t.is_current)) out.push('A newer template version exists – create a revision to use it');
   r.proposed.forEach(k => out.push('Clause ' + k + ' is not approved by Admin yet'));
   r.missing.forEach(x => out.push('Missing: ' + x));
   lh.missing.forEach(x => out.push('Admin configuration: ' + x));

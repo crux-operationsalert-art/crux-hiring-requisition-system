@@ -30,7 +30,7 @@ function chargePeriods_() {
 function periodText_(date) {
   if (!date) return '';
   const p = chargePeriods_().filter(x => x.from <= date && (!x.to || x.to >= date)).pop();
-  if (!p) return 'Active (no pause on record)';
+  if (!p) { const first = ccRows_()[0]; return first ? 'Active (before the first pause, ' + fmtDateDoc_(String(first.wef).slice(0, 10)) + ')' : 'Active (charges never paused)'; }
   return (p.state === 'PAUSED' ? 'Paused' : 'Active') + ' ' + fmtDateDoc_(p.from) + ' → ' + (p.to ? fmtDateDoc_(p.to) : 'open');
 }
 function ccView_(ctx) {
@@ -247,14 +247,14 @@ function invMarkup_(i) {
   const u = readAll_('Users').find(x => String(x.email).toLowerCase() === String(i.ba_email).toLowerCase()) || {}, lh = letterhead_(), L = J_(i.lines, []);
   const status = { DRAFT: 'DRAFT – pending Accounts verification', VERIFIED: 'VERIFIED – invoice to be raised', ISSUED: 'Invoice raised: ' + i.invoice_ref + ' dated ' + fmtDateDoc_(i.invoice_date), VOID: 'VOID – ' + i.void_reason }[i.status];
   return ['# Invoice-ready statement – BA hiring charges', 'This statement supports the invoice raised by Accounts. **It is not a tax invoice.** Tax is shown at the rate on the Finance-approved rate card.',
-    '| Item | Details |', '| Statement ref | ' + i.inv_id + ' |', '| Status | ' + status + ' |', '| Business Associate | ' + (i.ba_firm || '') + (i.ba_code ? ' (' + i.ba_code + ')' : '') + ' |',
+    '| Item | Details |', '|---|---|', '| Statement ref | ' + i.inv_id + ' |', '| Status | ' + status + ' |', '| Business Associate | ' + (i.ba_firm || '') + (i.ba_code ? ' (' + i.ba_code + ')' : '') + ' |',
     '| BA GSTIN | ' + (u.gstin || 'Not on record') + ' |', '| BA address | ' + String(u.address || 'Not on record').replace(/\n/g, ', ') + ' |', '| Company GSTIN | ' + (lh.gstin || 'To be confirmed by Accounts') + ' |',
     '| Period | ' + fmtDateDoc_(i.period_from) + ' to ' + fmtDateDoc_(i.period_to) + ' |', '',
     '## Chargeable placements', '| # | Requisition | Candidate | Position | Location | Placement date | Rate (₹) | Pos. | Amount (₹) | Tax % | Tax (₹) | Total (₹) |']
     .concat(L.map((l, n) => '| ' + (n + 1) + ' | ' + l.req_id + ' | ' + (l.candidate || '—') + ' | ' + (l.position || '') + ' | ' + (l.location || '') + ' | ' + fmtDateDoc_(l.date) + ' | ' + fmtMoneyDoc_(l.rate) + ' | ' + l.positions + ' | ' + fmtMoneyDoc_(l.amount) + ' | ' + l.tax_pct + ' | ' + fmtMoneyDoc_(l.tax_amount) + ' | ' + fmtMoneyDoc_(l.total) + ' |'))
     .concat(['| | **Total** | | | | | | | **' + fmtMoneyDoc_(i.amount) + '** | | **' + fmtMoneyDoc_(i.tax_amount) + '** | **' + fmtMoneyDoc_(i.total) + '** |', '',
       'Records with a placement date inside a period when BA hiring charges were paused are excluded. Charge applicability: ' + chargePeriods_().map(p => (p.state === 'PAUSED' ? 'paused ' : 'active ') + fmtDateDoc_(p.from) + (p.to ? '–' + fmtDateDoc_(p.to) : ' onwards')).join('; ') + (chargePeriods_().length ? '.' : 'active throughout.'),
-      '', '| Prepared by | Verified by (Accounts) |', '| ' + i.created_by + ' · ' + fmtDateDoc_(String(i.created_at).slice(0, 10)) + ' | ' + (i.verified_by ? i.verified_by + ' · ' + fmtDateDoc_(String(i.verified_at).slice(0, 10)) : 'Pending') + ' |']).join('\n');
+      '', '| Prepared by | Verified by (Accounts) |', '|---|---|', '| ' + i.created_by + ' · ' + fmtDateDoc_(String(i.created_at).slice(0, 10)) + ' | ' + (i.verified_by ? i.verified_by + ' · ' + fmtDateDoc_(String(i.verified_at).slice(0, 10)) : 'Pending') + ' |']).join('\n');
 }
 function invRender_(id) {
   const i = findById_('Invoice_Drafts', id), name = i.inv_id + '_' + String(i.ba_firm || '').replace(/[^\w]+/g, '_').slice(0, 40) + '_' + i.status, mk = invMarkup_(i);

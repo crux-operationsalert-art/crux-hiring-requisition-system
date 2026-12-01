@@ -27,10 +27,10 @@ function parseMarkup_(src) {
   const lines = String(src || '').replace(/\r/g, '').split('\n'), out = [];
   let para = [], table = null;
   const flushP = () => { if (para.length) out.push({ t: 'p', text: para.join('\n') }); para = []; };
-  const flushT = () => { if (table) out.push({ t: 'table', rows: table }); table = null; };
+  const flushT = () => { if (table) out.push({ t: 'table', rows: table, head: !!table.head || Math.max.apply(null, table.map(r => r.length)) >= 3 }); table = null; };
   lines.forEach(raw => {
     const l = raw.trim();
-    if (/^\|.*\|$/.test(l)) { flushP(); if (/^\|[\s:\-|]+\|$/.test(l)) return; (table = table || []).push(l.slice(1, -1).split('|').map(c => c.trim())); return; }
+    if (/^\|.*\|$/.test(l)) { flushP(); if (/^\|[\s:\-|]+\|$/.test(l)) { if (table) table.head = true; return; } (table = table || []).push(l.slice(1, -1).split('|').map(c => c.trim())); return; }
     flushT();
     let m;
     if (!l) { flushP(); return; }
@@ -74,7 +74,7 @@ function markupToHtml_(markup, opts) {
     else if (b.t === 'h3') body += '<h3>' + inlineHtml_(b.text) + '</h3>';
     else if (b.t === 'li') { if (!inList) { body += '<ul>'; inList = true; } body += '<li>' + inlineHtml_(b.text) + '</li>'; }
     else if (b.t === 'ol') body += '<p class="ol"><span>' + esc_(b.n) + '.</span> ' + inlineHtml_(b.text) + '</p>';
-    else if (b.t === 'table') body += '<table class="t">' + b.rows.map((r, i) => '<tr>' + r.map(c => (i ? '<td>' : '<th>') + inlineHtml_(c) + (i ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</table>';
+    else if (b.t === 'table') body += '<table class="t' + (b.head ? '' : ' kv') + '">' + b.rows.map((r, i) => '<tr>' + r.map((c, j) => (i || !b.head ? '<td' + (!b.head && j === 0 ? ' class="k"' : '') + '>' : '<th>') + inlineHtml_(c) + (i || !b.head ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</table>';
     else if (b.t === 'sign') body += signHtml_(b.parties, opts.sigs, false);
     else if (b.t === 'ack') body += signHtml_(b.parties, opts.sigs, true);
     else if (b.t === 'break') body += '<div class="pb"></div>';
@@ -91,7 +91,7 @@ function markupToHtml_(markup, opts) {
     'h1{font-size:14pt;text-align:center;color:#' + B.navy + ';margin:6px 0 12px;text-transform:uppercase;letter-spacing:.3px}h2{font-size:11pt;color:#' + B.navy + ';margin:14px 0 6px}' +
     'h3{font-size:10.5pt;margin:10px 0 4px}p{margin:0 0 8px;text-align:justify}p.ol{padding-left:18px;text-indent:-18px}ul{margin:0 0 8px 0;padding-left:20px}li{margin:0 0 3px}' +
     'table.t{border-collapse:collapse;width:100%;margin:6px 0 10px;page-break-inside:avoid}table.t th{background:#' + B.navy + ';color:#fff;text-align:left;font-size:9.5pt}' +
-    'table.t td,table.t th{border:1px solid #' + B.line + ';padding:4px 6px;vertical-align:top}table.sig{width:100%;margin-top:18px;page-break-inside:avoid}table.sig td{width:50%;vertical-align:bottom;padding-right:18px}' +
+    'table.t td,table.t th{border:1px solid #' + B.line + ';padding:4px 6px;vertical-align:top}table.t td.k{background:#F1F5FB;font-weight:bold;width:34%}table.sig{width:100%;margin-top:18px;page-break-inside:avoid}table.sig td{width:50%;vertical-align:bottom;padding-right:18px}' +
     '.sig .sp{height:48px}.sig .ln{border-top:1px solid #' + B.ink + ';width:70%;margin-bottom:4px}.ack{font-style:italic;margin-bottom:6px}.pb{page-break-after:always;height:0}' +
     '.ft{border-top:1px solid #' + B.line + ';margin-top:22px;padding-top:6px;font-size:7.5pt;color:#5d6b86;text-align:center}' +
     '.wm{position:absolute;top:40%;left:0;right:0;text-align:center;font-size:72pt;color:rgba(179,0,0,.08);transform:rotate(-24deg);pointer-events:none;font-weight:bold}' +
@@ -117,15 +117,18 @@ function wPara_(text, o) {
   const content = o.raw !== undefined ? o.raw : runs_(text).map(r => String(r.text).split('\n').map(seg => wRun_(seg, Object.assign({}, o.run || {}, { b: r.b || (o.run || {}).b }))).join('<w:r><w:br/></w:r>')).join('');
   return '<w:p>' + (ppr ? '<w:pPr>' + ppr + '</w:pPr>' : '') + content + '</w:p>';
 }
-function wTable_(rows) {
+function wTable_(rows, head) {
+  if (head === undefined) head = true;
   const cols = Math.max.apply(null, rows.map(r => r.length)), w = Math.floor(9360 / cols), bd = '<w:top w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:left w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:bottom w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:right w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideH w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideV w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/>';
   let x = '<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>' + bd + '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' +
     Array(cols).fill('<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid>';
   rows.forEach((r, i) => {
-    x += '<w:tr>' + (i === 0 ? '<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' : '<w:trPr><w:cantSplit/></w:trPr>');
+    const hd = head && i === 0;
+    x += '<w:tr>' + (hd ? '<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' : '<w:trPr><w:cantSplit/></w:trPr>');
     for (let c = 0; c < cols; c++) {
-      x += '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/>' + (i === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="' + DOC_BRAND_.navy + '"/>' : '') + '</w:tcPr>' +
-        wPara_(r[c] || '', { after: 40, run: i === 0 ? { b: true, color: 'FFFFFF', sz: 19 } : { sz: 20 } }) + '</w:tc>';
+      const key = !head && c === 0;
+      x += '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/>' + (hd ? '<w:shd w:val="clear" w:color="auto" w:fill="' + DOC_BRAND_.navy + '"/>' : key ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5FB"/>' : '') + '</w:tcPr>' +
+        wPara_(r[c] || '', { after: 40, run: hd ? { b: true, color: 'FFFFFF', sz: 19 } : key ? { b: true, sz: 20 } : { sz: 20 } }) + '</w:tc>';
     }
     x += '</w:tr>';
   });
@@ -153,7 +156,7 @@ function markupToDocxXml_(markup, sigs) {
     else if (b.t === 'h3') x += wPara_(b.text, { style: 'Heading2', keepNext: true });
     else if (b.t === 'li') x += wPara_(b.text, { numId: 1, after: 60 });
     else if (b.t === 'ol') x += wPara_(b.n + '.\t' + b.text, { ind: 360, hang: 360, after: 80 });
-    else if (b.t === 'table') x += wTable_(b.rows);
+    else if (b.t === 'table') x += wTable_(b.rows, b.head);
     else if (b.t === 'sign') x += wSign_(b.parties, sigs, false);
     else if (b.t === 'ack') x += wSign_(b.parties, sigs, true);
     else if (b.t === 'break') x += wPara_('', { raw: '<w:r><w:br w:type="page"/></w:r>' });

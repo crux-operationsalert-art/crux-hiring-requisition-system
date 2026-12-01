@@ -3,7 +3,7 @@
  */
 const BOOL_KEYS_ = ['HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE', 'EMAIL_ALWAYS_REQUESTER', 'AI_ENABLED', 'TAT_EXCLUDE_SUNDAY'];
 const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_APPROVER', 'EMAIL_GLOBAL_CC', 'EMAIL_FROM_ALIAS', 'DOC_APPROVERS'];
-const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
+const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'DOC_AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
   'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT', 'WORK_START', 'WORK_END', 'BA_FEE_PCT'];
 const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_EMAIL', 'SIGNATURE_NAME', 'SIGNATURE_DESIGNATION', 'SIGNATURE_MOBILE'];
 const HIDDEN_KEYS_ = /^(EMAIL_TPL_|UND_TEMPLATE_)/;
@@ -29,6 +29,8 @@ function setupWarnings_() {
   if (!clientId_()) w.push('GIS_CLIENT_ID missing – Google sign-in will not work.');
   if (!settingBool_('EMAIL_ENABLED')) w.push('Outbound email is OFF (EMAIL_ENABLED=FALSE). Notifications are logged as HELD and can be retried later.');
   if (settingBool_('MAINTENANCE')) w.push('MAINTENANCE mode is ON – requesters cannot submit.');
+  if (!setting_('DOC_SIGNATORY_NAME') || !setting_('DOC_SIGNATORY_DESIGNATION')) w.push('HR documents cannot be issued until DOC_SIGNATORY_NAME and DOC_SIGNATORY_DESIGNATION (authorised signatory) are filled.');
+  if (readAll_('Doc_Templates').some(t => bool_(t.is_current) && t.status !== 'APPROVED')) w.push('Some HR document templates / clauses are still PROPOSED – review and approve them in HR Document Centre → Templates / Clause library.');
   return w;
 }
 
@@ -127,6 +129,7 @@ function lookupsPublic_(ctx) {
   g.AI = settingBool_('AI_ENABLED') && !!props_().getProperty('GEMINI_API_KEY');
   g.STAT = { basic: num_(setting_('STAT_BASIC_PCT', 50)), pf: num_(setting_('STAT_PF_PCT', 12)), pfCap: num_(setting_('STAT_PF_WAGE_CAP', 15000)),
     esic: num_(setting_('STAT_ESIC_PCT', 3.25)), esicLimit: num_(setting_('STAT_ESIC_LIMIT', 21000)), gratuity: num_(setting_('STAT_GRATUITY_PCT', 4.81)) };
+  try { const cs = chargeStateOn_(today_()); g.CHARGE = { state: cs.state, since: cs.entry ? String(cs.entry.wef).slice(0, 10) : '' }; } catch (e) { g.CHARGE = { state: 'ACTIVE' }; }
   return g;
 }
 

@@ -170,7 +170,9 @@ VIEWS.doc = async p => {
     const defs = d.field_defs, groups = {};
     Object.keys(defs).forEach(k => { const g = defs[k][2]; (groups[g] = groups[g] || []).push(k); });
     const fw = {}; Object.keys(defs).forEach(k => Object.defineProperty(fw, k.replace(/\./g, '__'), { get: () => m.fields[k], set: v => { m.fields[k] = v; }, enumerable: true }));
-    const fdef = k => { const t = defs[k][1]; return { k: k.replace(/\./g, '__'), l: defs[k][0], t: t === 'money' || t === 'number' ? 'number' : t === 'date' ? 'date' : t === 'textarea' ? 'textarea' : 'text', req: (d.template && d.template.fields || []).indexOf(k) >= 0, full: t === 'textarea' }; };
+    const MASTER = { 'role.employment_type': 'EMPLOYMENT_TYPE', 'role.designation': 'DESIGNATION', 'terms.new_designation': 'DESIGNATION', 'terms.prev_designation': 'DESIGNATION', 'role.department': 'DEPARTMENT', 'terms.new_department': 'DEPARTMENT',
+      'role.location': 'LOCATION', 'terms.new_location': 'LOCATION', 'terms.prev_location': 'LOCATION', 'role.reporting_to': 'DESIGNATION', 'role.shift': 'SHIFT' };
+    const fdef = k => { const t = defs[k][1]; return { o: MASTER[k], k: k.replace(/\./g, '__'), l: defs[k][0], t: k === 'role.employment_type' ? 'select' : t === 'money' || t === 'number' ? 'number' : t === 'date' ? 'date' : t === 'textarea' ? 'textarea' : 'text', req: (d.template && d.template.fields || []).indexOf(k) >= 0, full: t === 'textarea' }; };
     const compList = () => { const rows = m.fields['comp.components'] = Array.isArray(m.fields['comp.components']) ? m.fields['comp.components'] : []; const box = h('div', {});
       const draw = () => { box.innerHTML = ''; const tot = rows.reduce((a, r) => a + num(r[1]), 0);
         box.appendChild(h('table', { class: 'mini' }, h('tr', {}, h('th', {}, 'Component'), h('th', {}, 'Monthly (₹)'), h('th', {}, '')), rows.map((r, i) => h('tr', {}, h('td', {}, h('input', { value: r[0], oninput: e => { r[0] = e.target.value; } })),
@@ -211,7 +213,7 @@ VIEWS.doc = async p => {
     sec('Timeline', ftable([{ l: 'When', f: x => fmtDT(x.at) }, { l: 'Who', k: 'by' }, { l: 'Step', f: x => x.action.replace(/_/g, ' ').toLowerCase() }, { l: 'Status', f: x => x.to ? sBadge(x.to) : '' }, { l: 'Note', k: 'note' }], (d.history || []).slice().reverse())));
 };
 function docPreviewModal(title, pv) {
-  const fr = h('iframe', { class: 'docprev', sandbox: '' }); fr.srcdoc = pv.html;
+  const fr = h('iframe', { class: 'docprev', sandbox: '', title: 'Document preview' }); fr.srcdoc = pv.html;
   modal('Preview – ' + title, h('div', {}, pv.missing && pv.missing.length ? h('div', { class: 'alert' }, 'Missing: ' + pv.missing.join(', ')) : null,
     pv.proposed && pv.proposed.length ? h('div', { class: 'alert info small' }, 'Clauses awaiting Admin approval: ' + pv.proposed.join(', ')) : null, fr), [{ label: 'Close', cls: 'primary', fn: (e, c) => c() }]);
 }
@@ -326,7 +328,7 @@ VIEWS.charges = async () => {
     v.scheduled.length ? h('div', { class: 'small', style: 'margin-top:6px' }, 'Scheduled: ' + v.scheduled.map(s => (s.state === 'PAUSED' ? 'pause' : 'resume') + ' from ' + fmtD(s.wef)).join(', ')) : null);
   const form = adm ? h('div', { class: 'card' }, h('h2', {}, v.next_state === 'PAUSED' ? 'Pause hiring charges' : 'Resume hiring charges'),
     h('div', { class: 'grid' }, field({ k: 'wef', l: 'With effect from (WEF)', t: 'date', req: 1, help: v.last_wef ? 'Must be after ' + fmtD(v.last_wef) : '' }, m), field({ k: 'authorised_by', l: 'Approved by (name / email / reference)', req: 1 }, m),
-      field({ k: 'reason', l: 'Reason', t: 'textarea', req: 1, full: 1 }, m), field({ k: 'retro_authorised', l: '', t: 'bool', cb: 'Back-dating authorised (only if the WEF is before today)' }, m)),
+      field({ k: 'reason', l: 'Reason', t: 'textarea', req: 1, full: 1 }, m), field({ k: 'retro_authorised', l: '', t: 'bool', full: 1, cb: 'Back-dating authorised (only if the WEF is before today)' }, m)),
     h('div', { class: 'help' }, 'Placements (joining dates) inside a paused period are not charged. Charges accrued before the pause stay. Invoiced or adjusted records are never changed – the MIS flags them for the approved adjustment process.'),
     h('button', { class: 'primary', style: 'margin-top:8px', onclick: e => act(e.target, () => call('charge.save', m), 'Saved – Finance and HR notified').then(() => go('charges')) }, v.next_state === 'PAUSED' ? 'Pause charges' : 'Resume charges')) : h('div', { class: 'alert info' }, 'Only Admin can pause or resume BA hiring charges.');
   return h('div', {}, h('h1', {}, 'BA hiring charge control'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Applies to BA hiring-assistance fees. Salary recovery through BA claims is not affected.'), big, form,

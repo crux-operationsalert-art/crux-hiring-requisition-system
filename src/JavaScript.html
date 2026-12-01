@@ -535,7 +535,9 @@ function calcBox(d) {
 }
 function updateCalc() { if (S.w && S.w.paintCalc && $('#calc')) S.w.paintCalc(); }
 function baNotice(d) {
-  return h('div', { class: 'alert info', style: 'margin-top:12px' }, 'No Finance approval is needed for BA requests. After your Department Head approves, the BA person gets a secure link to accept online; hiring starts once they accept.');
+  const ch = S.L.CHARGE || {};
+  return h('div', {}, h('div', { class: 'alert info', style: 'margin-top:12px' }, 'No Finance approval is needed for BA requests. After your Department Head approves, the BA person gets a secure link to accept online; hiring starts once they accept.'),
+    d.track === 'BA_ASSIST' && ch.state === 'PAUSED' ? h('div', { class: 'alert ok', style: 'margin-top:8px' }, 'BA hiring charges are currently paused (from ' + fmtD(ch.since) + '). Placements whose joining date falls in a paused period are not charged.') : null);
 }
 function reviewStep(d) {
   const ck = d.checklist = d.checklist || {}, b = d.ba_details || {}, j = d.jd_snapshot || {}, c = costs(d);
@@ -727,7 +729,7 @@ function hrPanel(r) {
 VIEWS.recv = async p => {
   const f = p.filters || {}, rows = await call('recv.list', { filters: f }), fin = has('FINANCE') || has('ADMIN');
   const sum = st => rows.filter(x => st.indexOf(x.status) >= 0).reduce((a, x) => a + Number(x.total || 0) - Number(x.adjusted_total || 0), 0);
-  const actBtn = x => !fin || ['CANCELLED', 'ADJUSTED', 'CLOSED', 'WAIVED'].indexOf(x.status) >= 0 ? '' : h('div', { class: 'row' },
+  const actBtn = x => !fin || ['CANCELLED', 'ADJUSTED', 'CLOSED', 'WAIVED', 'INVOICED', 'EXCLUDED_PAUSED'].indexOf(x.status) >= 0 || x.invoice_id ? (x.invoice_id && x.status !== 'INVOICED' ? h('span', { class: 'small muted' }, 'In statement ' + x.invoice_id) : '') : h('div', { class: 'row' },
     x.status !== 'COMMITTED' ? h('button', { class: 'sm primary', onclick: () => { const m = { amount: x.type === 'HIRING_FEE' ? x.balance : x.total, claim_ref: '', period: '', on: new Date().toISOString().slice(0, 10) };
       modal('Record adjustment – ' + x.rec_id, h('div', {}, h('div', { class: 'alert info' }, x.notes), h('div', { class: 'grid' }, field({ k: 'amount', l: 'Amount adjusted (₹)', t: 'number', req: 1 }, m), field({ k: 'claim_ref', l: 'BA claim reference', req: 1 }, m),
         field({ k: 'period', l: 'Claim period (e.g. Dec-2026)' }, m), field({ k: 'on', l: 'Adjusted on', t: 'date' }, m))),
@@ -736,7 +738,7 @@ VIEWS.recv = async p => {
     h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Waive receivable', 'Reason / approval reference'); if (n) act(e.target, () => call('recv.update', { id: x.rec_id, p: { action: 'WAIVE', note: n } }), 'Waived').then(() => go('recv')); } }, 'Waive'));
   return h('div', {}, h('h1', {}, 'BA receivables'), h('div', { class: 'alert info' }, 'Information for Finance – no approval needed. Receivables are created when a BA accepts an undertaking, become due when the position is filled (one-time fee) or start recovering from the joining date (salary recovery), and are adjusted against the BA claim here.'),
     h('div', { class: 'stats', style: 'margin-bottom:12px' }, [['Committed (not yet due)', sum(['COMMITTED'])], ['Due / recovering – balance', sum(['DUE', 'RECOVERING'])], ['Adjusted to date', rows.reduce((a, x) => a + Number(x.adjusted_total || 0), 0)]].map(c => h('div', { class: 'stat' }, h('b', {}, inr(c[1])), h('span', {}, c[0])))),
-    h('div', { class: 'tabs' }, [['', 'All'], ['COMMITTED', 'Committed'], ['DUE', 'Due'], ['RECOVERING', 'Recovering'], ['ADJUSTED', 'Adjusted'], ['CANCELLED', 'Cancelled']].map(t => h('a', { class: (f.status || '') === t[0] ? 'on' : '', onclick: () => go('recv', { filters: { status: t[0] } }) }, t[1]))),
+    h('div', { class: 'tabs' }, [['', 'All'], ['COMMITTED', 'Committed'], ['DUE', 'Due'], ['RECOVERING', 'Recovering'], ['ADJUSTED', 'Adjusted'], ['INVOICED', 'Invoiced'], ['EXCLUDED_PAUSED', 'Not charged (paused)'], ['CANCELLED', 'Cancelled']].map(t => h('a', { class: (f.status || '') === t[0] ? 'on' : '', onclick: () => go('recv', { filters: { status: t[0] } }) }, t[1]))),
     table([{ l: 'Receivable', f: x => [h('b', {}, x.rec_id), h('div', { class: 'small' }, h('a', { onclick: () => go('detail', { id: x.req_id }) }, x.req_id))] }, { l: 'BA', f: x => [x.ba_firm, h('div', { class: 'small muted' }, x.ba_email)] },
       { l: 'Type', f: x => [x.type === 'HIRING_FEE' ? 'Hiring fee' : 'Salary recovery', h('div', { class: 'small muted' }, x.frequency)] }, { l: 'Total', f: x => inr(x.total) + (x.type === 'SALARY_RECOVERY' ? '/mo' : '') },
       { l: 'Adjusted', f: x => [inr(x.adjusted_total), (x.adjustments || []).length ? h('div', { class: 'small muted' }, x.adjustments.map(a => a.claim_ref + ' ' + inr(a.amount)).join('; ')) : null] },
