@@ -20,7 +20,7 @@ Do this signed in as **operations.alert@cruxindia.co.in** (initial technical adm
 3. Apps Script → Project Settings → **Script properties** → add `GIS_CLIENT_ID` = the client ID.
 
 ## 4. Deploy the web app
-1. **Deploy → New deployment → Web app**: Execute as **Me**; Who has access **Anyone with Google account**. Copy the `/exec` URL.
+1. **Deploy → New deployment → Web app**: Execute as **Me**; Who has access **Anyone** (no Google login at the door – the app signs users in itself, so people signed in to several Google accounts are not blocked). Copy the `/exec` URL.
 2. Sign-in uses a relay page on GitHub Pages (`docs/login.html`) because Google no longer accepts the Apps Script sandbox domain (`*.googleusercontent.com`) as a Sign-In origin. One-time setup:
    - OAuth client → Authorised JavaScript origins: `https://crux-operationsalert-art.github.io`.
    - Repo Settings → Pages → deploy from branch `main`, folder `/docs`.
