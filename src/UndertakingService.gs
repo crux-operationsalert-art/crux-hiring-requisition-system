@@ -7,7 +7,19 @@ function sha256Hex_(s) {
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)
     .map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
 }
-function appUrl_() { return setting_('APP_URL') || (function () { try { return ScriptApp.getService().getUrl(); } catch (e) { return ''; } })(); }
+// Public link used in emails. getService().getUrl() can return the editor-only /dev link (from triggers) or the
+// domain-only /a/macros/<domain>/ link; both show "Sorry, unable to open the file" to most people. Always hand out /macros/s/…/exec.
+const DEFAULT_APP_URL = 'https://script.google.com/macros/s/AKfycbyUWfEpgWa_7cWDK0qWhN292kRG5-rhGKEctsKcROz4XQgHGRBKiOsaHn-a9XoOC8rodA/exec';
+function cleanAppUrl_(u) {
+  u = String(u || '').trim(); if (!u) return '';
+  return u.replace(/\/a\/macros\/[^/]+\/s\//, '/macros/s/').replace(/\/u\/\d+\//, '/').replace(/[?#].*$/, '');
+}
+function appUrl_() {
+  const set = cleanAppUrl_(setting_('APP_URL'));
+  if (set && /\/exec$/.test(set)) return set;
+  let live = ''; try { live = cleanAppUrl_(ScriptApp.getService().getUrl()); } catch (e) {}
+  return (live && /\/exec$/.test(live)) ? live : DEFAULT_APP_URL;
+}
 function fill_(tpl, m) { return String(tpl).replace(/\{\{(\w+)\}\}/g, (x, k) => (m[k] === undefined || m[k] === '' || m[k] === null) ? '—' : String(m[k])); }
 
 function undTerms_(r) {

@@ -248,6 +248,7 @@ function updateFromGitHub() {
 function upgradeSeeds_() {
   // settings that were blank in earlier versions
   if (String(setting_('BA_FEE_PCT')) === '8.33') putSetting_(null, 'BA_FEE_PCT', '9'); // default fee is 9% of gross annual salary
+  if (!/\/macros\/s\/[^/]+\/exec$/.test(String(setting_('APP_URL')))) putSetting_(null, 'APP_URL', DEFAULT_APP_URL, 'Public app link used in emails');
   [['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in'], ['COMPANY_ADDRESS', '#301, Surya Sadan, Ram Maruti Road, Naupada, Thane (W), Maharashtra 400602'], ['COMPANY_PHONE', '+91 77100 77167']]
     .forEach(x => { if (!setting_(x[0])) putSetting_(null, x[0], x[1]); });
   // TAT hours become WORKING hours (10 AM – 7 PM, Mon–Sat): convert an existing matrix once
