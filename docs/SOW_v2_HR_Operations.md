@@ -81,6 +81,8 @@ Then audit the whole application, fix what the audit finds, and write manuals an
 | E10 | Web access stays as deployed by the user ("Anyone"); the manifest keeps ANYONE so a code update never changes access silently. | User decision 01-Dec |
 | E11 | Key-value tables render without a header bar; tables with a |---| separator or ≥3 columns get the navy header. | Audit finding |
 | E12 | Non-HR users see generic item details only (no HR notes, HRMS refs, exception reasons). | Audit finding (data isolation) |
+| E13 | User 01-Dec: no HRMS in use (Excel). The "HRMS upload" step records the employee-master / Excel reference. Document approval: Admin only for now. Starter templates and clauses stay PROPOSED for HR/legal review. Signatory name to be provided by the user. | User answers 01-Dec |
+| E14 | The three account-type chips on the login page are now working sign-in buttons that pre-select the signup type (v2.0.1, live version 11). | User report 01-Dec |
 | E9 | New tabs are created by `setup()` (idempotent, adds only): Doc_Templates, Doc_Clauses, HR_Documents, Onboarding, Charge_Control, Invoice_Drafts. Nothing existing is renamed or removed. | Safe migration. |
 
 ## 5. Document lifecycle (E4)
