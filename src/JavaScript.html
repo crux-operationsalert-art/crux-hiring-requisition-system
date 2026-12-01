@@ -136,7 +136,9 @@ function loginView() {
     h('div', { class: 'panel' }, h('div', { class: 'box' }, h('img', { src: c.logo_url, alt: c.name }), h('h1', { style: 'margin-top:18px' }, 'Welcome'),
       h('div', { class: 'muted' }, BOOT.page === 'und' ? 'Sign in with the Google account at which you received the undertaking email.' : 'Sign in to the Hiring Requisition & Approval System'),
       (() => { const b = h('button', { class: 'gbtn', onclick: startSignIn }); b.innerHTML = GLOGO; b.appendChild(document.createTextNode('Sign in with Google')); return b; })(),
-      h('div', { class: 'roles' }, ['Crux – Internal', 'Business Associates', 'Admin / HR / Finance'].map(r => h('span', {}, r))),
+      h('div', { class: 'small muted', style: 'margin-top:14px' }, 'Or sign in as:'),
+      h('div', { class: 'roles' }, [['CRUX_BM', 'Crux – Internal'], ['BA_PARTNER', 'Business Associates'], ['CRUX_STAFF', 'Admin / HR / Finance']].map(r =>
+        h('button', { type: 'button', class: 'rolebtn', title: 'Sign in with Google as ' + r[1], onclick: () => { try { sessionStorage.setItem('crux_type', r[0]); } catch (e) { } startSignIn(); } }, r[1]))),
       h('div', { class: 'small muted' }, 'Any Google account works (Gmail or company). No separate password. Admin, HR and Finance go straight to their dashboard.'),
       h('div', { class: 'small muted', style: 'margin-top:20px' }, 'Need help? ', h('a', { href: 'mailto:' + c.hr_email }, c.hr_email))))));
 }
@@ -252,6 +254,7 @@ function profileDefs(type) {
 function profileForm(isSignup) {
   const m = Object.assign({}, S.me), wrap = h('div', {});
   const priv = (S.me.roles || []).filter(r => ['ADMIN', 'HR', 'FINANCE'].indexOf(r) >= 0);
+  if (isSignup && !m.user_type) { let t = ''; try { t = sessionStorage.getItem('crux_type') || ''; } catch (e) { } if (t && (t !== 'CRUX_STAFF' || priv.length)) m.user_type = t; }
   const draw = () => {
     wrap.innerHTML = '';
     const locked = !isSignup && m.user_type && !has('ADMIN');
