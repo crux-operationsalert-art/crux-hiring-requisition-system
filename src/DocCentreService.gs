@@ -233,7 +233,7 @@ function docView_(ctx, d) {
   const t = findById_('Doc_Templates', d.tpl_id), dt = docType_(d.doc_type);
   o.template = t ? { name: t.name, version: t.version, status: t.status, is_current: bool_(t.is_current), fields: String(t.fields || '').split(',').filter(Boolean) } : null;
   o.ai_sections = (String(d.body).match(/\{\{ai\.(\w+)\}\}/g) || []).map(x => x.slice(5, -2));
-  o.field_defs = {}; (o.template ? o.template.fields : []).concat(Object.keys(o.fields)).forEach(k => { if (DOC_FIELDS[k]) o.field_defs[k] = DOC_FIELDS[k]; });
+  o.field_defs = {}; (o.template ? o.template.fields : []).concat(o.ai_sections.length ? ['custom.notes'] : []).forEach(k => { if (DOC_FIELDS[k]) o.field_defs[k] = DOC_FIELDS[k]; });
   const res = docResolve_(d, false);
   o.missing = res.missing; o.proposed_clauses = res.proposed;
   o.blockers = [DOC_ST.APPROVED, DOC_ST.SUBMITTED, DOC_ST.DRAFT, DOC_ST.CHANGES_REQUESTED].indexOf(d.status) >= 0 ? docIssueBlockers_(d) : [];
@@ -258,7 +258,7 @@ function docPrefill_(dt, req, onb, extra) {
     set('role.designation', req.designation); set('role.department', req.department); set('role.location', req.location); set('role.reporting_to', req.reporting_to);
     set('role.employment_type', req.employment_type); set('role.shift', req.shift); set('terms.joining_date', String(req.joining_date || '').slice(0, 10));
     set('emp.name', req.candidate_name);
-    const ba = J_(req.ba_details, {}); set('ba.firm', ba.ba_firm); set('ba.code', ba.ba_code); set('ba.location', ba.ba_location || req.location);
+    const ba = dt.library === 'BA' ? J_(req.ba_details, {}) : {}; set('ba.firm', ba.ba_firm); set('ba.code', ba.ba_code); if (dt.library === 'BA') set('ba.location', ba.ba_location || req.location);
     set('ba.signatory_name', ba.ba_signatory_name); set('ba.signatory_designation', ba.ba_signatory_designation); set('ba.email', ba.ba_signatory_email);
   }
   if (onb) {
@@ -404,8 +404,8 @@ function docAi_(ctx, id, section) {
   if (String(d.body).indexOf('{{ai.' + section + '}}') < 0 || !DOC_AI_SPEC_[section]) throw new Error('This document has no "' + section + '" section for AI.');
   const info = docAiContext_(d, dt);
   if (!info.designation && !info.subject && dt.library === 'EMPLOYEE') throw new Error('Fill the designation (or subject) first – the AI needs it.');
-  if (section === 'sop' && !info.process_or_hr_notes) throw new Error('Write the process instructions in "HR notes for this document" first – the SOP is built from them.');
-  if (section === 'custom' && !info.process_or_hr_notes) throw new Error('Write what the document should say in "HR notes for this document" first.');
+  if (section === 'sop' && !info.process_or_hr_notes) throw new Error('Write the process instructions in "HR notes / instructions for AI" first – the SOP is built from them.');
+  if (section === 'custom' && !info.process_or_hr_notes) throw new Error('Write what the document should say in "HR notes / instructions for AI" first.');
   docAiQuota_(ctx);
   const prompt = [aiContext_(), 'You are drafting part of an HR document for HR to review. Write ' + DOC_AI_SPEC_[section],
     'Use simple markdown only: "## " and "### " headings, "- " bullets, "1. " numbered steps, "| a | b |" tables (first row = header), **bold**.',

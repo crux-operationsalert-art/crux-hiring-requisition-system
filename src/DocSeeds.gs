@@ -64,7 +64,7 @@ var DOC_FIELDS = {
   'ba.email': ['BA email', 'text', 'Business Associate'], 'ba.mobile': ['BA mobile', 'text', 'Business Associate'],
   'ba.location': ['BA location / unit', 'text', 'Business Associate'], 'ba.territory': ['Territory / area of operation', 'textarea', 'Business Associate'],
   'ba.commencement_date': ['Commencement date', 'date', 'Business Associate'], 'ba.term_months': ['Term (months)', 'number', 'Business Associate'],
-  'custom.subject': ['Subject / title', 'text', 'Document'], 'custom.notes': ['HR notes for this document', 'textarea', 'Document']
+  'custom.subject': ['Subject / title', 'text', 'Document'], 'custom.notes': ['HR notes / instructions for AI (no personal data)', 'textarea', 'Document']
 };
 
 /* ---------- starter template bodies (PROPOSED) ---------- */

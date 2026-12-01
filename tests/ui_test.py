@@ -50,7 +50,7 @@ with sync_playwright() as p:
     page.locator('.choice .c', has_text='Crux – Internal').click()
     ok('Crux – Internal asks for reporting manager, no employee code', page.locator('label.f', has_text='Employee code').count() == 0 and page.locator('label.f', has_text="reporting manager's email").count() == 1)
     page.locator('.choice .c', has_text='Business Associate / Partner').click()
-    ok('BA form has only 4 fields', page.locator('#app label.f').count() == 4)
+    ok('BA form: 4 required fields + 3 optional (designation, address, GSTIN for agreements)', page.locator('#app label.f').count() == 7 and page.locator('#app label.f .req').count() == 4)
     for lab, v in [('Mobile number', '9876501234'), ('BA / partner firm name', 'Om Services'), ('BA location / unit', 'Nashik Road')]:
         page.locator('div', has=page.locator('label.f', has_text=re.compile('^' + re.escape(lab)))).last.locator('input, textarea').first.fill(v)
     page.screenshot(path=f'{SHOTS}/01_signup.png', full_page=True)

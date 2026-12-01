@@ -15,7 +15,7 @@ function h(tag, a, ...kids) {
   list.forEach(c => { if (c === null || c === undefined || c === false) return; el.appendChild(c instanceof Node ? c : document.createTextNode(String(c))); });
   return el;
 }
-const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start)$/;
+const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats)|charge\.(view|mis|xlsx)|inv\.(list|pdf))$/;
 const RC = {}; // last result of each screen's read, shown instantly while a fresh copy loads
 function call(method, args) {
   if (!READ_RE.test(method)) Object.keys(RC).forEach(k => delete RC[k]); // any change → screens reload fresh
@@ -152,6 +152,9 @@ async function boot() {
   if (BOOT.page === 'und' && BOOT.t) return renderUndertaking();
   if (String(S.me.profile_complete).toUpperCase() !== 'TRUE') return go('signup');
   if (BOOT.page === 'req' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return go('detail', { id: id }); }
+  if (BOOT.page === 'doc' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return go('doc', { id: id }); }
+  if (BOOT.page === 'onb' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return go('onbDetail', { id: id }); }
+  if (BOOT.page === 'charges') { BOOT.page = ''; return go('charges'); }
   go('dashboard');
 }
 async function refreshMe() {
@@ -170,6 +173,7 @@ function navItems() {
   if (staff() || has('FINANCE')) items.push(['reports', 'Reports', 'chart']);
   if (has('FINANCE') || has('ADMIN')) items.push(['rates', 'Rate card', 'rupee']);
   if (staff()) items.push(['admin', has('ADMIN') ? 'Admin' : 'Email & settings', 'gear']);
+  if (typeof hrNavItems === 'function') hrNavItems().forEach(x => items.push(x));
   items.push(['help', 'Help & escalation', 'help'], ['profile', 'My profile', 'user']);
   return items;
 }
@@ -183,10 +187,11 @@ function topBar(withMenu) {
     h('button', { class: 'sm ghost', title: 'Sign out', onclick: signOut }, icon('out')));
 }
 function shell(content) {
-  const items = navItems(), main = ['dashboard', 'new', 'mine', 'approvals'], work = ['hr', 'jd', 'recv', 'reports', 'admin'];
+  const items = navItems(), main = ['dashboard', 'new', 'mine', 'approvals'], work = ['hr', 'jd', 'recv', 'reports', 'admin'], ops = ['docs', 'docreview', 'onb', 'mydocs', 'charges', 'accounts'];
   const link = i => h('a', { class: S.view === i[0] || (i[0] === 'new' && S.view === 'wizard' && !S.params.id) ? 'on' : '', onclick: () => { $('#side').classList.remove('open'); go(i[0]); } }, icon(i[2]), i[1], i[3] ? h('span', { class: 'count' }, i[3]) : null);
   const side = h('nav', { class: 'side', id: 'side' }, h('div', { class: 'sec' }, 'Requisitions'), items.filter(i => main.indexOf(i[0]) >= 0).map(link),
     items.some(i => work.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, 'Workspace') : null, items.filter(i => work.indexOf(i[0]) >= 0).map(link),
+    items.some(i => ops.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, 'HR operations') : null, items.filter(i => ops.indexOf(i[0]) >= 0).map(link),
     h('div', { class: 'sec' }, 'Support'), items.filter(i => ['help', 'profile'].indexOf(i[0]) >= 0).map(link));
   return h('div', {}, topBar(true), h('div', { class: 'shell' }, side, h('main', { class: 'main' }, h('div', { id: 'main' }, content), footer())));
 }
@@ -309,9 +314,9 @@ function howItWorks() {
 }
 VIEWS.dashboard = async p => {
   const f = p.filters || {}, scoped = staff() || has('FINANCE');
-  const [d, q] = await Promise.all([readCall('report.dashboard', { filters: f }), readCall('req.queue')]);
+  const [d, q, ops] = await Promise.all([readCall('report.dashboard', { filters: f }), readCall('req.queue'), typeof hrOpsDash === 'function' ? hrOpsDash().catch(() => null) : null]);
   S.queue = q;
-  const items = todoItems(q), hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const items = todoItems(q).concat(ops ? ops.todo : []), hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
   const tone = l => /breach|Rejected|cancel/i.test(l) ? 'c-bad' : /Pending|Waiting|due soon|Returned|back|hold/i.test(l) ? 'c-warn' : /filled|Joined|Approved|Offers/i.test(l) ? 'c-ok' : /receivable/i.test(l) ? 'c-sky' : '';
   const ic = l => /breach|due soon/i.test(l) ? 'clock' : /receivable/i.test(l) ? 'rupee' : /Pending|Waiting|Returned|back/i.test(l) ? 'check' : /filled|Joined|Offers|Interview/i.test(l) ? 'star' : /recruit|source|candidate/i.test(l) ? 'brief' : /hold|Rejected/i.test(l) ? 'alert' : 'list';
   const cards = d.cards.filter(c => (scoped ? c.label !== 'Drafts' : true) && Number(c.value));
@@ -322,6 +327,7 @@ VIEWS.dashboard = async p => {
     (S.meta.warnings || []).length ? h('details', { class: 'card' }, h('summary', {}, '⚠ ' + S.meta.warnings.length + ' setup item(s) for Admin'), S.meta.warnings.map(w => h('div', { class: 'small', style: 'margin-top:6px' }, '• ' + w))) : null,
     S.me.status !== 'ACTIVE' ? h('div', { class: 'alert' }, 'Your account is awaiting activation by HR/Admin. You can prepare drafts now and submit once activated.') : null,
     todoCard(items),
+    ops && ops.node ? ops.node : null,
     !scoped && !Number(total) ? howItWorks() : null,
     cards.length ? h('div', { class: 'stats', style: 'margin-bottom:16px' }, cards.map(c => h('div', { class: 'stat ' + tone(c.label), onclick: () => !c.status ? null : c.status === 'RECV' ? go('recv') : c.status.indexOf('TAT:') === 0 ? go(staff() ? 'hr' : 'mine', { filters: Object.assign({}, f, { tat: c.status.slice(4) }), tat: c.status.slice(4) })
       : (scoped ? go('hr', { filters: Object.assign({}, f, { status: c.status }) }) : go('mine', { status: c.status })) }, h('div', { class: 'ic' }, icon(ic(c.label))), h('div', {}, h('b', {}, /₹/.test(c.label) ? inr(c.value) : c.value), h('span', {}, c.label))))) : null,
@@ -570,6 +576,7 @@ VIEWS.detail = async p => {
     r.pending_with && ['FILLED', 'CLOSED_UNFILLED', 'REJECTED', 'CANCELLED', 'DRAFT'].indexOf(r.status) < 0 ? h('div', { class: 'waiting' }, icon('clock'), h('span', {}, 'Now with: ', h('b', {}, r.pending_with)), r.stage_due_at ? h('span', { class: 'muted' }, ' · due ' + fmtDT(r.stage_due_at)) : null, tatBadge(r)) : null,
     flowChips(r), r.status === 'ON_HOLD' ? h('div', { class: 'alert' }, 'On hold (was: ' + (S.meta.statuses[(r.hr_checks || {}).hold_from] || '') + ')') : null,
     actionPanels(r),
+    typeof hrReqHook === 'function' ? hrReqHook(r) : null,
     lifecycleCard(r),
     r.status !== 'DRAFT' ? conversationCard(r) : null,
     sec('Request & position', kv('Request type', r.request_type + (r.prev_ref ? ' · previous: ' + r.prev_ref : ''), 'Requester', r.requester_name + ' <' + r.requester_email + '> ' + (r.requester_phone || ''), 'Submitted', fmtDT(r.submitted_at) + (r.cycle > 1 ? ' (submission ' + r.cycle + ')' : ''),
@@ -854,12 +861,12 @@ ADMIN.settings = async () => {
 };
 ADMIN.users = async () => {
   const us = await call('admin.users'), adm = has('ADMIN'), nu = { email: '', name: '', roles: [] };
-  return h('div', {}, adm ? h('div', { class: 'card' }, h('h2', {}, 'Pre-register a staff account'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Email', t: 'email' }, nu), field({ k: 'name', l: 'Name' }, nu), field({ k: 'roles', l: 'Roles', t: 'checks', o: ['HR', 'FINANCE', 'ADMIN'] }, nu)),
+  return h('div', {}, adm ? h('div', { class: 'card' }, h('h2', {}, 'Pre-register a staff account'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Email', t: 'email' }, nu), field({ k: 'name', l: 'Name' }, nu), field({ k: 'roles', l: 'Roles', t: 'checks', o: [['HR', 'HR'], ['FINANCE', 'Finance'], ['ADMIN', 'Admin'], ['DOC_APPROVER', 'Document approver']] }, nu)),
     h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.userAdd', nu), 'User added').then(() => go('admin', { tab: 'users' })) }, 'Add'), h('div', { class: 'help' }, 'HR/Finance/Admin roles are limited to STAFF_DOMAINS accounts. Finance emails listed in Settings get the role automatically.')) : null,
     table([{ l: 'User', f: u => [h('b', {}, u.name), h('div', { class: 'small muted' }, u.email), u.user_id ? null : h('span', { class: 'badge grey' }, 'not signed in yet')] },
       { l: 'Type / location', f: u => [u.user_type === 'BA_PARTNER' ? 'BA partner – ' + (u.ba_firm || '') : u.user_type === 'CRUX_BM' ? 'Crux – ' + (u.designation || '') : '—', h('div', { class: 'small muted' }, [u.location || u.ba_location, u.city, u.zone].filter(Boolean).join(', '))] },
       { l: 'Mobile', k: 'mobile' }, { l: 'Roles', f: u => { const cur = String(u.roles || '').split(','), m = { r: cur.filter(x => x && x !== 'REQUESTER') };
-        return adm ? h('div', {}, field({ k: 'r', l: '', t: 'checks', o: ['HR', 'FINANCE', 'ADMIN'] }, m), h('div', { class: 'small muted' }, 'Effective: ' + u.effective_roles.join(', ')), h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.userUpdate', { key: u.user_id || u.email, patch: { roles: m.r } }), 'Roles saved').then(() => go('admin', { tab: 'users' })) }, 'Save roles')) : u.effective_roles.join(', '); } },
+        return adm ? h('div', {}, field({ k: 'r', l: '', t: 'checks', o: [['HR', 'HR'], ['FINANCE', 'Finance'], ['ADMIN', 'Admin'], ['DOC_APPROVER', 'Doc approver']] }, m), h('div', { class: 'small muted' }, 'Effective: ' + u.effective_roles.join(', ')), h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.userUpdate', { key: u.user_id || u.email, patch: { roles: m.r } }), 'Roles saved').then(() => go('admin', { tab: 'users' })) }, 'Save roles')) : u.effective_roles.join(', '); } },
       { l: 'Status', f: u => h('select', { onchange: e => act(null, () => call('admin.userUpdate', { key: u.user_id || u.email, patch: { status: e.target.value } }), 'Status updated') }, ['ACTIVE', 'PENDING', 'INACTIVE'].map(s => h('option', { selected: u.status === s ? 'selected' : null }, s))) },
       { l: 'Last login', f: u => fmtDT(u.last_login) }], us));
 };

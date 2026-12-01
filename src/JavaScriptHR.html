@@ -1,0 +1,387 @@
+<script>
+'use strict';
+/* ================= v2.0 HR operations: Document Centre, onboarding, BA charge control, Accounts MIS ================= */
+const DOCST = { DRAFT: 'Draft', SUBMITTED: 'Submitted for review', CHANGES_REQUESTED: 'Changes requested', APPROVED: 'Approved for issue', ISSUED: 'Generated / issued', PENDING_SIGNATURE: 'Pending signature',
+  PARTIALLY_SIGNED: 'Partially signed', FULLY_EXECUTED: 'Fully executed', RECEIVED: 'Received by HR', UPLOADED_HRMS: 'Uploaded to HRMS', COMPLETED: 'Completed', REJECTED: 'Rejected', VOIDED: 'Voided', SUPERSEDED: 'Superseded' };
+const ONBST = { NOT_STARTED: 'Not started', IN_PROGRESS: 'In progress', COMPLETED: 'Completed', COMPLETED_WITH_EXCEPTIONS: 'Completed (with approved exceptions)', CANCELLED: 'Cancelled' };
+const ITEMST = { DONE: 'Done', PENDING: 'Pending', IN_PROGRESS: 'In progress', SUBMITTED: 'Uploaded – to verify', EXCEPTION: 'Exception approved', EXCEPTION_REQUESTED: 'Exception requested', NA: 'Not applicable' };
+const PARTY = { COMPANY: 'Company (authorised signatory)', EMPLOYEE: 'Employee', CANDIDATE: 'Candidate', BA: 'Business Associate' };
+const OWNER = { HR: 'HR', BRANCH: 'Branch', BA: 'Business Associate', ADMIN: 'Admin' };
+const isBAUser = () => S.me && S.me.user_type === 'BA_PARTNER';
+const docApprover = () => has('ADMIN') || has('DOC_APPROVER');
+function sBadge(st, label) {
+  const c = /COMPLETED|DONE|APPROVED|ISSUED$|FULLY_EXECUTED|ELIGIBLE|ACTIVE|VERIFIED|INVOICED/.test(st) ? 'ok' : /PENDING|SUBMITTED|PARTIAL|CHANGES|IN_PROGRESS|RECEIVED|UPLOADED|EXCEPTION_REQ|DRAFT$|PAUSED|NOT_YET/.test(st) ? 'warn'
+    : /REJECTED|VOID|CANCEL|EXCLUDED/.test(st) ? 'bad' : /SUPERSEDED|NA|NOT_STARTED/.test(st) ? 'grey' : '';
+  return h('span', { class: 'badge ' + c }, label || DOCST[st] || ONBST[st] || ITEMST[st] || st);
+}
+function bar(p) { return h('div', { class: 'pbar', title: p + '%' }, h('span', { style: 'width:' + Math.max(0, Math.min(100, p)) + '%' }), h('b', {}, p + '%')); }
+const ftable = (...a) => { const t = table(...a); if (t.classList) t.classList.add('full'); return t; };
+const dlFile = (e, fn) => act(e.target, async () => { const f = await fn(); download(f.name, f.mime, f.base64); });
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+function fileInput(onFile, label) {
+  const inp = h('input', { type: 'file', accept: '.pdf,.doc,.docx,.jpg,.jpeg,.png', style: 'max-width:240px' });
+  return h('span', { class: 'row', style: 'gap:6px' }, inp, h('button', { class: 'sm', onclick: e => act(e.target, async () => onFile(await fileToPayload(inp.files[0]))) }, label || 'Upload'));
+}
+
+/* ---------- navigation & dashboard ---------- */
+function hrNavItems() {
+  const out = [], q = S.hrq || {};
+  if (staff()) out.push(['docs', 'HR Document Centre', 'book', q.docs || 0]);
+  if (docApprover() && !staff()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);
+  if (staff() && docApprover()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);
+  if (staff() || (S.me && (S.me.user_type === 'CRUX_BM' || isBAUser()))) out.push(['onb', staff() ? 'Onboarding' : 'Onboarding status', 'users', q.onb || 0]);
+  if (isBAUser()) out.push(['mydocs', 'My documents', 'book']);
+  if (has('ADMIN') || has('FINANCE') || has('HR')) out.push(['charges', 'BA charge control', 'shield']);
+  if (has('ADMIN') || has('FINANCE') || has('HR')) out.push(['accounts', 'MIS & Accounts', 'rupee']);
+  return out;
+}
+async function hrOpsDash() {
+  const todo = [], cards = [];
+  const [ds, os] = await Promise.all([staff() || docApprover() ? readCall('doc.stats').catch(() => null) : null, readCall('onb.stats').catch(() => null)]);
+  S.hrq = { docs: ds ? ds.to_issue + ds.to_receive + ds.to_hrms + ds.to_verify : 0, review: ds ? ds.review_mine : 0, onb: os ? (staff() ? os.exceptions : os.my_actions) : 0 };
+  if (ds && ds.review_mine) todo.push({ ic: 'check', t: ds.review_mine + ' HR document(s) waiting for your approval', s: 'Review and approve, request changes or reject', b: [['Review', 'primary', () => go('docreview')]] });
+  if (ds && staff()) {
+    if (ds.to_issue) todo.push({ ic: 'book', t: ds.to_issue + ' approved document(s) ready to issue', s: 'Generate the final PDF and Word file', b: [['Open', '', () => go('docs', { tracker: 'ISSUE' })]] });
+    if (ds.signatures + ds.to_receive) todo.push({ ic: 'brief', t: (ds.signatures + ds.to_receive) + ' document(s) waiting for signatures / signed copy', s: 'Record signatures and the date the signed copy came back', b: [['Open tracker', '', () => go('docs', { tracker: 'SIGNATURE' })]] });
+    if (ds.to_hrms + ds.to_verify) todo.push({ ic: 'list', t: (ds.to_hrms + ds.to_verify) + ' document(s) to upload to HRMS / verify', s: 'Record the HRMS reference and verify', b: [['Open tracker', '', () => go('docs', { tracker: 'HRMS' })]] });
+    cards.push(['Drafts', ds.drafts, () => go('docs', { status: 'DRAFT' })], ['In review', ds.in_review, () => go('docs', { tracker: 'REVIEW' })], ['To issue', ds.to_issue, () => go('docs', { tracker: 'ISSUE' })],
+      ['Signatures pending', ds.signatures + ds.to_receive, () => go('docs', { tracker: 'SIGNATURE' })], ['HRMS upload / verify', ds.to_hrms + ds.to_verify, () => go('docs', { tracker: 'HRMS' })]);
+  }
+  if (os) {
+    if (staff()) { cards.push(['Onboarding incomplete', os.incomplete, () => go('onb', { filters: { status: 'INCOMPLETE' } })]); if (os.exceptions && has('ADMIN')) todo.push({ ic: 'alert', t: os.exceptions + ' onboarding exception(s) need Admin decision', s: 'Approve or reject with a comment', b: [['Open', 'primary', () => go('onb', { filters: { status: 'INCOMPLETE' } })]] }); }
+    else if (os.my_actions) todo.push({ ic: 'users', t: os.my_actions + ' onboarding item(s) waiting for you', s: 'Upload or acknowledge the requested documents', b: [['Open', 'primary', () => go('onb')]] });
+  }
+  const node = cards.length ? h('div', { class: 'card' }, h('h2', {}, 'HR operations'), h('div', { class: 'stats' }, cards.map(c => h('div', { class: 'stat', onclick: c[2] }, h('div', {}, h('b', {}, c[1]), h('span', {}, c[0])))))) : null;
+  return { todo: todo, node: node };
+}
+
+/* ---------- requisition detail hook ---------- */
+function hrReqHook(r) {
+  if (['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(r.status) < 0) return null;
+  const box = h('div', { class: 'card' }, h('h2', {}, 'Onboarding & documents'), h('div', { class: 'muted small' }, 'Loading…'));
+  readCall('onb.list', { filters: { q: r.req_id } }).then(list => {
+    list = list.filter(o => o.req_id === r.req_id);
+    box.innerHTML = '';
+    box.appendChild(h('h2', {}, 'Onboarding & documents'));
+    box.appendChild(list.length ? table([{ l: 'Onboarding', f: o => h('b', {}, o.onb_id) }, { l: 'For', f: o => [o.subject_name, h('div', { class: 'small muted' }, o.kind === 'BA' ? 'Business Associate' : 'Employee')] },
+      { l: 'HRMS Onboarding Status', f: o => [sBadge(o.status, o.status_label), bar(o.percent)] }, { l: 'Pending', f: o => h('span', { class: 'small' }, o.pending.slice(0, 3).map(p => p.label + ' (' + OWNER[p.owner] + ')').join(', ') + (o.pending.length > 3 ? '…' : '')) }],
+      list, o => go('onbDetail', { id: o.onb_id })) : h('div', { class: 'muted small' }, staff() ? 'No onboarding started yet.' : 'HR has not started onboarding yet.'));
+    if (staff()) box.appendChild(h('div', { class: 'row', style: 'margin-top:10px' },
+      r.track !== 'BA_ASSIST' ? h('button', { class: 'sm primary', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: r.req_id, subject_name: r.candidate_name || '', employment_type: r.employment_type }) }, '+ Start employee onboarding') : null,
+      r.track !== 'COMPANY' ? h('button', { class: 'sm', onclick: () => onbStartModal({ kind: 'BA', req_id: r.req_id, subject_email: (r.ba_details || {}).ba_signatory_email || '', ba_firm: (r.ba_details || {}).ba_firm || '' }) }, '+ Start BA onboarding') : null));
+  }).catch(e => { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert bad' }, e.message)); });
+  return box;
+}
+
+/* ================= HR Document Centre ================= */
+async function docMeta() { if (!S.docMeta) S.docMeta = await call('doc.types'); return S.docMeta; }
+const docCols = [{ l: 'Document', f: d => [h('b', {}, d.title), h('div', { class: 'small muted' }, d.doc_id + (Number(d.version) > 1 ? ' · v' + d.version : '') + ' · ' + d.type_label)] },
+  { l: 'For', f: d => [d.subject_name || '—', h('div', { class: 'small muted' }, d.library === 'BA' ? 'Business Associate' : 'Employee')] },
+  { l: 'Links', f: d => h('span', { class: 'small' }, [d.req_id, d.onb_id].filter(Boolean).join(' · ') || '—') },
+  { l: 'Status', f: d => [sBadge(d.status, d.status_label), d.status === 'SUBMITTED' ? h('div', { class: 'small muted' }, 'with ' + d.reviewer_email) : null] },
+  { l: 'Updated', f: d => fmtDT(d.updated_at) }];
+VIEWS.docs = async p => {
+  if (!staff()) return h('div', { class: 'alert bad' }, 'The HR Document Centre is for HR and Admin only.');
+  const tab = p.tab || 'docs', meta = await docMeta();
+  const tabs = [['docs', 'Documents'], ['templates', 'Templates'], ['clauses', 'Clause library']];
+  const head = h('div', {}, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, 'HR Document Centre'), h('div', { class: 'muted' }, 'Exclusive HR access · employee and Business Associate documents are kept in separate libraries')),
+    h('button', { class: 'primary', onclick: () => docNewModal({}) }, '+ New document')),
+    meta.letterhead.length ? h('div', { class: 'alert' }, '⚠ Admin configuration needed before any document can be issued: ' + meta.letterhead.join('; ') + '. Admin → Settings.') : null,
+    h('div', { class: 'tabs' }, tabs.map(t => h('a', { class: t[0] === tab ? 'on' : '', onclick: () => go('docs', { tab: t[0] }) }, t[1]))));
+  if (tab === 'templates') return h('div', {}, head, await tplView());
+  if (tab === 'clauses') return h('div', {}, head, await clauseView());
+  const f = Object.assign({ status: p.status || (p.tracker ? '' : 'OPEN'), tracker: p.tracker || '' }, p.filters || {});
+  const rows = await readCall('doc.list', { filters: f });
+  const tr = [['', 'OPEN', 'All open'], ['REVIEW', '', 'Approval queue'], ['ISSUE', '', 'Ready to issue'], ['SIGNATURE', '', 'Signature & receipt tracker'], ['HRMS', '', 'HRMS upload tracker'], ['', 'COMPLETED', 'Completed'], ['', '', 'All']];
+  const ff = { library: f.library || '', q: f.q || '' };
+  return h('div', {}, head,
+    h('div', { class: 'tabs' }, tr.map(t => h('a', { class: (f.tracker || '') === t[0] && (f.status || '') === t[1] ? 'on' : '', onclick: () => go('docs', { tracker: t[0], status: t[1], filters: { library: ff.library, q: ff.q } }) }, t[2]))),
+    h('div', { class: 'card' }, h('div', { class: 'grid' }, field({ k: 'library', l: 'Library', t: 'select', o: [['EMPLOYEE', 'Employee documents'], ['BA', 'Business Associate documents']] }, ff), field({ k: 'q', l: 'Search (name, ID, requisition)' }, ff)),
+      h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => go('docs', { tracker: f.tracker, status: f.status, filters: ff }) }, 'Apply filters')),
+    h('div', { class: 'card' }, table(docCols, rows, d => go('doc', { id: d.doc_id }), 'No documents here yet. Start from an onboarding record or use “+ New document”.')));
+};
+VIEWS.docreview = async () => {
+  const rows = await readCall('doc.list', { filters: { tracker: 'REVIEW' } });
+  return h('div', {}, h('h1', {}, 'Documents to approve'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'HR documents assigned to you for review. You cannot approve a document you created.'),
+    h('div', { class: 'card' }, table(docCols, rows, d => go('doc', { id: d.doc_id }), 'Nothing is waiting for your approval.')));
+};
+async function docNewModal(pre) {
+  const meta = await docMeta(), m = Object.assign({ library: 'EMPLOYEE', doc_type: '', onb_id: '', req_id: '', title: '' }, pre);
+  const onbs = await call('onb.list', { filters: {} }).catch(() => []);
+  const body = h('div', {}), draw = () => {
+    body.innerHTML = '';
+    const types = meta.types.filter(t => t.library === m.library).map(t => [t.key, t.label]), ob = onbs.filter(o => o.kind === m.library && o.status !== 'CANCELLED').map(o => [o.onb_id, o.onb_id + ' – ' + o.subject_name + ' (' + o.percent + '%)']);
+    body.appendChild(h('div', { class: 'grid' }, field({ k: 'library', l: 'Library', t: 'opts', o: [['EMPLOYEE', 'Crux employee'], ['BA', 'Business Associate']], req: 1 }, m, () => { m.doc_type = ''; m.onb_id = ''; draw(); }),
+      field({ k: 'doc_type', l: 'Document type', t: 'select', o: types, req: 1 }, m), field({ k: 'onb_id', l: 'Onboarding record (recommended – fills verified data)', t: 'select', o: ob }, m),
+      field({ k: 'req_id', l: 'Or requisition ID', ph: 'HR-2026-0001' }, m), field({ k: 'title', l: 'Title (optional)', full: 1 }, m)));
+    body.appendChild(h('div', { class: 'help' }, 'The draft is built from the current template. Verified data (designation, location, candidate, BA profile) is filled in automatically; salary, dates and other terms are entered by HR in the fields form.'));
+  };
+  draw();
+  modal('New HR document', body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Create draft', cls: 'primary', fn: (e, c) => {
+    if (!m.doc_type) return toast('Choose the document type', true);
+    act(e.target, () => call('doc.create', { doc_type: m.doc_type, onb_id: m.onb_id || '', req_id: m.req_id || (onbs.find(o => o.onb_id === m.onb_id) || {}).req_id || '', title: m.title }), 'Draft created').then(d => { c(); go('doc', { id: d.doc_id }); }); } }]);
+}
+
+/* ---- document screen ---- */
+const DOC_STEPS = [['DRAFT', 'Draft'], ['SUBMITTED', 'Review'], ['APPROVED', 'Approved'], ['ISSUED', 'Issued'], ['FULLY_EXECUTED', 'Signed'], ['RECEIVED', 'Received'], ['UPLOADED_HRMS', 'HRMS'], ['COMPLETED', 'Completed']];
+function docSteps(d) {
+  const order = { DRAFT: 0, CHANGES_REQUESTED: 0, SUBMITTED: 1, APPROVED: 2, ISSUED: 3, PENDING_SIGNATURE: 3, PARTIALLY_SIGNED: 3.5, FULLY_EXECUTED: 4, RECEIVED: 5, UPLOADED_HRMS: 6, COMPLETED: 7 }, cur = order[d.status];
+  const noSign = !d.parties.length;
+  return h('div', { class: 'flow' }, DOC_STEPS.filter(s => !(noSign && (s[0] === 'FULLY_EXECUTED' || s[0] === 'RECEIVED'))).map(s => {
+    const o = order[s[0]]; return h('div', { class: cur === undefined ? 'na' : o < cur ? 'done' : Math.floor(cur) === o ? 'cur' : '' }, s[1]); }));
+}
+VIEWS.doc = async p => {
+  const d = await call('doc.get', { id: p.id }), meta = staff() ? await docMeta() : { types: [] };
+  const m = { fields: JSON.parse(JSON.stringify(d.fields || {})), body: d.body, title: d.title }, can = d.can;
+  const sec = (t, ...k) => h('div', { class: 'card' }, h('h2', {}, t), k);
+  const panels = [];
+  if (d.status === 'CHANGES_REQUESTED' || (d.review_comments && d.status === 'SUBMITTED')) panels.push(h('div', { class: 'alert' }, 'Reviewer comments (' + (d.reviewed_by || d.reviewer_email) + '): ' + d.review_comments));
+  if (d.status === 'REJECTED') panels.push(h('div', { class: 'alert bad' }, 'Rejected by ' + d.reviewed_by + ': ' + d.reject_reason));
+  if (d.blockers && d.blockers.length && ['DRAFT', 'CHANGES_REQUESTED', 'SUBMITTED', 'APPROVED'].indexOf(d.status) >= 0)
+    panels.push(h('details', { class: 'card', open: d.status === 'APPROVED' ? 'open' : null }, h('summary', {}, (d.status === 'APPROVED' ? '⚠ Cannot issue yet – ' : 'Before this can be issued – ') + d.blockers.length + ' item(s)'), d.blockers.map(b => h('div', { class: 'small', style: 'margin-top:4px' }, '• ' + b))));
+  // ----- actions -----
+  const actions = h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' });
+  actions.appendChild(h('button', { class: 'sm', onclick: e => act(e.target, async () => { const pv = await call('doc.preview', { id: d.doc_id }); docPreviewModal(d.title, pv); }) }, '👁 Preview'));
+  if (d.has_pdf) actions.appendChild(h('button', { class: 'sm', onclick: e => dlFile(e, () => call('doc.download', { id: d.doc_id, kind: 'pdf' })) }, '⬇ PDF'));
+  if (d.has_docx) actions.appendChild(h('button', { class: 'sm', onclick: e => dlFile(e, () => call('doc.download', { id: d.doc_id, kind: 'docx' })) }, '⬇ Word (.docx)'));
+  if (d.has_signed) actions.appendChild(h('button', { class: 'sm', onclick: e => dlFile(e, () => call('doc.download', { id: d.doc_id, kind: 'signed' })) }, '⬇ Signed copy'));
+  if (!d.has_pdf && can.download) { actions.appendChild(h('button', { class: 'sm ghost', onclick: e => dlFile(e, () => call('doc.download', { id: d.doc_id, kind: 'draft-docx' })) }, '⬇ Draft Word')); actions.appendChild(h('button', { class: 'sm ghost', onclick: e => dlFile(e, () => call('doc.download', { id: d.doc_id, kind: 'draft-pdf' })) }, '⬇ Draft PDF')); }
+  if (can.revise) actions.appendChild(h('button', { class: 'sm ghost', onclick: async e => { const why = await ask('Create a revised version', 'Reason for the revision (kept in the history)'); if (why) act(e.target, () => call('doc.revise', { id: d.doc_id, reason: why }), 'New version created').then(n => go('doc', { id: n.doc_id })); } }, 'Create revision'));
+  if (can.void) actions.appendChild(h('button', { class: 'sm ghost', onclick: async e => { const why = await ask('Void document', 'Reason (the document is kept, marked void)'); if (why) act(e.target, () => call('doc.void', { id: d.doc_id, reason: why }), 'Voided').then(() => go('doc', { id: d.doc_id })); } }, 'Void'));
+  // ----- step panels -----
+  if (can.decide) panels.push(sec('Your review', h('div', { class: 'muted small' }, 'Check the preview, then decide. Comments are required to request changes or reject.'), (() => { const c = { comments: '' }; return h('div', {}, field({ k: 'comments', l: 'Comments', t: 'textarea', full: 1 }, c),
+    h('div', { class: 'row', style: 'margin-top:8px;gap:8px' }, ['APPROVE', 'CHANGES', 'REJECT'].map(x => h('button', { class: 'sm ' + (x === 'APPROVE' ? 'ok' : x === 'REJECT' ? 'ghost' : ''), onclick: e => act(e.target, () => call('doc.decide', { id: d.doc_id, decision: x, comments: c.comments }), 'Decision recorded').then(() => go('doc', { id: d.doc_id })) },
+      { APPROVE: 'Approve for issue', CHANGES: 'Request changes', REJECT: 'Reject' }[x])))); })()));
+  if (can.issue) panels.push(sec('Issue the document', h('div', { class: 'muted small' }, 'Generates the final Word file and PDF on the company letterhead. Content is locked after issue; changes need a revision.'),
+    h('button', { class: 'primary', style: 'margin-top:8px', disabled: d.blockers.length ? 'disabled' : null, onclick: e => act(e.target, () => call('doc.issue', { id: d.doc_id }), 'Issued – PDF and Word file generated').then(() => go('doc', { id: d.doc_id })) }, 'Generate & issue')));
+  if (can.sign) panels.push(sec('Record signatures', h('div', { class: 'muted small' }, 'Print the PDF, collect physical signatures, then record each one here. The document becomes “Fully executed” only when every signature block is recorded.'),
+    d.pending_parties.map(pt => { const s = { party: pt, name: pt === 'COMPANY' ? '' : d.subject_name, date: today(), place: '' }; return h('div', { class: 'grid', style: 'margin-top:10px;align-items:end' }, h('div', {}, h('b', {}, PARTY[pt] || pt)),
+      field({ k: 'name', l: 'Signed by' }, s), field({ k: 'date', l: 'Date signed', t: 'date' }, s), field({ k: 'place', l: 'Place' }, s),
+      h('button', { class: 'sm primary', onclick: e => act(e.target, () => call('doc.sign', { id: d.doc_id, s: s }), 'Signature recorded').then(() => go('doc', { id: d.doc_id })) }, 'Record signature')); })));
+  if (can.receive) { const s = { date: today() }; let fileEl; panels.push(sec('Signed copy received by HR', h('div', { class: 'grid' }, field({ k: 'date', l: 'Date received', t: 'date', req: 1 }, s), h('div', {}, h('label', { class: 'f' }, 'Scan of the signed copy (recommended)'), fileEl = h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png' }))),
+    h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, async () => call('doc.receive', { id: d.doc_id, date: s.date, file: fileEl.files[0] ? await fileToPayload(fileEl.files[0]) : null }), 'Marked received').then(() => go('doc', { id: d.doc_id })) }, 'Mark received'))); }
+  if (can.hrms) { const s = { date: today(), hrms_ref: '' }; panels.push(sec('Uploaded to HRMS', h('div', { class: 'grid' }, field({ k: 'date', l: 'Upload date', t: 'date', req: 1 }, s), field({ k: 'hrms_ref', l: 'HRMS reference / employee ID', req: 1 }, s)),
+    h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('doc.hrms', { id: d.doc_id, date: s.date, hrms_ref: s.hrms_ref }), 'HRMS upload recorded').then(() => go('doc', { id: d.doc_id })) }, 'Record HRMS upload'))); }
+  if (can.verify) { const s = { confirm: false, note: '' }; panels.push(sec('Verify & complete', field({ k: 'confirm', l: '', t: 'bool', cb: 'I have checked the document in HRMS against the signed copy' }, s), field({ k: 'note', l: 'Note (optional)' }, s),
+    h('button', { class: 'ok sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('doc.verify', { id: d.doc_id, confirm: s.confirm, note: s.note }), 'Completed').then(() => go('doc', { id: d.doc_id })) }, 'Mark completed'))); }
+  // ----- editor -----
+  let editor = null;
+  if (can.edit) {
+    const defs = d.field_defs, groups = {};
+    Object.keys(defs).forEach(k => { const g = defs[k][2]; (groups[g] = groups[g] || []).push(k); });
+    const fw = {}; Object.keys(defs).forEach(k => Object.defineProperty(fw, k.replace(/\./g, '__'), { get: () => m.fields[k], set: v => { m.fields[k] = v; }, enumerable: true }));
+    const fdef = k => { const t = defs[k][1]; return { k: k.replace(/\./g, '__'), l: defs[k][0], t: t === 'money' || t === 'number' ? 'number' : t === 'date' ? 'date' : t === 'textarea' ? 'textarea' : 'text', req: (d.template && d.template.fields || []).indexOf(k) >= 0, full: t === 'textarea' }; };
+    const compList = () => { const rows = m.fields['comp.components'] = Array.isArray(m.fields['comp.components']) ? m.fields['comp.components'] : []; const box = h('div', {});
+      const draw = () => { box.innerHTML = ''; const tot = rows.reduce((a, r) => a + num(r[1]), 0);
+        box.appendChild(h('table', { class: 'mini' }, h('tr', {}, h('th', {}, 'Component'), h('th', {}, 'Monthly (₹)'), h('th', {}, '')), rows.map((r, i) => h('tr', {}, h('td', {}, h('input', { value: r[0], oninput: e => { r[0] = e.target.value; } })),
+          h('td', {}, h('input', { type: 'number', value: r[1], oninput: e => { r[1] = Number(e.target.value); } })), h('td', {}, h('button', { class: 'sm ghost', onclick: () => { rows.splice(i, 1); draw(); } }, '✕'))))));
+        box.appendChild(h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'sm', onclick: () => { rows.push(['', 0]); draw(); } }, '+ Add component'), h('span', { class: 'muted small' }, 'Total ₹ ' + tot.toLocaleString('en-IN') + ' / month · enter the approved offer figures'))); };
+      draw(); return h('div', { style: 'grid-column:1/-1' }, h('label', { class: 'f' }, 'Compensation components', h('span', { class: 'req' }, ' *')), box); };
+    const aiBox = sec => { const k = 'ai.' + sec, ta = h('textarea', { style: 'min-height:180px;font-family:inherit', oninput: e => { m.fields[k] = e.target.value; } }, m.fields[k] || '');
+      return h('div', { style: 'grid-column:1/-1' }, h('label', { class: 'f' }, 'Section: ' + sec.replace(/_/g, ' '), h('span', { class: 'req' }, ' *'),
+        h('button', { class: 'sm ai', style: 'margin-left:8px', title: 'Draft with Gemini from the role details (no personal data is sent)', onclick: e => act(e.target, async () => { await saveDoc(true); return call('doc.ai', { id: d.doc_id, section: sec }); }, 'AI draft added – review and edit')
+          .then(x => { m.fields[k] = x.view.fields[k]; ta.value = m.fields[k]; if (x.missing_info.length || x.removed) modal('AI notes', h('div', {}, x.removed ? h('div', { class: 'alert' }, x.removed + ' line(s) were removed because AI must not set amounts, dates or contact details.') : null, x.missing_info.length ? h('div', {}, h('b', {}, 'Information to add:'), x.missing_info.map(t => h('div', { class: 'small' }, '• ' + t))) : null), [{ label: 'OK', cls: 'primary', fn: (e2, c) => c() }]); }) }, '✨ Draft with AI'),
+        h('button', { class: 'sm ghost', style: 'margin-left:4px', title: 'Improve grammar and clarity; facts and placeholders are protected', onclick: e => act(e.target, async () => { await saveDoc(true); return call('doc.improve', { id: d.doc_id, key: k }); }, 'Language improved').then(v => { m.fields[k] = v.fields[k]; ta.value = m.fields[k]; }) }, 'Improve language')),
+        ta, h('div', { class: 'help' }, 'Markdown: ## heading · - bullet · 1. step · | a | b | table. AI drafts are suggestions – review before submitting.')); };
+    async function saveDoc(silent) { const r = await call('doc.save', { id: d.doc_id, p: { fields: m.fields, body: m.body, title: m.title } }); if (!silent) toast('Saved'); return r; }
+    const approvers = (d.approvers || []).map(a => [a.email, a.name + (a.designation ? ' – ' + a.designation : '') + ' <' + a.email + '>']), sub = { reviewer: (d.approvers[0] || {}).email || '' };
+    editor = h('div', {},
+      h('div', { class: 'card' }, h('h2', {}, 'Document details'), h('div', { class: 'grid' }, field({ k: 'title', l: 'Title', full: 1 }, m)),
+        Object.keys(groups).map(g => h('div', {}, h('h3', {}, g), h('div', { class: 'grid' }, groups[g].map(k => k === 'comp.components' ? compList() : field(fdef(k), fw))))),
+        d.ai_sections.length ? h('div', {}, h('h3', {}, 'Written sections'), h('div', { class: 'grid' }, d.ai_sections.map(aiBox))) : null,
+        h('details', { style: 'margin-top:12px' }, h('summary', {}, 'Advanced: edit the document text'), h('div', { class: 'alert info small' }, 'Text in {{ }} is filled from the fields above; [[CLAUSE:…]] are approved clauses and [[SIGN:…]] signature blocks – they are locked and cannot be removed here.'),
+          field({ k: 'body', l: 'Document text', t: 'textarea', full: 1 }, m), h('button', { class: 'sm ghost', onclick: e => act(e.target, () => call('doc.improve', { id: d.doc_id, key: 'body' }), 'Language improved').then(() => go('doc', { id: d.doc_id })) }, 'Improve language of the whole text')),
+        h('div', { class: 'row', style: 'margin-top:12px;gap:8px' }, h('button', { class: 'primary', onclick: e => act(e.target, () => saveDoc(false)).then(() => go('doc', { id: d.doc_id })) }, 'Save'),
+          h('button', { onclick: e => act(e.target, async () => { await saveDoc(true); const pv = await call('doc.preview', { id: d.doc_id }); docPreviewModal(d.title, pv); }) }, 'Save & preview'))),
+      h('div', { class: 'card' }, h('h2', {}, 'Submit for approval'), d.missing.length ? h('div', { class: 'alert' }, 'Fill before submitting: ' + d.missing.join(', ')) : null,
+        approvers.length ? h('div', { class: 'grid' }, field({ k: 'reviewer', l: 'Authorised approver', t: 'select', o: approvers, req: 1 }, sub)) : h('div', { class: 'alert bad' }, 'No authorised document approver is set up. Admin → Users: give someone the "Document approver" role.'),
+        h('button', { class: 'primary', style: 'margin-top:8px', onclick: e => act(e.target, async () => { await saveDoc(true); return call('doc.submit', { id: d.doc_id, reviewer: sub.reviewer }); }, 'Submitted – approver notified').then(() => go('doc', { id: d.doc_id })) }, 'Submit for approval')));
+  }
+  const sg = d.signatures || {};
+  return h('div', {},
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, d.title), h('div', { class: 'muted' }, d.doc_id + ' · ' + d.type_label + ' · version ' + d.version + ' · ' + (d.library === 'BA' ? 'Business Associate library' : 'Employee library'))), sBadge(d.status, d.status_label)),
+    docSteps(d), h('div', { class: 'card' }, actions), panels, editor,
+    sec('Record', h('div', { class: 'kv' }, 'For', (d.subject_name || '—') + (d.subject_ref ? ' (' + d.subject_ref + ')' : ''), 'Requisition / onboarding', h('span', {}, d.req_id ? h('a', { onclick: () => go('detail', { id: d.req_id }) }, d.req_id) : '—', ' · ', d.onb_id ? h('a', { onclick: () => go('onbDetail', { id: d.onb_id }) }, d.onb_id) : '—'),
+      'Template', d.template ? d.template.name + ' v' + d.template.version + ' (' + d.template.status + ')' : '—', 'Created', d.created_by + ' · ' + fmtDT(d.created_at), 'Reviewed / approved', d.approved_by ? d.approved_by + ' · ' + fmtDT(d.approved_at) : (d.reviewer_email ? 'with ' + d.reviewer_email : '—'),
+      'Issued', d.issued_at ? (d.issued_by || '') + ' · ' + fmtDT(d.issued_at) : '—', 'Company signature', d.company_sign_status || '—', 'Employee / BA signature', d.party_sign_status || '—',
+      'Signed copy received', d.received_at ? fmtD(d.received_at) + ' · ' + d.received_by : '—', 'Uploaded to HRMS', d.hrms_uploaded_at ? fmtD(d.hrms_uploaded_at) + ' · ref ' + d.hrms_ref + ' · ' + d.hrms_uploaded_by : '—',
+      'Verified', d.verified_by ? d.verified_by + ' · ' + fmtDT(d.verified_at) : '—', 'AI used for', d.ai_used || '—', 'Remarks', d.remarks || '—'),
+      Object.keys(sg).length ? h('div', { style: 'margin-top:10px' }, table([{ l: 'Party', f: x => PARTY[x.p] || x.p }, { l: 'Signed by', f: x => sg[x.p].name }, { l: 'Date', f: x => fmtD(sg[x.p].date) }, { l: 'Place', f: x => sg[x.p].place }, { l: 'Recorded by', f: x => sg[x.p].recorded_by }], Object.keys(sg).map(p => ({ p: p })))) : null),
+    d.versions.length > 1 ? sec('Versions', table([{ l: 'Version', f: v => 'v' + v.version }, { l: 'Document', k: 'doc_id' }, { l: 'Status', f: v => sBadge(v.status) }, { l: 'Created', f: v => fmtDT(v.created_at) }], d.versions, v => go('doc', { id: v.doc_id }))) : null,
+    sec('Timeline', ftable([{ l: 'When', f: x => fmtDT(x.at) }, { l: 'Who', k: 'by' }, { l: 'Step', f: x => x.action.replace(/_/g, ' ').toLowerCase() }, { l: 'Status', f: x => x.to ? sBadge(x.to) : '' }, { l: 'Note', k: 'note' }], (d.history || []).slice().reverse())));
+};
+function docPreviewModal(title, pv) {
+  const fr = h('iframe', { class: 'docprev', sandbox: '' }); fr.srcdoc = pv.html;
+  modal('Preview – ' + title, h('div', {}, pv.missing && pv.missing.length ? h('div', { class: 'alert' }, 'Missing: ' + pv.missing.join(', ')) : null,
+    pv.proposed && pv.proposed.length ? h('div', { class: 'alert info small' }, 'Clauses awaiting Admin approval: ' + pv.proposed.join(', ')) : null, fr), [{ label: 'Close', cls: 'primary', fn: (e, c) => c() }]);
+}
+
+/* ---- templates & clauses ---- */
+async function tplView() {
+  const st = { lib: S.tplLib || 'EMPLOYEE' }, list = await call('tpl.list', { library: st.lib }), adm = has('ADMIN');
+  return h('div', {}, h('div', { class: 'tabs' }, [['EMPLOYEE', 'Employee templates'], ['BA', 'Business Associate templates']].map(t => h('a', { class: st.lib === t[0] ? 'on' : '', onclick: () => { S.tplLib = t[0]; go('docs', { tab: 'templates' }); } }, t[1]))),
+    h('div', { class: 'alert info' }, 'Only Admin-approved templates can be used to issue documents. Starter templates are marked PROPOSED – compare them with Crux’s approved formats, edit, then approve.'),
+    h('div', { class: 'card' }, table([{ l: 'Document', f: t => [h('b', {}, t.label), h('div', { class: 'small muted' }, t.tpl_id || 'no template')] }, { l: 'Version', f: t => t.version ? 'v' + t.version : '—' }, { l: 'Status', f: t => sBadge(t.status === 'PROPOSED' ? 'PENDING' : t.status, t.status) },
+      { l: 'Approved', f: t => t.approved_by ? t.approved_by + ' · ' + fmtD(t.approved_at) : '—' },
+      { l: '', f: t => h('div', { class: 'row', style: 'gap:6px' }, h('button', { class: 'sm', onclick: () => tplEdit(t, !adm) }, adm ? 'View / edit' : 'View'), adm && t.status === 'PROPOSED' ? h('button', { class: 'sm ok', onclick: e => act(e.target, () => call('tpl.approve', { id: t.tpl_id }), 'Template approved').then(() => go('docs', { tab: 'templates' })) }, 'Approve') : null) }], list)));
+}
+async function tplEdit(t, ro) {
+  const meta = await docMeta(), m = { body: t.body || '', fields: (t.fields || []).slice(), notes: '' }, keys = Object.keys(meta.fields);
+  const hist = t.doc_type ? await call('tpl.history', { doc_type: t.doc_type }) : [];
+  modal((ro ? 'Template – ' : 'Edit template – ') + t.label, h('div', {}, h('div', { class: 'alert info small' }, 'Placeholders: {{emp.name}}, {{role.designation}}, {{terms.joining_date}} … · Company: {{company.legal_name}}, {{signatory.name}} · AI sections: {{ai.jd}}, {{ai.kra_kpi}}, {{ai.responsibilities}}, {{ai.sop}}, {{ai.checklist}}, {{ai.scope}}, {{ai.sla}}, {{ai.custom}} · Tables: {{table.compensation}}, {{table.ba_fees}} · Clauses: [[CLAUSE:KEY]] · Signatures: [[SIGN:COMPANY,EMPLOYEE]] or [[ACK:EMPLOYEE]] · Saving creates a new PROPOSED version.'),
+    field({ k: 'body', l: 'Template text', t: 'textarea', full: 1, ro: ro }, m), ro ? null : field({ k: 'fields', l: 'Required fields', t: 'checks', o: keys.map(k => [k, meta.fields[k][0]]) }, m), ro ? null : field({ k: 'notes', l: 'Change note' }, m),
+    hist.length > 1 ? h('details', {}, h('summary', {}, hist.length + ' versions'), table([{ l: 'Version', f: x => 'v' + x.version }, { l: 'Status', k: 'status' }, { l: 'By', k: 'created_by' }, { l: 'When', f: x => fmtDT(x.created_at) }, { l: 'Approved by', k: 'approved_by' }], hist)) : null),
+    ro ? [{ label: 'Close', fn: (e, c) => c() }] : [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save as new version', cls: 'primary', fn: (e, c) => act(e.target, () => call('tpl.save', { t: { doc_type: t.doc_type, body: m.body, fields: m.fields, notes: m.notes } }), 'Saved – approve it to use it').then(() => { c(); go('docs', { tab: 'templates' }); }) }]);
+}
+async function clauseView() {
+  const list = await call('clause.list'), adm = has('ADMIN');
+  return h('div', {}, h('div', { class: 'alert info' }, 'Legal wording lives only here and is inserted into documents as locked clauses. AI never writes clauses. Starter wording is PROPOSED: replace it with Crux’s approved wording, then approve. Issued documents keep the clause version they were issued with.'),
+    adm ? h('button', { class: 'sm', style: 'margin-bottom:8px', onclick: () => clauseEdit({ clause_key: '', title: '', text: '', library: 'COMMON' }) }, '+ New clause') : null,
+    h('div', { class: 'card' }, table([{ l: 'Clause', f: c => [h('b', {}, c.title), h('div', { class: 'small muted' }, c.clause_key + ' · ' + c.library + ' · v' + c.version)] }, { l: 'Wording', f: c => h('div', { class: 'small', style: 'max-width:520px;white-space:pre-wrap' }, c.text) },
+      { l: 'Status', f: c => sBadge(c.status === 'PROPOSED' ? 'PENDING' : c.status, c.status) }, { l: '', f: c => adm ? h('div', { class: 'row', style: 'gap:6px' }, h('button', { class: 'sm', onclick: () => clauseEdit(c) }, 'Edit'), c.status === 'PROPOSED' ? h('button', { class: 'sm ok', onclick: e => act(e.target, () => call('clause.approve', { key: c.clause_key }), 'Clause approved').then(() => go('docs', { tab: 'clauses' })) }, 'Approve') : null) : '' }], list)));
+}
+function clauseEdit(c) {
+  const m = { clause_key: c.clause_key, title: c.title, text: c.text, library: c.library || 'COMMON', notes: '' };
+  modal(c.clause_key ? 'Edit clause ' + c.clause_key : 'New clause', h('div', {}, h('div', { class: 'grid' }, field({ k: 'clause_key', l: 'Key', ro: !!c.clause_key, req: 1, ph: 'e.g. NOTICE_PERIOD' }, m), field({ k: 'title', l: 'Title', req: 1 }, m),
+    field({ k: 'library', l: 'Library', t: 'select', o: [['EMPLOYEE', 'Employee'], ['BA', 'Business Associate'], ['COMMON', 'Common']] }, m)), field({ k: 'text', l: 'Approved wording', t: 'textarea', full: 1, req: 1 }, m), field({ k: 'notes', l: 'Change note / approval reference' }, m)),
+    [{ label: 'Cancel', fn: (e, x) => x() }, { label: 'Save as new version', cls: 'primary', fn: (e, x) => act(e.target, () => call('clause.save', { c: m }), 'Saved – approve it to use it').then(() => { x(); go('docs', { tab: 'clauses' }); }) }]);
+}
+
+/* ================= Onboarding ================= */
+VIEWS.onb = async p => {
+  const f = Object.assign({}, p.filters || {}), rows = await readCall('onb.list', { filters: f }), hr = staff();
+  const tabs = [['', 'All'], ['EMPLOYEE', 'Employee onboarding'], ['BA', 'Business Associate onboarding']];
+  return h('div', {}, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, hr ? 'Onboarding' : 'Onboarding status'), h('div', { class: 'muted' }, 'HRMS Onboarding Status is calculated automatically from the checklist – it cannot be set by hand.')),
+    hr ? h('button', { class: 'primary', onclick: () => onbStartModal({ kind: 'EMPLOYEE' }) }, '+ Start onboarding') : null),
+    h('div', { class: 'tabs' }, tabs.map(t => h('a', { class: (f.kind || '') === t[0] ? 'on' : '', onclick: () => go('onb', { filters: Object.assign({}, f, { kind: t[0] }) }) }, t[1])),
+      h('a', { class: f.status === 'INCOMPLETE' ? 'on' : '', onclick: () => go('onb', { filters: Object.assign({}, f, { status: f.status === 'INCOMPLETE' ? '' : 'INCOMPLETE' }) }) }, 'Incomplete only')),
+    hr ? h('details', { class: 'card' }, h('summary', {}, 'Filters'), (() => { const ff = Object.assign({ location: '', owner: '', q: '' }, f); return h('div', {}, h('div', { class: 'grid' }, field({ k: 'location', l: 'Location', o: 'LOCATION' }, ff),
+      field({ k: 'owner', l: 'Pending with', t: 'select', o: Object.keys(OWNER).map(k => [k, OWNER[k]]) }, ff), field({ k: 'from', l: 'Started from', t: 'date' }, ff), field({ k: 'to', l: 'to', t: 'date' }, ff), field({ k: 'q', l: 'Search' }, ff)),
+      h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => go('onb', { filters: ff }) }, 'Apply')); })()) : null,
+    h('div', { class: 'card' }, table([{ l: 'Onboarding', f: o => [h('b', {}, o.subject_name), h('div', { class: 'small muted' }, o.onb_id + ' · ' + (o.kind === 'BA' ? 'Business Associate' : (o.designation || '') + ' · ' + (o.employment_type || '')))] },
+      { l: 'Location', k: 'location' }, { l: 'Requisition', k: 'req_id' }, { l: 'HRMS Onboarding Status', f: o => [sBadge(o.status, o.status_label), bar(o.percent)] },
+      { l: 'Pending (owner)', f: o => h('div', { class: 'small' }, o.pending.slice(0, 3).map(p => h('div', {}, p.label + ' – ' + OWNER[p.owner])), o.pending.length > 3 ? h('div', { class: 'muted' }, '+' + (o.pending.length - 3) + ' more') : null) },
+      { l: 'Updated', f: o => fmtDT(o.updated_at) }], rows, o => go('onbDetail', { id: o.onb_id }), hr ? 'No onboarding records. Start one from an approved requisition.' : 'Nothing here yet. HR starts onboarding once your request is approved.')));
+};
+async function onbStartModal(pre) {
+  const m = Object.assign({ kind: 'EMPLOYEE', req_id: '', subject_name: '', subject_email: '', subject_ref: '', employment_type: 'Permanent', ba_firm: '', ba_code: '', location: '' }, pre);
+  const reqs = await call('req.list', { filters: { status: 'OPEN' } }).catch(() => []);
+  const okReq = reqs.filter(r => ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(r.status) >= 0);
+  const body = h('div', {}), draw = () => {
+    body.innerHTML = '';
+    const rq = okReq.filter(r => m.kind === 'BA' ? r.track !== 'COMPANY' : r.track !== 'BA_ASSIST').map(r => [r.req_id, r.req_id + ' – ' + r.designation + ' · ' + r.location + ' (' + r.status_label + ')']);
+    if (m.req_id && !rq.some(x => x[0] === m.req_id)) rq.unshift([m.req_id, m.req_id]);
+    body.appendChild(field({ k: 'kind', l: 'Onboarding for', t: 'opts', o: [['EMPLOYEE', 'Crux employee (company or BA-deployed staff)'], ['BA', 'Business Associate (partner firm)']] }, m, () => draw()));
+    body.appendChild(h('div', { class: 'grid' }, field({ k: 'req_id', l: 'Requisition', t: 'select', o: rq, req: m.kind === 'EMPLOYEE' }, m),
+      m.kind === 'EMPLOYEE' ? [field({ k: 'subject_name', l: 'Selected candidate – full name', req: 1 }, m), field({ k: 'subject_email', l: 'Candidate email (optional)', t: 'email' }, m), field({ k: 'subject_ref', l: 'Employee code (if known)' }, m),
+        field({ k: 'employment_type', l: 'Employment type', t: 'select', o: 'EMPLOYMENT_TYPE' }, m)]
+        : [field({ k: 'subject_email', l: 'BA email (their sign-in account)', t: 'email', req: 1 }, m), field({ k: 'ba_firm', l: 'BA firm name', req: 1 }, m), field({ k: 'ba_code', l: 'BA code' }, m), field({ k: 'location', l: 'BA location', o: 'LOCATION' }, m)]));
+    body.appendChild(h('div', { class: 'help' }, m.kind === 'EMPLOYEE' ? 'The checklist covers JD, KRA/KPI, offer, appointment, compensation, policy and code-of-conduct acknowledgements, joining documents, HRMS upload and HR verification.' : 'The checklist covers BA details, commercial terms, agreement, scope, SLA, undertakings, KYC, SOP acknowledgement, verification and Admin final approval.'));
+  };
+  draw();
+  modal('Start onboarding', body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start', cls: 'primary', fn: (e, c) => act(e.target, () => call('onb.create', m), 'Onboarding started').then(o => { c(); go('onbDetail', { id: o.onb_id }); }) }]);
+}
+VIEWS.onbDetail = async p => {
+  const o = await call('onb.get', { id: p.id }), hr = staff(), reload = () => go('onbDetail', { id: o.onb_id });
+  const itemActions = it => {
+    const b = [];
+    if (it.can.tick) b.push(h('button', { class: 'sm ok', onclick: async e => {
+      const lbl = it.key === 'HRMS_INFO' ? 'HRMS employee ID / reference' : it.type === 'upload' ? 'Verification note (e.g. checked originals)' : it.type === 'ack' ? 'How was it acknowledged? (e.g. signed copy dated …)' : 'Note / evidence';
+      const n = await ask('Mark done – ' + it.label, lbl, { input: true, required: it.key === 'HRMS_INFO' || it.type !== 'manual' }); if (n !== null) act(e.target, () => call('onb.tick', { id: o.onb_id, key: it.key, note: n }), 'Updated').then(reload); } }, it.type === 'upload' ? 'Verify' : 'Mark done'));
+    if (it.can.untick) b.push(h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Re-open – ' + it.label, 'Reason'); if (n) act(e.target, () => call('onb.untick', { id: o.onb_id, key: it.key, reason: n }), 'Re-opened').then(reload); } }, 'Re-open'));
+    if (it.can.upload) b.push(fileInput(f => call('onb.upload', { id: o.onb_id, key: it.key, file: f }).then(() => { toast('Uploaded'); reload(); }), 'Upload'));
+    if (it.can.ack) b.push(h('button', { class: 'sm primary', onclick: async e => { const n = await ask('Acknowledge – ' + it.label, 'Type your full name to acknowledge', { input: true, value: S.me.name }); if (n) act(e.target, () => call('onb.ack', { id: o.onb_id, key: it.key, name: n }), 'Acknowledged').then(reload); } }, 'I acknowledge'));
+    if (it.can.exception) b.push(h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Request exception – ' + it.label, 'Reason (Admin must approve; this never silently bypasses the item)'); if (n) act(e.target, () => call('onb.exception', { id: o.onb_id, key: it.key, reason: n }), 'Exception requested – Admin notified').then(reload); } }, 'Exception'));
+    if (it.can.decideException) { b.push(h('button', { class: 'sm ok', onclick: async e => { const n = await ask('Approve exception', 'Comment', { required: false }); if (n !== null) act(e.target, () => call('onb.exceptionDecide', { id: o.onb_id, key: it.key, approve: true, comment: n }), 'Exception approved').then(reload); } }, 'Approve exception'),
+      h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Reject exception', 'Reason'); if (n) act(e.target, () => call('onb.exceptionDecide', { id: o.onb_id, key: it.key, approve: false, comment: n }), 'Exception rejected').then(reload); } }, 'Reject')); }
+    if (hr && it.type === 'doc') b.push(it.doc_id ? h('button', { class: 'sm', onclick: () => go('doc', { id: it.doc_id }) }, 'Open document') : h('button', { class: 'sm', onclick: e => act(e.target, () => call('doc.create', { doc_type: it.doc_type, onb_id: o.onb_id, req_id: o.req_id }), 'Draft created').then(d => go('doc', { id: d.doc_id })) }, 'Create draft'));
+    (it.files || []).forEach(f => b.push(h('button', { class: 'sm ghost', onclick: e => dlFile(e, () => call('onb.download', { id: o.onb_id, fileId: f.fileId })) }, '📎 ' + f.name)));
+    return h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, b);
+  };
+  const packTypes = o.items.filter(i => i.type === 'doc' && !i.doc_id && i.status !== 'NA').map(i => i.doc_type);
+  return h('div', {},
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, o.subject_name), h('div', { class: 'muted' }, o.onb_id + ' · ' + (o.kind === 'BA' ? 'Business Associate onboarding' : 'Employee onboarding · ' + (o.designation || '') + ' · ' + (o.employment_type || '')) + ' · ' + (o.location || ''))),
+      o.req_id ? h('button', { class: 'sm', onclick: () => go('detail', { id: o.req_id }) }, 'Requisition ' + o.req_id) : null),
+    h('div', { class: 'card onbhead' }, h('div', {}, h('div', { class: 'small muted' }, 'HRMS Onboarding Status'), h('div', { class: 'big' }, sBadge(o.status, o.status_label))), h('div', { class: 'grow' }, bar(o.percent)),
+      hr && packTypes.length ? h('button', { class: 'primary sm', onclick: e => act(e.target, () => call('doc.pack', { onb_id: o.onb_id, doc_types: packTypes }), '').then(x => { toast(x.created.length + ' draft(s) created' + (x.skipped.length ? '; ' + x.skipped.length + ' skipped' : '')); reload(); }) }, '✨ Generate document pack (' + packTypes.length + ')') : null,
+      o.can.cancel ? h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Cancel onboarding', 'Reason'); if (n) act(e.target, () => call('onb.cancel', { id: o.onb_id, reason: n }), 'Cancelled').then(reload); } }, 'Cancel onboarding') : null),
+    o.pending.length ? h('div', { class: 'card' }, h('h2', {}, 'Pending (' + o.pending.length + ')'), ftable([{ l: 'Item', k: 'label' }, { l: 'Owner', f: x => OWNER[x.owner] + (hr && x.owner_email ? ' · ' + x.owner_email : '') }, { l: 'Status', f: x => sBadge(x.status) }, { l: 'Detail', f: x => h('span', { class: 'small' }, x.detail) }], o.pending)) : null,
+    h('div', { class: 'card' }, h('h2', {}, 'Checklist'), ftable([{ l: 'Item', f: i => [h('b', {}, i.label), h('div', { class: 'small muted' }, ({ system: 'Automatic', doc: 'Document', manual: 'HR confirms', upload: 'Upload + HR verifies', ack: 'Acknowledgement' }[i.type]) + ' · ' + OWNER[i.owner] + (i.mandatory ? '' : ' · optional') + (i.final ? ' · final step' : ''))] },
+      { l: 'Status', f: i => [sBadge(i.status), i.doc_status ? h('div', { class: 'small muted' }, DOCST[i.doc_status]) : null] }, { l: 'Detail', f: i => h('div', { class: 'small' }, i.detail, i.note && i.note !== i.detail ? h('div', { class: 'muted' }, i.note) : null, i.exception ? h('div', { class: 'muted' }, 'Exception ' + i.exception.status.toLowerCase() + ': ' + i.exception.reason + (i.exception.decided_by ? ' · ' + i.exception.decided_by : '')) : null, i.at ? h('div', { class: 'muted' }, fmtDT(i.at) + (i.by ? ' · ' + i.by : '')) : null) },
+      { l: '', f: itemActions }], o.items)),
+    hr && o.documents ? h('div', { class: 'card' }, h('h2', {}, 'Documents'), table(docCols, o.documents, d => go('doc', { id: d.doc_id }), 'No documents yet – use “Generate document pack”.')) : null);
+};
+VIEWS.mydocs = async () => {
+  const rows = await call('doc.party');
+  return h('div', {}, h('h1', {}, 'My documents'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Documents Crux has issued to your firm. Print, sign and return the signed copy to HR as instructed.'),
+    h('div', { class: 'card' }, table([{ l: 'Document', f: d => [h('b', {}, d.title), h('div', { class: 'small muted' }, d.type_label)] }, { l: 'Status', f: d => sBadge(d.status, d.status_label) }, { l: 'Issued', f: d => fmtD(d.issued_at) },
+      { l: '', f: d => d.has_pdf ? h('button', { class: 'sm', onclick: e => dlFile(e, () => call('doc.download', { id: d.doc_id, kind: 'party' })) }, '⬇ PDF') : '' }], rows, null, 'No documents have been issued to you yet.')));
+};
+
+/* ================= BA charge control ================= */
+VIEWS.charges = async () => {
+  const v = await call('charge.view'), adm = v.can_edit, m = { state: v.next_state, wef: v.today > v.last_wef ? v.today : '', reason: '', authorised_by: '', retro_authorised: false };
+  const big = h('div', { class: 'card chargestate ' + (v.state === 'PAUSED' ? 'paused' : 'active') }, h('div', { class: 'small' }, 'Business Associate hiring charges today'),
+    h('div', { class: 'big' }, v.state === 'PAUSED' ? 'PAUSED' : 'ACTIVE'), v.since ? h('div', {}, 'since ' + fmtD(v.since) + ' · ' + v.since_reason) : h('div', {}, 'No pause has ever been applied'),
+    v.scheduled.length ? h('div', { class: 'small', style: 'margin-top:6px' }, 'Scheduled: ' + v.scheduled.map(s => (s.state === 'PAUSED' ? 'pause' : 'resume') + ' from ' + fmtD(s.wef)).join(', ')) : null);
+  const form = adm ? h('div', { class: 'card' }, h('h2', {}, v.next_state === 'PAUSED' ? 'Pause hiring charges' : 'Resume hiring charges'),
+    h('div', { class: 'grid' }, field({ k: 'wef', l: 'With effect from (WEF)', t: 'date', req: 1, help: v.last_wef ? 'Must be after ' + fmtD(v.last_wef) : '' }, m), field({ k: 'authorised_by', l: 'Approved by (name / email / reference)', req: 1 }, m),
+      field({ k: 'reason', l: 'Reason', t: 'textarea', req: 1, full: 1 }, m), field({ k: 'retro_authorised', l: '', t: 'bool', cb: 'Back-dating authorised (only if the WEF is before today)' }, m)),
+    h('div', { class: 'help' }, 'Placements (joining dates) inside a paused period are not charged. Charges accrued before the pause stay. Invoiced or adjusted records are never changed – the MIS flags them for the approved adjustment process.'),
+    h('button', { class: 'primary', style: 'margin-top:8px', onclick: e => act(e.target, () => call('charge.save', m), 'Saved – Finance and HR notified').then(() => go('charges')) }, v.next_state === 'PAUSED' ? 'Pause charges' : 'Resume charges')) : h('div', { class: 'alert info' }, 'Only Admin can pause or resume BA hiring charges.');
+  return h('div', {}, h('h1', {}, 'BA hiring charge control'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Applies to BA hiring-assistance fees. Salary recovery through BA claims is not affected.'), big, form,
+    h('div', { class: 'card' }, h('h2', {}, 'Effective periods'), table([{ l: 'State', f: x => sBadge(x.state, x.state === 'PAUSED' ? 'Paused' : 'Active') }, { l: 'From', f: x => fmtD(x.from) }, { l: 'To', f: x => x.to ? fmtD(x.to) : 'open' }], v.periods, null, 'Charges have always been active.')),
+    h('div', { class: 'card' }, h('h2', {}, 'Change history'), table([{ l: 'Change', f: c => [sBadge(c.state, c.state === 'PAUSED' ? 'Pause' : 'Resume'), c.status === 'CANCELLED' ? sBadge('CANCELLED', 'Cancelled') : c.scheduled ? sBadge('PENDING', 'Scheduled') : null] },
+      { l: 'WEF', f: c => fmtD(c.wef) + (c.retro_authorised === 'TRUE' ? ' (back-dated)' : '') }, { l: 'Reason', k: 'reason' }, { l: 'Made by', f: c => c.created_by + ' · ' + fmtDT(c.created_at) }, { l: 'Approved by', k: 'authorised_by' },
+      { l: '', f: c => adm && c.scheduled ? h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Cancel scheduled change', 'Reason'); if (n) act(e.target, () => call('charge.cancel', { id: c.cc_id, reason: n }), 'Cancelled').then(() => go('charges')); } }, 'Cancel') : (c.status === 'CANCELLED' ? h('span', { class: 'small muted' }, c.cancel_reason) : '') }], v.history, null, 'No changes yet.')));
+};
+
+/* ================= MIS & Accounts ================= */
+VIEWS.accounts = async p => {
+  const f = p.filters || {}, tab = p.tab || 'records', m = await call('charge.mis', { filters: f }), fin = m.can_invoice;
+  const ff = Object.assign({ from: '', to: '', ba: '', location: '', class: '' }, f);
+  const tot = m.totals, card = (l, v, c) => h('div', { class: 'stat' }, h('div', {}, h('b', {}, inr(v) || '₹ 0'), h('span', {}, l)));
+  const cols = [{ l: 'BA', f: r => [r.ba_firm, h('div', { class: 'small muted' }, r.ba_code || '')] }, { l: 'Location', k: 'location' }, { l: 'Requisition', f: r => h('a', { onclick: () => go('detail', { id: r.req_id }) }, r.req_id) },
+    { l: 'Candidate', k: 'candidate' }, { l: 'Placement date', f: r => fmtD(r.placement_date) }, { l: 'Rate', f: r => inr(r.rate) + ' × ' + r.positions + ' + ' + r.tax_pct + '%' }, { l: 'Status', f: r => sBadge(r.class, r.class_label) },
+    { l: 'Charge', f: r => inr(r.total) || '—' }, { l: 'Pause / resume period', f: r => h('span', { class: 'small' }, r.period) }, { l: 'Invoice', f: r => h('span', { class: 'small' }, r.invoice_ref, r.invoice_period ? h('div', { class: 'muted' }, r.invoice_period) : null) },
+    { l: 'Remarks', f: r => h('span', { class: 'small' + (/adjustment/.test(r.remarks) ? ' warnx' : '') }, r.remarks) }];
+  const gcols = [{ l: 'Group', k: 'key' }, { l: 'Records', k: 'records' }, { l: 'Eligible', f: x => inr(x.eligible) }, { l: 'Excluded (paused)', f: x => inr(x.excluded) }, { l: 'Pending verification', f: x => inr(x.pending) }, { l: 'Invoiced', f: x => inr(x.invoiced) }, { l: 'Adjusted in claim', f: x => inr(x.adjusted) }];
+  const csvOut = () => { const head = ['BA', 'BA code', 'Location', 'Requisition', 'Candidate', 'Position', 'Placement date', 'Rate', 'Positions', 'Tax %', 'Chargeable status', 'Charge amount', 'Tax', 'Total', 'Pause/resume period', 'Invoice period', 'Invoice ref', 'Remarks', 'Receivable'];
+    const k = ['ba_firm', 'ba_code', 'location', 'req_id', 'candidate', 'designation', 'placement_date', 'rate', 'positions', 'tax_pct', 'class_label', 'charge_amount', 'tax_amount', 'total', 'period', 'invoice_period', 'invoice_ref', 'remarks', 'rec_id'];
+    const q = v => { const s = String(v === undefined || v === null ? '' : v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? '"' + (/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g, '""') + '"' : s; };
+    const txt = '﻿' + [head].concat(m.rows.map(r => k.map(x => r[x]))).map(r => r.map(q).join(',')).join('\r\n');
+    download('Accounts_MIS_' + today() + '.csv', 'text/csv', btoa(unescape(encodeURIComponent(txt)))); };
+  let body;
+  if (tab === 'records') body = h('div', { class: 'card' }, table(cols, m.rows, null, 'No BA hiring-charge records for these filters.'));
+  else if (tab === 'ba') body = h('div', { class: 'card' }, table(gcols, m.by_ba));
+  else if (tab === 'location') body = h('div', { class: 'card' }, table(gcols, m.by_location));
+  else if (tab === 'period') body = h('div', { class: 'card' }, table(gcols, m.by_period));
+  else body = await invView(m, fin);
+  return h('div', {}, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, 'MIS & Accounts'), h('div', { class: 'muted' }, 'BA hiring charges · charges today: ' + (m.state_today === 'PAUSED' ? 'PAUSED' : 'active'))),
+    h('button', { class: 'sm', onclick: csvOut }, '⬇ CSV'), h('button', { class: 'sm', onclick: e => dlFile(e, () => call('charge.xlsx', { filters: f })) }, '⬇ Excel')),
+    h('div', { class: 'stats', style: 'margin-bottom:12px' }, card('Eligible for billing', tot.eligible), card('Pending Accounts verification', tot.pending), card('Already invoiced', tot.invoiced), card('Excluded – charges paused', tot.excluded), card('Recovered via claim', tot.adjusted), card('Not yet due', tot.not_yet_due)),
+    h('details', { class: 'card', open: Object.keys(f).length ? 'open' : null }, h('summary', {}, 'Filters'), h('div', { class: 'grid' }, field({ k: 'from', l: 'Placement from', t: 'date' }, ff), field({ k: 'to', l: 'to', t: 'date' }, ff), field({ k: 'ba', l: 'BA (firm / code / email)' }, ff),
+      field({ k: 'location', l: 'Location', o: 'LOCATION' }, ff), field({ k: 'class', l: 'Status', t: 'select', o: Object.keys(m.classes).map(k => [k, m.classes[k]]) }, ff)), h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => go('accounts', { tab: tab, filters: ff }) }, 'Apply')),
+    h('div', { class: 'tabs' }, [['records', 'Records'], ['ba', 'BA-wise'], ['location', 'Location-wise'], ['period', 'Period-wise'], ['inv', 'Invoice-ready statements']].map(t => h('a', { class: t[0] === tab ? 'on' : '', onclick: () => go('accounts', { tab: t[0], filters: f }) }, t[1]))), body);
+};
+async function invView(m, fin) {
+  const list = await call('inv.list', {});
+  const bas = Array.from(new Map(m.rows.filter(r => r.class === 'ELIGIBLE').map(r => [r.ba_code || r.ba_email, r.ba_firm + (r.ba_code ? ' (' + r.ba_code + ')' : ' – ' + r.ba_email)])).entries());
+  const n = { ba: bas.length ? bas[0][0] : '', period_from: '', period_to: today(), remarks: '' };
+  const reload = () => go('accounts', { tab: 'inv' });
+  return h('div', {}, fin ? h('div', { class: 'card' }, h('h2', {}, 'Prepare an invoice-ready statement'), bas.length ? h('div', {}, h('div', { class: 'grid' }, field({ k: 'ba', l: 'Business Associate (with eligible records)', t: 'select', o: bas, req: 1 }, n),
+    field({ k: 'period_from', l: 'Period from', t: 'date', req: 1 }, n), field({ k: 'period_to', l: 'Period to', t: 'date', req: 1 }, n), field({ k: 'remarks', l: 'Remarks' }, n)),
+    h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('inv.create', n), 'Draft prepared – another Finance/Admin user must verify').then(reload) }, 'Prepare draft'),
+    h('div', { class: 'help' }, 'Includes only eligible (chargeable, not yet billed or adjusted) placements. Each record can be in one statement only. The tool does not number invoices or compute GST beyond the approved rate-card tax %.'))
+    : h('div', { class: 'muted' }, 'No eligible records to bill.')) : null,
+    h('div', { class: 'card' }, table([{ l: 'Statement', f: i => [h('b', {}, i.inv_id), h('div', { class: 'small muted' }, i.ba_firm + ' · ' + fmtD(i.period_from) + ' – ' + fmtD(i.period_to))] }, { l: 'Records', f: i => i.rec_ids.length }, { l: 'Total', f: i => inr(i.total) },
+      { l: 'Status', f: i => sBadge(i.status === 'DRAFT' ? 'PENDING' : i.status, i.status === 'DRAFT' ? 'Pending verification' : i.status) }, { l: 'Invoice', f: i => i.invoice_ref ? i.invoice_ref + ' · ' + fmtD(i.invoice_date) : '—' },
+      { l: 'Prepared / verified', f: i => h('span', { class: 'small' }, i.created_by, h('div', { class: 'muted' }, i.verified_by || '—')) },
+      { l: '', f: i => h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, h('button', { class: 'sm', onclick: e => dlFile(e, () => call('inv.pdf', { id: i.inv_id })) }, '⬇ PDF'),
+        fin && i.status === 'DRAFT' ? h('button', { class: 'sm ok', onclick: async e => { const n2 = await ask('Verify statement', 'Verification note', { required: false }); if (n2 !== null) act(e.target, () => call('inv.verify', { id: i.inv_id, note: n2 }), 'Verified').then(reload); } }, 'Verify') : null,
+        fin && i.status === 'VERIFIED' ? h('button', { class: 'sm primary', onclick: () => { const x = { invoice_ref: '', invoice_date: today() }; modal('Record invoice raised', h('div', { class: 'grid' }, field({ k: 'invoice_ref', l: 'Invoice number (from the accounting system)', req: 1 }, x), field({ k: 'invoice_date', l: 'Invoice date', t: 'date', req: 1 }, x)),
+          [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, () => call('inv.issue', Object.assign({ id: i.inv_id }, x)), 'Invoice recorded').then(() => { c(); reload(); }) }]); } }, 'Record invoice') : null,
+        fin && (i.status === 'DRAFT' || i.status === 'VERIFIED') ? h('button', { class: 'sm ghost', onclick: async e => { const n2 = await ask('Void statement', 'Reason'); if (n2) act(e.target, () => call('inv.void', { id: i.inv_id, reason: n2 }), 'Voided – records released').then(reload); } }, 'Void') : null,
+        fin && i.status === 'ISSUED' ? h('button', { class: 'sm ghost', onclick: async e => { const n2 = await ask('Add remark', 'e.g. credit note CN/12 raised for paused-period record'); if (n2) act(e.target, () => call('inv.remark', { id: i.inv_id, text: n2 }), 'Remark added').then(reload); } }, 'Add remark') : null) }], list, null, 'No statements yet.')));
+}
+</script>

@@ -117,6 +117,11 @@ function onbView_(ctx, o, docs) {
     created_at: o.created_at, updated_at: o.updated_at, completed_at: o.completed_at, notes: hr ? o.notes : '', percent: c.percent, status: c.status, status_label: ONB_ST_LABEL[c.status], pending: c.pending };
   v.items = c.items.map(i => {
     const x = { key: i.key, label: i.label, type: i.type, owner: i.owner, mandatory: i.mandatory, final: !!i.final, status: i.status, detail: i.detail, at: i.at, by: hr ? i.by : '', note: hr ? i.note : '' };
+    if (!hr) { // HR notes, evidence, HRMS references and exception reasons stay internal
+      if (['manual', 'upload', 'ack'].indexOf(i.type) >= 0) x.detail = { DONE: i.type === 'ack' && i.by === ctx.email ? 'Acknowledged by you' : 'Done', SUBMITTED: 'Uploaded – waiting for HR verification', EXCEPTION: 'Exception approved by Admin', EXCEPTION_REQUESTED: 'Exception requested' }[i.status] || (i.type === 'upload' ? 'Upload needed' : i.type === 'ack' ? 'Acknowledgement needed' : 'With HR');
+      else if (i.type === 'doc') x.detail = i.status === 'DONE' ? 'Completed' : i.status === 'EXCEPTION' ? 'Exception approved by Admin' : i.doc_status ? (DOC_ST_LABEL[i.doc_status] || '') : 'Not started';
+      else if (i.status === 'EXCEPTION') x.detail = 'Exception approved by Admin';
+    }
     if (hr) { x.doc_id = i.doc_id; x.doc_type = i.doc_type; x.doc_status = i.doc_status; x.exception = i.exception; x.files = i.files; }
     else { x.files = (i.files || []).filter(f => f.by === ctx.email).map(f => ({ fileId: f.fileId, name: f.name, at: f.at })); }
     x.can = {
@@ -129,6 +134,7 @@ function onbView_(ctx, o, docs) {
     };
     return x;
   });
+  if (!hr) v.pending = v.pending.map(p => Object.assign({}, p, { owner_email: '', detail: (v.items.find(i => i.key === p.key) || {}).detail || '' }));
   v.can = { cancel: hr && c.status !== 'CANCELLED' && c.status.indexOf('COMPLETED') < 0, docs: hr, edit: hr && c.status !== 'CANCELLED' };
   if (hr) v.documents = (docs || readAll_('HR_Documents')).filter(d => d.onb_id === o.onb_id).map(docSummary_);
   return v;

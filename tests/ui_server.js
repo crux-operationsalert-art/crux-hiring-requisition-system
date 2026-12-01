@@ -28,6 +28,58 @@ const prof = { name: 'X', mobile: '9822012345', city: 'Pune', state: 'Maharashtr
 ['admin', 'hr', 'fin', 'dh', 'bm'].forEach(k => call(T[k], 'me.saveProfile', { profile: Object.assign({ user_type: ['admin', 'hr', 'fin'].indexOf(k) >= 0 ? 'CRUX_STAFF' : 'CRUX_BM' }, prof, { name: k.toUpperCase() + ' User' }) }));
 call(T.ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Sai Partner', mobile: '9876543210', city: 'Nagpur', state: 'Maharashtra', ba_firm: 'Sai Associates', designation: 'Proprietor', ba_location: 'Nagpur Unit 2', address: 'MG Road' } });
 
+/* ---- optional v2.0 demo data (node tests/ui_server.js 8765 --v2): realistic TEST records only, no live personal data ---- */
+if (process.argv.indexOf('--v2') > 0) {
+  const day = n => new Date(Date.now() + 330 * 60000 + n * 86400000).toISOString().slice(0, 10), TODAY = day(0);
+  set('DOC_SIGNATORY_NAME', 'R. Sharma (test)'); set('DOC_SIGNATORY_DESIGNATION', 'Head – Human Resources'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
+  call(A, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ops@cruxindia.co.in' } });
+  call(A, 'admin.userAdd', { email: 'approver@cruxindia.co.in', roles: ['DOC_APPROVER'], name: 'Priya Nair' }); login('appr', 'approver@cruxindia.co.in', 'Priya Nair');
+  call(T.appr, 'me.saveProfile', { profile: { user_type: 'CRUX_STAFF', name: 'Priya Nair', designation: 'Head – Operations', department: 'Operations' } });
+  call(T.ba, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Sai Partner', mobile: '9876543210', ba_firm: 'Sai Associates', ba_location: 'Nagpur Unit 2', designation: 'Proprietor', address: '12 MG Road, Nagpur 440001', gstin: '27ABCDE1234F1Z5' } });
+  fresh(); const ids = X.DB_ && ctx; // keep linter quiet
+  const clauses = call(A, 'clause.list'); clauses.slice(0, 18).forEach(c => call(A, 'clause.approve', { key: c.clause_key }));
+  call(A, 'tpl.list', { library: 'EMPLOYEE' }).concat(call(A, 'tpl.list', { library: 'BA' })).forEach(t => { try { call(A, 'tpl.approve', { id: t.tpl_id }); } catch (e) { } });
+  const draft = { track: 'COMPANY', request_type: 'New position', designation: 'Operations Executive', positions: 2, department: 'Operations', location: 'Pune', zone: 'West', employment_type: 'Permanent', work_arrangement: 'On-site',
+    target_join_date: day(30), priority: 'High', reason: 'Workload increase', justification: 'Case volumes up 40% since October', manpower_plan: 'Yes', jd_snapshot: { role_summary: 'Process verification cases', responsibilities: 'Process cases within TAT' }, sal_min: 20000, sal_max: 25000, checklist: { confirm: true }, reporting_to: 'Branch Manager' };
+  let r = call(T.bm, 'req.submit', { id: call(T.bm, 'req.saveDraft', { data: draft }).req_id }); call(T.dh, 'appr.dept', { id: r.req_id, decision: 'APPROVE' }); call(T.fin, 'appr.fin', { id: r.req_id, decision: 'APPROVE', data: {} });
+  call(T.hr, 'hr.update', { id: r.req_id, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, finance_verified: true } } });
+  call(T.hr, 'hr.update', { id: r.req_id, patch: { status: 'INTERVIEWS' } }); call(T.hr, 'hr.update', { id: r.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: 'Anil Kumar' } });
+  const onb = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: r.req_id, subject_email: 'anil.kumar@example.com' });
+  call(T.hr, 'doc.pack', { onb_id: onb.onb_id, doc_types: ['JD', 'KRA_KPI', 'OFFER_LETTER', 'APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'POLICY_ACK', 'CODE_OF_CONDUCT_ACK'] });
+  fresh(); const docs = X.readAll_ ? null : null;
+  const list = call(T.hr, 'doc.list', { filters: { onb_id: onb.onb_id } }), byType = t => list.find(d => d.doc_type === t).doc_id;
+  const terms = { 'emp.address': 'Flat 4, Baner Road, Pune 411045', 'terms.gross_monthly': 22000, 'terms.ctc_annual': 290000, 'terms.joining_date': day(15), 'terms.offer_valid_till': day(7), 'terms.probation_months': 6, 'terms.notice_days': 30,
+    'role.shift': '10 AM – 7 PM, Monday to Saturday', 'terms.review_period': 'FY 2026-27', 'comp.components': [['Basic', 11000], ['House rent allowance', 4400], ['Special allowance', 6600]] };
+  const jd = byType('JD'); call(T.hr, 'doc.save', { id: jd, p: { fields: { 'ai.jd': '## Role summary\nProcesses residence and office verification cases for bank and NBFC clients within agreed TAT.\n\n## Key responsibilities\n- Process assigned cases within TAT\n- Update case status in the system\n- Coordinate with field executives\n- Flag discrepancies to the team leader\n\n## Qualifications\nGraduate in any discipline\n\n## Skills\nMS Excel, attention to detail, communication' } } });
+  call(T.hr, 'doc.submit', { id: jd, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: jd, decision: 'APPROVE' }); call(T.hr, 'doc.issue', { id: jd }); call(T.hr, 'doc.hrms', { id: jd, date: TODAY, hrms_ref: 'HRMS-JD-201' }); call(T.hr, 'doc.verify', { id: jd, confirm: true });
+  const of = byType('OFFER_LETTER'); call(T.hr, 'doc.save', { id: of, p: { fields: terms } }); call(T.hr, 'doc.submit', { id: of, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: of, decision: 'APPROVE', comments: 'Approved as per budget' }); call(T.hr, 'doc.issue', { id: of });
+  call(T.hr, 'doc.sign', { id: of, s: { party: 'COMPANY', name: 'R. Sharma (test)', date: TODAY, place: 'Thane' } });
+  const kra = byType('KRA_KPI'); call(T.hr, 'doc.save', { id: kra, p: { fields: Object.assign({}, terms, { 'ai.kra_kpi': '| KRA | KPI (measurable) | Target / measure | Weightage % |\n| Case processing | Cases closed within TAT | 95% within 48 working hours | 40 |\n| Quality | Audit error rate | Below 2% | 30 |\n| Reporting | Daily MIS submitted on time | 100% of working days | 20 |\n| Learning | Process training completed | 2 modules per quarter | 10 |' }) } });
+  call(T.hr, 'doc.submit', { id: kra, reviewer: 'approver@cruxindia.co.in' });
+  call(T.hr, 'doc.save', { id: byType('APPOINTMENT_LETTER'), p: { fields: terms } }); call(T.hr, 'doc.save', { id: byType('COMP_ANNEXURE'), p: { fields: terms } });
+  call(T.hr, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', note: 'Accepted by email ' + TODAY });
+  // BA hiring charges
+  const assist = Object.assign({}, draft, { track: 'BA_ASSIST', department: 'Business Associates', location: 'Nagpur', positions: 1, sal_min: '', sal_max: '', justification: 'Need recruiters support for field staff',
+    ba_details: { ba_firm: 'Sai Associates', ba_code: 'BA-SAI', ba_contact_name: 'Sai Partner', ba_signatory_email: 'ba.partner@gmail.com', ba_location: 'Nagpur Unit 2', employer: 'Sai Associates', offer_by: 'BA / employing entity', payroll_by: 'BA / employing entity', support: ['Sourcing'], grade_slab: 'Slab A – Entry / Executive' } });
+  const tokenOf = id => S.mails.filter(x => x.subject.indexOf('[' + id + '] BA undertaking required') === 0).pop().body.match(/t=([a-f0-9]{64})/)[1];
+  const fill = (j, c) => { const q = call(T.ba, 'req.submit', { id: call(T.ba, 'req.saveDraft', { data: assist }).req_id }); call(T.dh, 'appr.dept', { id: q.req_id, decision: 'APPROVE' }); call(T.ba, 'und.accept', { t: tokenOf(q.req_id), name: 'Sai Partner' });
+    call(T.hr, 'hr.update', { id: q.req_id, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, ba_verified: true } } }); call(T.hr, 'hr.update', { id: q.req_id, patch: { status: 'INTERVIEWS' } });
+    call(T.hr, 'hr.update', { id: q.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: c } }); call(T.hr, 'hr.update', { id: q.req_id, patch: { status: 'FILLED', joining_date: j, candidate_name: c } }); return q.req_id; };
+  const b1 = fill(day(-12), 'Ravi Patil');
+  call(A, 'charge.save', { state: 'PAUSED', wef: day(-5), reason: 'Management decision: no hiring charges to BAs during the year-end drive', authorised_by: 'MD – email of 28-Nov-2026', retro_authorised: true });
+  fill(day(-2), 'Sunil More');
+  call(A, 'charge.save', { state: 'ACTIVE', wef: day(10), reason: 'Year-end drive ends; charges resume as per rate card', authorised_by: 'MD – email of 28-Nov-2026' });
+  fill(day(-11), 'Kiran Rao');
+  call(T.fin, 'inv.create', { ba: 'BA-SAI', period_from: day(-30), period_to: day(-10) });
+  const bon = call(T.hr, 'onb.create', { kind: 'BA', req_id: b1 });
+  call(T.ba, 'onb.upload', { id: bon.onb_id, key: 'BA_KYC', file: { name: 'GST_certificate.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4 test').toString('base64') } });
+  const fee = call(T.hr, 'doc.create', { doc_type: 'BA_COMMERCIAL_ANNEXURE', onb_id: bon.onb_id }); call(T.hr, 'doc.save', { id: fee.doc_id, p: { fields: { 'ba.code': 'BA-SAI', 'ba.commencement_date': day(1) } } });
+  call(T.hr, 'doc.submit', { id: fee.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: fee.doc_id, decision: 'APPROVE' }); call(T.hr, 'doc.issue', { id: fee.doc_id });
+  const agr = call(T.hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });
+  call(T.hr, 'doc.save', { id: agr.doc_id, p: { fields: { 'ba.territory': 'Nagpur and Wardha districts', 'ba.commencement_date': day(1), 'ba.term_months': 12,
+    'ai.scope': '## Services\n- Residence and office verification visits in the territory\n- Document collection and pickup\n- Tele-verification support during peak volumes\n\n## Deliverables\n- Verification reports in the Crux format within TAT\n- Daily MIS of cases handled\n\n## Out of scope\n- Any decision on loan approval' } } });
+  global.__DEMO = { onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: byType('APPOINTMENT_LETTER'), comp: byType('COMP_ANNEXURE'), agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
+}
 const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');
 const shim = `<script>window.google = { script: { run: (function () { function mk(ok, ko) { return { withSuccessHandler: f => mk(f, ko), withFailureHandler: f => mk(ok, f),
   api: (t, m, a) => fetch('/api', { method: 'POST', body: JSON.stringify({ t: t, m: m, a: a }) }).then(r => r.text()).then(s => ok && ok(s)).catch(e => ko && ko(e)) }; } return mk(); })() } };</script>`;
@@ -36,9 +88,10 @@ http.createServer((req, res) => {
   if (req.method === 'POST' && u.pathname === '/api') { let b = ''; req.on('data', c => b += c); req.on('end', () => { const p = JSON.parse(b); res.end(api(p.t, p.m, p.a)); }); return; }
   if (u.pathname === '/mails') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(S.mails)); }
   if (u.pathname === '/token') return res.end(T[u.searchParams.get('as')] || '');
+  if (u.pathname === '/demo') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify(global.__DEMO || {})); }
   const boot = JSON.stringify({ clientId: CID, appName: 'Crux', ready: true, page: u.searchParams.get('page') || '', id: u.searchParams.get('id') || '', t: u.searchParams.get('t') || '' });
   const tok = T[u.searchParams.get('as')] || '';
   let html = read('Index.html').replace("<?!= include('CSS'); ?>", read('CSS.html')).replace('<script src="https://accounts.google.com/gsi/client" async defer></script>', '')
-    .replace('<?!= boot ?>', boot).replace("<?!= include('JavaScript'); ?>", shim + `<script>try{sessionStorage.setItem('crux_tok', ${JSON.stringify(tok)})}catch(e){}</script>` + read('JavaScript.html'));
+    .replace('<?!= boot ?>', boot).replace("<?!= include('JavaScript'); ?>", shim + `<script>try{sessionStorage.setItem('crux_tok', ${JSON.stringify(tok)})}catch(e){}</script>` + read('JavaScript.html')).replace("<?!= include('JavaScriptHR'); ?>", read('JavaScriptHR.html'));
   res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(html);
 }).listen(Number(process.argv[2] || 8765), () => console.log('UI test server ready'));
