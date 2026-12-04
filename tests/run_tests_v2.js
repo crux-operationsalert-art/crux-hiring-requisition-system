@@ -388,6 +388,28 @@ ok('P15. BA → Crux creates a new recovery and resets the Finance confirmation'
 ok('P16. Branch / BA users never see the claim amount', call(ba, 'onb.list', {}).every(x => x.monthly_recovery === '' || x.monthly_recovery === undefined));
 ok('P17. Company-track onboarding is unaffected (payroll = company, Finance item not applicable)', (() => { const o = rows('Onboarding').find(x => x.kind === 'EMPLOYEE' && x.req_id === reqA); const v = call(hr, 'onb.get', { id: o.onb_id });
   return v.payroll === 'COMPANY' && v.items.find(i => i.key === 'FINANCE_CLAIM').status === 'NA' && v.items.find(i => i.key === 'OFFER_LETTER').status !== 'NA'; })());
+
+/* ---------- N-series: HR corrects the number of positions (04-Dec-2026) ---------- */
+const nReq = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: draft }).req_id }).req_id;
+ok('N1. Branch user cannot change positions; reason required', /permission/i.test(err(bm, 'hr.positions', { id: nReq, positions: 2, reason: 'need two' })) && /reason/.test(err(hr, 'hr.positions', { id: nReq, positions: 2 })));
+let nv = call(hr, 'hr.positions', { id: nReq, positions: 2, reason: 'Requirement is 2, sent as 1 by mistake' });
+ok('N2. Before approval HR changes 1 → 2 directly; cost recalculated; approver and requester emailed; audited', nv.positions == 2 && Number(rows('Requests').find(x => x.req_id === nReq).total_annual_cost) > 0 &&
+  S.mails.some(m => m.subject.indexOf('[' + nReq + '] Number of positions changed: 1 → 2') === 0 && /dh\.ops@/.test(m.to) && /branch\.pune@/.test(m.to)) && rows('Activity_Log').some(l => l.req_id === nReq && l.action === 'POSITIONS_CHANGED'));
+const costOne = Number(rows('Requests').find(x => x.req_id === reqPending).total_annual_cost), costTwo = Number(rows('Requests').find(x => x.req_id === nReq).total_annual_cost);
+ok('N3. Yearly cost doubles with the positions', costTwo === costOne * 2 || Math.abs(costTwo - 2 * costOne) < 2, costOne + ' / ' + costTwo);
+call(dh, 'appr.dept', { id: nReq, decision: 'APPROVE' });
+ok('N4. After approval an increase needs evidence of the approvers\' agreement', /already approved for 2/.test(err(hr, 'hr.positions', { id: nReq, positions: 3, reason: 'One more needed' })) &&
+  /confirmation/.test(err(hr, 'hr.positions', { id: nReq, positions: 3, reason: 'One more needed', channel: 'WhatsApp', note: 'Ops Head OK at 3 pm' })));
+nv = call(hr, 'hr.positions', { id: nReq, positions: 3, reason: 'One more needed', channel: 'WhatsApp', note: 'Ops Head OK on WhatsApp at 3 pm', confirm: true });
+ok('N5. Increase with evidence recorded in the thread; Finance (pending) emailed', nv.positions == 3 && nv.conversation.some(m => /2 → 3/.test(m.text) && /WhatsApp/.test(m.text)) && S.mails.some(m => /2 → 3/.test(m.subject) && /finance@/.test(m.to)));
+nv = call(hr, 'hr.positions', { id: nReq, positions: 2, reason: 'Back to two after review' });
+ok('N6. A decrease after approval needs no evidence', nv.positions == 2);
+const nBA = call(ba, 'req.submit', { id: call(ba, 'req.saveDraft', { data: Object.assign({}, baReqDraft, { positions: 1 }) }).req_id }).req_id; call(dhba, 'appr.dept', { id: nBA, decision: 'APPROVE' });
+const oldTok = tokenOf(nBA), oldUnd = rows('Requests').find(x => x.req_id === nBA).und_id;
+call(hr, 'hr.positions', { id: nBA, positions: 2, reason: 'BA needs two', channel: 'Email', note: 'BA head mail 4-Dec', confirm: true });
+ok('N8. Waiting for the BA: undertaking re-issued for the new number; old link no longer works', rows('BA_Undertakings').find(u => u.und_id === oldUnd).status === 'SUPERSEDED' && tokenOf(nBA) !== oldTok &&
+  /Positions: 2/.test(call(ba, 'und.view', { t: tokenOf(nBA) }).terms_text) && !!err(ba, 'und.accept', { t: oldTok, name: 'BA Partner' }));
+ok('N7. Closed requisitions cannot be changed', /closed/.test(err(hr, 'hr.positions', { id: reqP, positions: 5, reason: 'test closed requisition' })));
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });

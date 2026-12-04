@@ -183,6 +183,16 @@ with sync_playwright() as p:
     ok('Wizard offers "Business Associate requirement" and no fee option to a BA', 'Business Associate requirement' in text(page) and 'HR helps hire (fee)' not in text(page))
     shot(page, '32_ba_wizard_requirement')
 
+    # HR corrects the number of positions
+    open_as(page, 'hr', 'detail', {'id': DEMO['req']})
+    page.get_by_role('button', name=re.compile('Change number of positions')).click(); page.wait_for_timeout(700)
+    ok('HR can open "Change number of positions" with evidence fields for an approved request', 'Correct number of positions' in page.inner_text('.modal') and 'Only when INCREASING' in page.inner_text('.modal'))
+    shot(page, '33_change_positions', full=False)
+    page.locator('.modal input[type=number]').fill('3'); page.locator('.modal input').nth(1).fill('Requirement is 3, sent as 2 by mistake')
+    page.locator('.modal .opt', has_text='WhatsApp').click(); page.locator('.modal textarea').fill('Ops Head approved 3 on WhatsApp'); page.locator('.modal input[type=checkbox]').check()
+    page.locator('.modal button', has_text='Save').click(); idle(page); page.wait_for_timeout(800)
+    ok('Positions updated to 3 and recorded in the thread', '2 → 3' in text(page))
+
     # mobile
     mctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True)
     mp = mctx.new_page(); mp.on('pageerror', lambda e: errors.append('mobile: ' + str(e)))

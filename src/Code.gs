@@ -53,6 +53,7 @@ const API_ = {
   'appr.dept': { w: true, fn: (ctx, a) => deptDecide_(ctx, a.id, a.decision, a.comments) },
   'appr.fin': { w: true, fn: (ctx, a) => finDecide_(ctx, a.id, a.decision, a.data) },
   'appr.onBehalf': { w: true, fn: (ctx, a) => onBehalf_(ctx, a) },
+  'hr.positions': { w: true, fn: (ctx, a) => hrPositions_(ctx, a) },
   'appr.hrReturn': { w: true, fn: (ctx, a) => hrReturn_(ctx, a.id, a.comments) },
   'hr.update': { w: true, fn: (ctx, a) => hrUpdate_(ctx, a.id, a.patch || {}) },
   'conv.post': { w: true, fn: (ctx, a) => convPost_(ctx, a.id, a.text, !!a.internal) },

@@ -141,3 +141,67 @@ function onBehalf_(ctx, a) {
   return out;
 }
 
+
+/**
+ * HR / Admin corrects the number of positions on a submitted requisition (04-Dec-2026).
+ * - Before any approval (waiting for Department Head): changed directly; the approver sees the new number.
+ * - After an approval, a DECREASE is changed directly; an INCREASE needs evidence that the approvers agreed
+ *   (channel + note / screenshot + confirmation), like an approval recorded on behalf.
+ * - Waiting for the BA: the undertaking is re-issued for the new number.
+ * Never below positions already filled / onboarded. Everyone concerned is emailed; every change is audited.
+ */
+function hrPositions_(ctx, a) {
+  requireRole_(ctx, ['HR', 'ADMIN']);
+  a = a || {};
+  const id = str_(a.id, 40), n = num_(a.positions), reason = str_(a.reason, 500);
+  if (!(n >= 1 && n <= 500 && Math.floor(n) === n)) throw new Error('Enter the correct number of positions (1–500).');
+  if (reason.length < 5) throw new Error('Give the reason for the change (for example "Requirement is 2, sent as 1 by mistake").');
+  const r0 = findById_('Requests', id);
+  if (!r0) throw new Error('Requisition not found.');
+  if ([ST.DRAFT, ST.RETURNED].indexOf(r0.status) >= 0) throw new Error('This requisition is with the requester – they can change the number themselves before sending it.');
+  if (TERMINAL.indexOf(r0.status) >= 0) throw new Error('This requisition is closed (' + (ST_LABEL[r0.status] || r0.status) + '). Raise a new one or use Duplicate.');
+  const old = num_(r0.positions);
+  if (n === old) throw new Error('The requisition already has ' + n + ' position(s).');
+  const onb = readAll_('Onboarding').filter(o => o.req_id === id && o.kind === 'EMPLOYEE' && o.status !== 'CANCELLED').length;
+  const floor = Math.max(num_(r0.positions_filled), onb);
+  if (n < floor) throw new Error('Cannot go below ' + floor + ' – that many position(s) are already filled / onboarded.');
+  const approvedOnce = r0.status !== ST.PENDING_DEPT_HEAD && !(r0.status === ST.ON_HOLD && J_(r0.hr_checks, {}).hold_from === ST.PENDING_DEPT_HEAD);
+  let evidence = '', fileId = '';
+  if (n > old && approvedOnce) {
+    const channel = str_(a.channel, 40), note = str_(a.note, 1000);
+    if (ON_BEHALF_CHANNELS_.indexOf(channel) < 0) throw new Error('The requisition is already approved for ' + old + '. Choose how the approver(s) agreed to ' + n + ' (email, WhatsApp, phone…).');
+    if (!a.file && note.length < 5) throw new Error('Attach the approval screenshot / email, or write who agreed to ' + n + ' positions and when.');
+    if (!a.confirm) throw new Error('Tick the confirmation that the approver(s) agreed to the higher number.');
+    if (a.file) { const v = uploadAttachment_(ctx, id, a.file, 'Approval evidence (positions ' + old + ' → ' + n + ')'); const at = v.attachments || []; fileId = at.length ? at[at.length - 1].fileId : ''; }
+    evidence = 'Approvers agreed via ' + channel + (note ? ': ' + note : '') + (fileId ? ' (evidence attached)' : '');
+  }
+  let und = null;
+  const r = withLock_(() => {
+    const x = findById_('Requests', id);
+    if (num_(x.row_version) !== num_(r0.row_version)) throw new Error('Changed by someone else – reload and retry.');
+    const patch = Object.assign({ positions: n, updated_at: now_(), row_version: num_(x.row_version) + 1 }, calcCostFields_({ positions: n }, x));
+    // legacy fee receivable still only committed: follow the new number
+    readAll_('BA_Receivables').filter(v => v.req_id === id && !v.onb_id && v.status === 'COMMITTED').forEach(v => {
+      const amt = num_(v.unit_amount) * n, tax = Math.round(amt * num_(v.tax_pct) / 100);
+      writeRow_('BA_Receivables', v, { positions: n, amount: amt, tax_amount: tax, total: amt + tax, updated_at: now_(), notes: v.notes + ' | Positions ' + old + ' → ' + n });
+    });
+    let y = writeRow_('Requests', x, patch);
+    if (y.status === ST.PENDING_BA_UNDERTAKING) { // undertaking text carries the number – re-issue it
+      const u = y.und_id ? findById_('BA_Undertakings', y.und_id) : null;
+      if (u && u.status === 'PENDING') writeRow_('BA_Undertakings', u, { status: 'SUPERSEDED' });
+      und = createUndertaking_(ctx, y);
+      y = writeRow_('Requests', y, { und_id: und.und_id, und_status: 'PENDING' });
+    }
+    auditDiff_(ctx, 'POSITIONS_CHANGED', 'Requests', id, id, x, { positions: n }, ['positions']);
+    audit_(ctx, 'POSITIONS_CHANGED', 'Requests', id, id, 'reason', '', '', reason + (evidence ? ' | ' + evidence : ''));
+    const finNote = x.track === TRACKS.COMPANY && x.fin_decision === 'APPROVED' ? ' Note for Finance: the approved yearly budget (₹' + num_(x.fin_budget_annual).toLocaleString('en-IN') + ') was for ' + old + ' position(s).' : '';
+    convSystem_(ctx, y, 'Number of positions changed by ' + ctx.user.name + ': ' + old + ' → ' + n + '. Reason: ' + reason + '.' + (evidence ? ' ' + evidence + '.' : '') + finNote + (und ? ' BA undertaking re-issued for the new number.' : ''));
+    return y;
+  });
+  const extra = [];
+  if (r.track === TRACKS.COMPANY && (r.fin_decision || r.status === ST.PENDING_FINANCE)) extra.push(setting_('FINANCE_EMAILS'));
+  if (r.track !== TRACKS.COMPANY && !und) extra.push(J_(r.ba_details, {}).ba_signatory_email || '');
+  notify_('POSITIONS_CHANGED', refreshDocs_(r), { to: extra.join(','), oldPositions: old, newPositions: n, comments: reason + (evidence ? '\n' + evidence : '') });
+  if (und) { renderUndertakingDoc_(und.und_id); notify_('BA_UND_REQUIRED', r, { undLink: und.link, baEmail: und.ba_email }); }
+  return fullView_(ctx, findById_('Requests', id));
+}

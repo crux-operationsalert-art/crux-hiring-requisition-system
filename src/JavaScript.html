@@ -662,6 +662,24 @@ function actionPanels(r) {
   if (c.hr) out.push(hrPanel(r));
   return out;
 }
+/** HR / Admin corrects the number of positions; an increase after approval needs the approvers' agreement as evidence. */
+function positionsModal(r) {
+  const m = { positions: num(r.positions) + 1, reason: '', channel: 'WhatsApp', note: '', confirm: false }, approved = r.status !== 'PENDING_DEPT_HEAD';
+  const fi = h('input', { type: 'file', accept: 'image/*,.pdf', style: 'width:auto' }), body = h('div', {});
+  const draw = () => { body.innerHTML = ''; const up = approved;
+    body.append(h('div', { class: 'grid' }, field({ k: 'positions', l: 'Correct number of positions (now ' + r.positions + ')', t: 'number', req: 1 }, m),
+      field({ k: 'reason', l: 'Reason', req: 1, full: 1, ph: 'e.g. Requirement is 2, sent as 1 by mistake' }, m)),
+      up ? h('div', {}, h('div', { class: 'alert warn', style: 'margin:10px 0' }, 'Only when INCREASING: this requisition is already approved for ' + r.positions + ', so record how the approver(s) agreed to the higher number. Not needed for a decrease.'),
+        h('div', { class: 'grid' }, field({ k: 'channel', l: 'How did they agree?', t: 'opts', o: ['WhatsApp', 'Email', 'Phone call', 'In person', 'Signed form'], req: 1 }, m),
+          field({ k: 'note', l: 'Who agreed and when', t: 'textarea', full: 1, ph: 'e.g. Ops Head approved 2 positions on WhatsApp at 3:40 pm today' }, m)),
+        h('div', { class: 'row', style: 'margin:10px 0' }, h('label', { class: 'f', style: 'margin:0' }, 'Screenshot / evidence'), fi),
+        field({ k: 'confirm', l: '', t: 'bool', cb: 'I confirm the approver(s) agreed to the new number (increase only).' }, m)) :
+        h('div', { class: 'help' }, r.status === 'PENDING_DEPT_HEAD' ? 'Not approved yet – the Department Head will approve the corrected number.' : r.status === 'PENDING_BA_UNDERTAKING' ? 'The BA undertaking is re-issued for the new number.' : 'Requester, Department Head and HR are emailed about the change.')); };
+  draw();
+  modal('Change number of positions – ' + r.req_id, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => {
+    const file = fi.files[0] ? await fileToPayload(fi.files[0]) : null;
+    return call('hr.positions', Object.assign({ id: r.req_id, file: file }, m)); }, 'Positions updated').then(() => { c(); go('detail', { id: r.req_id }); }) }]);
+}
 /** HR records an approval received outside the tool (WhatsApp, email, phone…) with evidence; the approver is emailed. */
 function onBehalfPanel(r) {
   const who = { PENDING_DEPT_HEAD: 'Department Head', PENDING_FINANCE: 'Finance', PENDING_BA_UNDERTAKING: 'BA (undertaking)' }[r.status];
@@ -719,6 +737,7 @@ function hrPanel(r) {
     h('div', { class: 'grid', style: 'margin-top:10px' }, closed ? null : h('div', {}, h('label', { class: 'f' }, 'Move status to'), stSel), field({ k: 'comment', l: 'Status change note (required for hold / cancel / going back)', full: 1 }, p)),
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'primary', onclick: e => { const patch = Object.assign({}, p, { hr_checks: checks, row_version: r.row_version }); if (!patch.status) delete patch.status;
       act(e.target, () => call('hr.update', { id: r.req_id, patch: patch }), 'Saved').then(() => go('detail', { id: r.req_id })); } }, 'Save HR updates'),
+      !closed ? h('button', { onclick: () => positionsModal(r) }, 'Change number of positions (' + r.positions + ')') : null,
       pre ? h('button', { onclick: async e => { const why = await ask('Return to requester', 'What is missing / needs clarification?'); if (why) act(e.target, () => call('appr.hrReturn', { id: r.req_id, comments: why }), 'Returned').then(() => go('detail', { id: r.req_id })); } }, 'Return as incomplete') : null),
     rec.indexOf(r.status) >= 0 && !closed ? h('div', { class: gatesOk || r.status !== 'APPROVED' ? '' : 'locked' }, h('h3', {}, 'Record interview stage'), h('div', { class: 'grid' }, field({ k: 'stage', l: 'Stage', t: 'select', o: 'ASSESSMENT_STAGE' }, iv), field({ k: 'date', l: 'Date', t: 'date' }, iv),
       field({ k: 'candidates', l: 'Candidates', t: 'number' }, iv), field({ k: 'notes', l: 'Notes' }, iv)), h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => { if (!iv.stage) return toast('Choose a stage', true);
