@@ -242,3 +242,41 @@ function userInvite_(ctx, email, name, why) {
 }
 function inviteApi_(ctx, a) { requireRole_(ctx, ['ADMIN', 'HR']); return { state: userInvite_(ctx, a.email, a.name, a.why || 'a user of the hiring requisition system') }; }
 
+
+/**
+ * Merge duplicate user rows (same email). Keeps the row the person signs in with (latest login), merges roles and
+ * blank profile fields from the other rows, re-points their requisitions / approvals, then deletes the extra rows.
+ * Runs from setup() and from Administration → Users ("Merge duplicate users"). Safe to run any time.
+ */
+function usersDedupe_(ctx) {
+  ctx = ctx || { email: 'system', sub: '', user: { name: 'System' } };
+  return withLock_(() => {
+    const all = readAll_('Users'), groups = {};
+    all.forEach(u => { const e = String(u.email || '').trim().toLowerCase(); if (e) (groups[e] = groups[e] || []).push(u); });
+    const del = [], out = [];
+    Object.keys(groups).filter(e => groups[e].length > 1).forEach(e => {
+      const rows = groups[e].slice().sort((a, b) => (b.user_id ? 1 : 0) - (a.user_id ? 1 : 0) || String(b.last_login || '').localeCompare(String(a.last_login || '')) ||
+        (bool_(b.profile_complete) ? 1 : 0) - (bool_(a.profile_complete) ? 1 : 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+      const keep = rows[0], others = rows.slice(1), patch = {};
+      const roles = {}; rows.forEach(r => String(r.roles || '').split(/[,\s]+/).filter(Boolean).forEach(x => roles[x.toUpperCase()] = 1));
+      patch.roles = Object.keys(roles).join(',');
+      SCHEMA.Users.forEach(k => { if (['user_id', 'email', 'roles', 'status', 'notes', 'created_at', 'last_login'].indexOf(k) >= 0) return;
+        if (keep[k] === '' || keep[k] === undefined || keep[k] === null) { const src = others.find(o => o[k] !== '' && o[k] !== undefined && o[k] !== null); if (src) patch[k] = src[k]; } });
+      if (others.some(o => bool_(o.profile_complete))) patch.profile_complete = 'TRUE';
+      if (String(keep.status).toUpperCase() !== 'ACTIVE' && others.some(o => String(o.status).toUpperCase() === 'ACTIVE')) patch.status = 'ACTIVE';
+      patch.created_at = rows.map(r => r.created_at).filter(Boolean).sort()[0] || keep.created_at;
+      patch.notes = (keep.notes ? keep.notes + ' | ' : '') + 'Merged ' + others.length + ' duplicate row(s) on ' + today_();
+      writeRow_('Users', keep, patch);
+      const oldSubs = others.map(o => String(o.user_id || '')).filter(x => x && x !== String(keep.user_id));
+      if (oldSubs.length && keep.user_id) {
+        readAll_('Requests').filter(r => oldSubs.indexOf(String(r.requester_sub)) >= 0).forEach(r => writeRow_('Requests', r, { requester_sub: keep.user_id }));
+        readAll_('Approvals').filter(r => oldSubs.indexOf(String(r.approver_sub)) >= 0).forEach(r => writeRow_('Approvals', r, { approver_sub: keep.user_id }));
+      }
+      others.forEach(o => del.push(o._row));
+      audit_(ctx, 'USER_MERGED', 'Users', keep.user_id || e, '', 'rows', String(rows.length), '1', e + ' – roles ' + patch.roles);
+      out.push({ email: e, removed: others.length, roles: patch.roles });
+    });
+    if (del.length) deleteRows_('Users', del);
+    return out;
+  });
+}

@@ -5,7 +5,7 @@ const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
-vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_ };', ctx);
+vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_ };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client';
 const fresh = () => Object.assign(X.DB_, { cache: {}, ss: null, ssId: '', head: {}, pending: {}, dirty: {}, props: null, locked: false, actor: null });
 const api = (tok, m, a) => { fresh(); const out = X.api(tok, m, JSON.parse(JSON.stringify(a || {}))); fresh(); if (S.props.JOBS) { X.queueJobs_(); X.finish_(); } return out; };
@@ -91,6 +91,7 @@ if (process.argv.indexOf('--v2') > 0) {
   const agr = call(T.hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });
   call(T.hr, 'doc.save', { id: agr.doc_id, p: { fields: { 'ba.territory': 'Nagpur and Wardha districts', 'ba.commencement_date': day(1), 'ba.term_months': 12,
     'ai.scope': '## Services\n- Residence and office verification visits in the territory\n- Document collection and pickup\n- Tele-verification support during peak volumes\n\n## Deliverables\n- Verification reports in the Crux format within TAT\n- Daily MIS of cases handled\n\n## Out of scope\n- Any decision on loan approval' } } });
+  if (process.argv.indexOf('--dup') > 0) { X.withLock_(() => X.append_('Users', { user_id: '', email: 'Branch.Pune@cruxindia.co.in', name: 'Pune duplicate', roles: 'REQUESTER', status: 'ACTIVE', created_at: new Date().toISOString() })); X.finish_(); }
   global.__DEMO = { reqba: pq.req_id, onbcx: ocx.onb_id, onbba: oba.onb_id, onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: byType('APPOINTMENT_LETTER'), comp: byType('COMP_ANNEXURE'), agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
 }
 const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');

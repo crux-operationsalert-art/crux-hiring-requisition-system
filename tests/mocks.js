@@ -82,6 +82,7 @@ function wrapSheet(ssObj, name) {
     getRange: range, getLastRow: lastRow, getLastColumn: lastCol, getMaxRows: () => 1000, getMaxColumns: () => sd().maxCols,
     deleteColumns: (s, n) => { sd().maxCols -= n; }, setFrozenRows: () => sh,
     appendRow: row => { sd().data.splice(lastRow(), 0, row.map(store)); return sh; },
+    deleteRow: r => { sd().data.splice(r - 1, 1); return sh; },
     getDataRange: () => range(1, 1, Math.max(1, lastRow()), Math.max(1, lastCol())),
     protect: () => { const p = { setDescription: d => { p.d = d; return p; }, setWarningOnly: () => p, getDescription: () => p.d, remove: () => { sd().prot = sd().prot.filter(x => x !== p); } }; sd().prot.push(p); return p; },
     getProtections: () => sd().prot.slice()

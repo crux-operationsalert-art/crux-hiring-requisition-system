@@ -884,7 +884,11 @@ ADMIN.settings = async () => {
 };
 ADMIN.users = async () => {
   const us = await call('admin.users'), adm = has('ADMIN'), nu = { email: '', name: '', roles: [] };
-  return h('div', {}, adm ? h('div', { class: 'card' }, h('h2', {}, 'Pre-register a staff account'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Email', t: 'email' }, nu), field({ k: 'name', l: 'Name' }, nu), field({ k: 'roles', l: 'Roles', t: 'checks', o: [['HR', 'HR'], ['FINANCE', 'Finance'], ['ADMIN', 'Admin'], ['DOC_APPROVER', 'Document approver']] }, nu)),
+  const cnt = {}; us.forEach(u => { const e = String(u.email || '').toLowerCase(); cnt[e] = (cnt[e] || 0) + 1; });
+  const dups = Object.keys(cnt).filter(e => cnt[e] > 1);
+  return h('div', {}, dups.length ? h('div', { class: 'alert warn', style: 'margin-bottom:12px' }, h('b', {}, dups.length + ' email(s) appear more than once: '), dups.join(', ') + '. ',
+      adm ? h('button', { class: 'sm', style: 'margin-left:8px', onclick: e => act(e.target, () => call('admin.usersDedupe'), 'Duplicates merged').then(() => go('admin', { tab: 'users' })) }, 'Merge duplicate users') : 'Ask Admin to merge them.') : null,
+    adm ? h('div', { class: 'card' }, h('h2', {}, 'Pre-register a staff account'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Email', t: 'email' }, nu), field({ k: 'name', l: 'Name' }, nu), field({ k: 'roles', l: 'Roles', t: 'checks', o: [['HR', 'HR'], ['FINANCE', 'Finance'], ['ADMIN', 'Admin'], ['DOC_APPROVER', 'Document approver']] }, nu)),
     h('button', { class: 'primary sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.userAdd', nu), 'User added').then(() => go('admin', { tab: 'users' })) }, 'Add'), h('div', { class: 'help' }, 'HR/Finance/Admin roles are limited to STAFF_DOMAINS accounts. Finance emails listed in Settings get the role automatically.')) : null,
     table([{ l: 'User', f: u => [h('b', {}, u.name), h('div', { class: 'small muted' }, u.email), u.user_id ? null : h('span', { class: 'badge grey' }, 'not signed in yet')] },
       { l: 'Type / location', f: u => [u.user_type === 'BA_PARTNER' ? 'BA partner – ' + (u.ba_firm || '') : u.user_type === 'CRUX_BM' ? 'Crux – ' + (u.designation || '') : '—', h('div', { class: 'small muted' }, [u.location || u.ba_location, u.city, u.zone].filter(Boolean).join(', '))] },

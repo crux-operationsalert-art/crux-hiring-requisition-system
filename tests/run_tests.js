@@ -19,10 +19,10 @@ function drain() { fresh(); if (S.props.JOBS) { X.queueJobs_(); X.finish_(); } }
 function call(tok, m, a) { fresh(); const r = JSON.parse(X.api(tok, m, JSON.parse(JSON.stringify(a || {})))); drain(); if (!r.ok) { const e = new Error(r.error); e.api = true; throw e; } return r.data; }
 function callErr(tok, m, a) { try { call(tok, m, a); return null; } catch (e) { return e.message; } }
 const CID = 'test-client.apps.googleusercontent.com';
-let subN = 100;
+let subN = 100; const SUBS = {}; // a Google account keeps the same ID (sub) on every sign-in
 function login(email, name, hd) {
   const nonce = call('', 'auth.start').nonce;
-  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: String(++subN), email: email, name: name || email.split('@')[0], hd: hd, nonce: nonce };
+  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: SUBS[email.toLowerCase()] || (SUBS[email.toLowerCase()] = String(++subN)), email: email, name: name || email.split('@')[0], hd: hd, nonce: nonce };
   const tok = 'h.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.s';
   return call('', 'auth.signIn', { idToken: tok }).token;
 }

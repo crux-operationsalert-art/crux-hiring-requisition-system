@@ -193,6 +193,17 @@ with sync_playwright() as p:
     page.locator('.modal button', has_text='Save').click(); idle(page); page.wait_for_timeout(800)
     ok('Positions updated to 3 and recorded in the thread', '2 → 3' in text(page))
 
+    # duplicate users: warning + merge (server started with --dup)
+    open_as(page, 'admin', 'admin', {'tab': 'users'})
+    t = text(page)
+    if 'appear more than once' in t:
+        ok('Users tab warns about duplicate emails', 'branch.pune@cruxindia.co.in' in t)
+        shot(page, '34_duplicate_users', full=False)
+        page.get_by_role('button', name='Merge duplicate users').click(); idle(page); page.wait_for_timeout(900)
+        ok('Merge duplicate users removes the warning', 'appear more than once' not in text(page))
+    else:
+        ok('No duplicate users in demo data', True)
+
     # mobile
     mctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True)
     mp = mctx.new_page(); mp.on('pageerror', lambda e: errors.append('mobile: ' + str(e)))

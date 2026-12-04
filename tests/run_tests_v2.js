@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
   'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { api, setup, readAll_, DB_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
+  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state;
@@ -18,10 +18,10 @@ function drain() { fresh(); if (S.props.JOBS) { X.queueJobs_(); X.finish_(); } }
 function call(tok, m, a) { fresh(); const r = JSON.parse(X.api(tok, m, JSON.parse(JSON.stringify(a || {})))); drain(); if (!r.ok) { const e = new Error(r.error); throw e; } return r.data; }
 function err(tok, m, a) { try { call(tok, m, a); return ''; } catch (e) { return e.message; } }
 const rows = t => { fresh(); return X.readAll_(t); };
-const CID = 'test-client.apps.googleusercontent.com'; let subN = 100;
+const CID = 'test-client.apps.googleusercontent.com'; let subN = 100; const SUBS = {}; // a Google account keeps the same ID (sub) on every sign-in
 function login(email, name) {
   const nonce = call('', 'auth.start').nonce;
-  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: String(++subN), email: email, name: name || email, nonce: nonce };
+  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: SUBS[email.toLowerCase()] || (SUBS[email.toLowerCase()] = String(++subN)), email: email, name: name || email, nonce: nonce };
   return call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.s' }).token;
 }
 const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); return d.toISOString().slice(0, 10); };
@@ -410,6 +410,37 @@ call(hr, 'hr.positions', { id: nBA, positions: 2, reason: 'BA needs two', channe
 ok('N8. Waiting for the BA: undertaking re-issued for the new number; old link no longer works', rows('BA_Undertakings').find(u => u.und_id === oldUnd).status === 'SUPERSEDED' && tokenOf(nBA) !== oldTok &&
   /Positions: 2/.test(call(ba, 'und.view', { t: tokenOf(nBA) }).terms_text) && !!err(ba, 'und.accept', { t: oldTok, name: 'BA Partner' }));
 ok('N7. Closed requisitions cannot be changed', /closed/.test(err(hr, 'hr.positions', { id: reqP, positions: 5, reason: 'test closed requisition' })));
+
+/* ---------- D-series: duplicate users (04-Dec-2026) ---------- */
+{ // D1: an execution that waited for the lock must not see a copy of Users from before another execution's write
+  fresh(); X.readAll_('Users'); const stale = Object.assign({}, X.DB_, { cache: {} });
+  fresh(); X.withLock_(() => X.append_('Users', { user_id: '987654321', email: 'race@cruxindia.co.in', name: 'Race', roles: 'REQUESTER', status: 'ACTIVE', created_at: X.now_() })); X.finish_();
+  Object.assign(X.DB_, stale, { cache: {}, locked: false });
+  const seen = X.withLock_(() => X.readAll_('Users').some(u => u.email === 'race@cruxindia.co.in'));
+  ok('U1. Inside the lock the latest Users data is read (stale cached copy caused duplicate sign-up rows)', seen);
+}
+fresh(); X.withLock_(() => X.append_('Users', { user_id: 'OLD-ID-1', email: 'Dup.User@cruxindia.co.in', name: 'Dup User', roles: 'REQUESTER,HR', status: 'ACTIVE', created_at: X.now_() })); X.finish_();
+const dupTok = login('dup.user@cruxindia.co.in', 'Dup User');
+const dupRows = rows('Users').filter(u => String(u.email).toLowerCase() === 'dup.user@cruxindia.co.in');
+ok('U2. Sign-in with an email that already has a row re-links that row – no second row, roles kept', dupRows.length === 1 && dupRows[0].user_id === SUBS['dup.user@cruxindia.co.in'] && /HR/.test(dupRows[0].roles) &&
+  rows('Activity_Log').some(l => l.action === 'USER_REBOUND'));
+// existing duplicates in the sheet (as found on live): same email twice, roles on one row, requests on the other ID
+fresh(); X.withLock_(() => { X.append_('Users', { user_id: '555000111', email: 'twice@cruxindia.co.in', name: 'Twice', roles: 'REQUESTER', status: 'ACTIVE', profile_complete: 'TRUE', designation: 'Branch Manager', created_at: '2026-12-01T05:00:00Z', last_login: '2026-12-04T10:00:00Z' });
+  X.append_('Users', { user_id: '', email: 'TWICE@cruxindia.co.in', name: 'Twice', roles: 'REQUESTER,FINANCE', status: 'ACTIVE', mobile: '9800000000', created_at: '2026-11-30T05:00:00Z', notes: 'Invited' });
+  X.append_('Users', { user_id: '555000999', email: 'twice@cruxindia.co.in', name: 'Twice', roles: 'REQUESTER', status: 'ACTIVE', created_at: '2026-12-02T05:00:00Z', last_login: '2026-12-02T06:00:00Z' });
+  const r = X.readAll_('Requests')[0]; X.writeRow_('Requests', r, { requester_sub: '555000999' }); }); X.finish_();
+const reqMoved = rows('Requests')[0].req_id;
+ok('U3. Only Admin can merge duplicates', /permission/i.test(err(hr, 'admin.usersDedupe')));
+const dd = call(admin, 'admin.usersDedupe');
+const tw = rows('Users').filter(u => String(u.email).toLowerCase() === 'twice@cruxindia.co.in');
+ok('U4. Merge keeps one row (the one signed in last), unions roles, fills blanks, re-points requests', tw.length === 1 && tw[0].user_id === '555000111' && /FINANCE/.test(tw[0].roles) &&
+  String(tw[0].mobile) === '9800000000' && tw[0].designation === 'Branch Manager' && tw[0].created_at === '2026-11-30T05:00:00Z' && rows('Requests').find(r => r.req_id === reqMoved).requester_sub === '555000111' &&
+  dd.merged.some(m => m.email === 'twice@cruxindia.co.in' && m.removed === 2));
+ok('U5. Every email now appears once in Users; merge is audited and safe to re-run', (() => { const e = rows('Users').map(u => String(u.email).toLowerCase()); return e.length === new Set(e).size; })() &&
+  rows('Activity_Log').some(l => l.action === 'USER_MERGED') && call(admin, 'admin.usersDedupe').merged.length === 0);
+fresh(); X.withLock_(() => X.append_('Users', { user_id: '', email: 'hr@cruxindia.co.in', name: 'HR dup', roles: 'REQUESTER', status: 'ACTIVE', created_at: X.now_() })); X.finish_();
+fresh(); X.setup();
+ok('U6. setup() also merges duplicates', rows('Users').filter(u => String(u.email).toLowerCase() === 'hr@cruxindia.co.in').length === 1);
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });

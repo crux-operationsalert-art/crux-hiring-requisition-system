@@ -84,6 +84,7 @@ const API_ = {
   'admin.settingSave': { fn: (ctx, a) => settingSave_(ctx, a.key, a.value) },
   'admin.users': { fn: ctx => usersList_(ctx) },
   'admin.userUpdate': { fn: (ctx, a) => userUpdate_(ctx, a.key, a.patch || {}) },
+  'admin.usersDedupe': { w: true, fn: ctx => { requireRole_(ctx, ['ADMIN']); return { merged: usersDedupe_(ctx), users: usersList_(ctx) }; } },
   'admin.userAdd': { fn: (ctx, a) => userAdd_(ctx, a.email, a.roles, a.name) },
   'admin.lookups': { fn: ctx => lookupsAdmin_(ctx) },
   'admin.lookupSave': { fn: (ctx, a) => lookupSave_(ctx, a.row || {}, a.original) },
@@ -234,6 +235,7 @@ function setup() {
     seedDocLibrary_();
     const la = docLibraryAudit_(); if (la) log.push('HR document library audit ' + DOC_LIB_AUDIT_ID + ': approved ' + la.templates + ' templates and ' + la.clauses + ' clauses.');
     const bm = baModelMigrate_(); if (bm) log.push('BA payroll model ' + BA_MODEL_ID + ': ' + bm.checklist + ' checklist rows updated; undertaking wording ' + bm.undertaking + '.');
+    const dd = usersDedupe_(); if (dd.length) log.push('Duplicate users merged: ' + dd.map(x => x.email + ' (' + x.removed + ' extra)').join(', ') + '.');
     emails_(setting_('ADMIN_EMAILS')).forEach(e => {
       if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))
         append_('Users', { user_id: '', email: e, name: e, roles: 'REQUESTER,ADMIN', status: 'ACTIVE', profile_complete: 'FALSE', created_at: now_(), notes: 'Bootstrap admin (setup)' });

@@ -78,7 +78,8 @@ function cachePut_(name, pack) {
 function readAll_(name) {
   if (DB_.pending[name] && DB_.pending[name].length) flushPending_();
   if (DB_.cache[name]) return DB_.cache[name];
-  let pack = cacheGet_(name);
+  // Inside the write lock always read the sheet itself: a cached copy can be one write behind (caused duplicate users).
+  let pack = DB_.locked ? null : cacheGet_(name);
   if (!pack) { pack = readSheet_(name); cachePut_(name, pack); }
   if (pack.h && pack.h.length) DB_.head[name] = pack.h;
   return (DB_.cache[name] = pack.rows);
@@ -163,6 +164,13 @@ function findBy_(name, field, value) {
 function findById_(name, id) { return findBy_(name, KEYS[name], id); }
 
 /** Patch a row object in place (must come from readAll_ so it carries _row). */
+/** Delete whole rows (by their _row numbers) – used only by the duplicate-user merge. */
+function deleteRows_(name, rowNums) {
+  const sh = sheet_(name);
+  rowNums.slice().sort((a, b) => b - a).forEach(r => sh.deleteRow(r));
+  invalidate_(name);
+}
+
 function writeRow_(name, rowObj, patch) {
   const head = headers_(name);
   const merged = Object.assign({}, rowObj, patch);
@@ -189,6 +197,7 @@ function withLock_(fn) {
   if (!lock.tryLock(25000)) throw new Error('System busy – please retry in a few seconds.');
   DB_.locked = true;
   DB_.cache = {}; // always read fresh data once we hold the lock
+  DB_.props = null; // and fresh data versions – another execution may have written while we waited
   try { return fn(); } finally {
     try { Object.keys(DB_.pending).forEach(n => { const rows = DB_.pending[n]; DB_.pending[n] = []; if (rows.length) writeRows_(n, rows); }); commit_(); }
     finally { DB_.locked = false; lock.releaseLock(); }

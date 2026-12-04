@@ -65,10 +65,11 @@ function authSignIn_(idToken) {
   let user = withLock_(() => {
     let u = findBy_('Users', 'user_id', c.sub);
     if (!u) {
-      const pre = readAll_('Users').find(x => !x.user_id && String(x.email).toLowerCase() === c.email);
-      if (pre) {
-        u = writeRow_('Users', pre, { user_id: c.sub, name: pre.name || c.name, picture: c.picture, last_login: now_() });
-        audit_({ email: c.email, sub: c.sub }, 'USER_BOUND', 'Users', c.sub, '', 'user_id', '', c.sub, 'Pre-registered account bound on first sign-in');
+      const same = readAll_('Users').filter(x => String(x.email).trim().toLowerCase() === c.email);
+      const pre = same.find(x => !x.user_id) || same[0];
+      if (pre) { // one row per email: bind an invited / pre-registered row, or re-bind a row whose stored ID no longer matches
+        u = writeRow_('Users', pre, { user_id: c.sub, email: c.email, name: pre.name || c.name, picture: c.picture, last_login: now_() });
+        audit_({ email: c.email, sub: c.sub }, pre.user_id ? 'USER_REBOUND' : 'USER_BOUND', 'Users', c.sub, '', 'user_id', pre.user_id || '', c.sub, pre.user_id ? 'Existing account re-linked to this Google sign-in (no duplicate created)' : 'Pre-registered account bound on first sign-in');
       } else {
         u = append_('Users', {
           user_id: c.sub, email: c.email, name: c.name, picture: c.picture, user_type: '', roles: 'REQUESTER',
