@@ -129,6 +129,7 @@ function lookupsPublic_(ctx) {
   g.AI = settingBool_('AI_ENABLED') && !!props_().getProperty('GEMINI_API_KEY');
   g.STAT = { basic: num_(setting_('STAT_BASIC_PCT', 50)), pf: num_(setting_('STAT_PF_PCT', 12)), pfCap: num_(setting_('STAT_PF_WAGE_CAP', 15000)),
     esic: num_(setting_('STAT_ESIC_PCT', 3.25)), esicLimit: num_(setting_('STAT_ESIC_LIMIT', 21000)), gratuity: num_(setting_('STAT_GRATUITY_PCT', 4.81)) };
+  g.BA_FEE = settingBool_('BA_HIRING_FEE_ENABLED');
   try { const cs = chargeStateOn_(today_()); g.CHARGE = { state: cs.state, since: cs.entry ? String(cs.entry.wef).slice(0, 10) : '' }; } catch (e) { g.CHARGE = { state: 'ACTIVE' }; }
   return g;
 }

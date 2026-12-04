@@ -4,7 +4,12 @@
  *            → ADJUSTED (fee fully adjusted against BA claim) / CLOSED (recovery ended);  CANCELLED / WAIVED.
  * Moves automatically with the requisition (transition_ → recvOnStatus_).
  */
+function baFeeOn_() { return settingBool_('BA_HIRING_FEE_ENABLED'); }
 function recvCreate_(ctx, r, u) {
+  // BA requirement (BA_DEPLOY): salary recovery depends on the payroll chosen at onboarding – created per person there (recvForOnb_).
+  if (r.track === TRACKS.BA_DEPLOY) return null;
+  // Hiring-assistance fee only while BA hiring fees are switched on (Settings → BA_HIRING_FEE_ENABLED).
+  if (r.track === TRACKS.BA_ASSIST && !baFeeOn_()) return null;
   const ba = J_(r.ba_details, {}), pos = Math.max(1, num_(r.positions)), assist = r.track === TRACKS.BA_ASSIST;
   const unit = assist ? num_(u.fee) : num_(ba.monthly_recovery), tax = assist ? num_(u.tax_pct) : 0;
   const amount = unit * pos, taxAmt = Math.round(amount * tax / 100);
@@ -22,12 +27,32 @@ function recvMail_(rec) {
   return { baFirm: rec.ba_firm, recTotal: num_(rec.total).toLocaleString('en-IN') + (rec.type === 'SALARY_RECOVERY' ? '/month' : ''), recBasis: rec.notes, recStatus: String(rec.status).toLowerCase() };
 }
 
+/** Salary recovery for one BA hire on Crux payroll (called inside the onboarding lock). */
+function recvForOnb_(ctx, o, req, amount, claimRef) {
+  const ba = J_(req.ba_details, {}), unit = num_(amount), filled = req.status === ST.FILLED;
+  const rec = { rec_id: uid_('R'), req_id: req.req_id, und_id: req.und_id || '', onb_id: o.onb_id, type: 'SALARY_RECOVERY', frequency: ba.claim_frequency || 'Monthly',
+    ba_firm: ba.ba_firm || o.ba_firm, ba_code: ba.ba_code || o.ba_code, ba_email: ba.ba_signatory_email || '', positions: 1, unit_amount: unit, tax_pct: 0, amount: unit, tax_amount: 0,
+    total: unit, status: filled ? 'RECOVERING' : 'COMMITTED', due_from: filled ? String(req.joining_date || today_()).slice(0, 10) : '', adjusted_total: 0, adjustments: [], created_at: now_(), updated_at: now_(),
+    notes: 'Crux payroll – ' + o.subject_name + ': deduct ₹' + unit.toLocaleString('en-IN') + '/month from BA claims' + (claimRef ? ' (claim ref ' + claimRef + ')' : '') + ' from joining; onboarding ' + o.onb_id };
+  append_('BA_Receivables', rec);
+  audit_(ctx, 'RECEIVABLE_CREATED', 'BA_Receivables', rec.rec_id, req.req_id, 'total', '', rec.total, rec.notes);
+  return rec;
+}
+function recvCancelForOnb_(ctx, o, why) {
+  const x = o.rec_id ? findById_('BA_Receivables', o.rec_id) : null;
+  if (!x || ['CANCELLED', 'CLOSED', 'WAIVED'].indexOf(x.status) >= 0) return null;
+  if (num_(x.adjusted_total)) throw new Error('Finance has already adjusted ₹' + num_(x.adjusted_total).toLocaleString('en-IN') + ' in BA claims for this person – ask Finance to close the recovery first.');
+  writeRow_('BA_Receivables', x, { status: 'CANCELLED', notes: x.notes + ' | Cancelled: ' + why, updated_at: now_() });
+  audit_(ctx, 'RECEIVABLE_STATUS', 'BA_Receivables', x.rec_id, x.req_id, 'status', x.status, 'CANCELLED', why);
+  return x;
+}
+
 /** Cascade from requisition status changes (called inside the lock by transition_). Emails are queued on the row object. */
 function recvOnStatus_(ctx, r, to) {
   readAll_('BA_Receivables').filter(x => x.req_id === r.req_id).forEach(x => {
     let patch = null;
     if (to === ST.FILLED && x.status === 'COMMITTED') {
-      const filled = Math.max(1, num_(r.positions_filled) || num_(r.positions)), amount = num_(x.unit_amount) * filled, taxAmt = Math.round(amount * num_(x.tax_pct) / 100);
+      const filled = x.onb_id ? 1 : Math.max(1, num_(r.positions_filled) || num_(r.positions)), amount = num_(x.unit_amount) * filled, taxAmt = Math.round(amount * num_(x.tax_pct) / 100);
       patch = { status: x.type === 'HIRING_FEE' ? 'DUE' : 'RECOVERING', positions: filled, amount: amount, tax_amount: taxAmt, total: amount + taxAmt, due_from: String(r.joining_date || today_()).slice(0, 10) };
       if (x.type === 'HIRING_FEE') {
         const cs = chargeStateOn_(patch.due_from);

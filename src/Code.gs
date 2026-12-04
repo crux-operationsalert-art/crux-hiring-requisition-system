@@ -141,6 +141,7 @@ const API_ = {
   'onb.stats': { fn: ctx => onbStats_(ctx) },
   'onb.download': { fn: (ctx, a) => onbDownload_(ctx, a.id, a.fileId) },
   'onb.create': { w: true, fn: (ctx, a) => onbCreate_(ctx, a) },
+  'onb.payroll': { w: true, fn: (ctx, a) => onbSetPayroll_(ctx, a.id, a) },
   'onb.cancel': { w: true, fn: (ctx, a) => onbCancel_(ctx, a.id, a.reason) },
   'onb.tick': { w: true, fn: (ctx, a) => onbTick_(ctx, a.id, a.key, a) },
   'onb.untick': { w: true, fn: (ctx, a) => onbUntick_(ctx, a.id, a.key, a.reason) },
@@ -231,6 +232,7 @@ function setup() {
     upgradeSeeds_();
     seedDocLibrary_();
     const la = docLibraryAudit_(); if (la) log.push('HR document library audit ' + DOC_LIB_AUDIT_ID + ': approved ' + la.templates + ' templates and ' + la.clauses + ' clauses.');
+    const bm = baModelMigrate_(); if (bm) log.push('BA payroll model ' + BA_MODEL_ID + ': ' + bm.checklist + ' checklist rows updated; undertaking wording ' + bm.undertaking + '.');
     emails_(setting_('ADMIN_EMAILS')).forEach(e => {
       if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))
         append_('Users', { user_id: '', email: e, name: e, roles: 'REQUESTER,ADMIN', status: 'ACTIVE', profile_complete: 'FALSE', created_at: now_(), notes: 'Bootstrap admin (setup)' });

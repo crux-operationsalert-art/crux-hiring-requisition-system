@@ -44,6 +44,8 @@ ok('Typo-domain HR address cannot hold HR role', /not in STAFF_DOMAINS/.test(cal
 set(admin, 'HR_EMAIL_CONFIRMED', 'FALSE');
 ok('Email cannot be enabled while HR address unconfirmed', /Confirm the HR email/.test(callErr(admin, 'admin.settingSave', { key: 'EMAIL_ENABLED', value: 'TRUE' }) || ''));
 set(admin, 'HR_EMAIL_CONFIRMED', 'TRUE'); set(admin, 'EMAIL_ENABLED', 'TRUE');
+ok('BA hiring fee is OFF by default (current policy: BAs are not charged for hiring)', X.settings_().BA_HIRING_FEE_ENABLED === 'FALSE');
+set(admin, 'BA_HIRING_FEE_ENABLED', 'TRUE'); // legacy fee model still covered below; the payroll model is tested in run_tests_v2 (P-series)
 set(admin, 'FINANCE_EMAILS', 'finance@cruxindia.co.in');
 call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Operations', parent: '*', label: 'dh.ops@cruxindia.co.in', extra: 'alt.ops@cruxindia.co.in' } });
 call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ba@cruxindia.co.in' } });
@@ -215,10 +217,9 @@ ok('L16. Finance cannot adjust without claim ref', /claim reference/.test(callEr
 call(fin, 'recv.update', { id: rec.rec_id, p: { action: 'ADJUST', amount: 35400, claim_ref: 'BA-CLM-2026-12', period: 'Dec-2026' } });
 rec = call(fin, 'recv.list', {}).find(x => x.req_id === assistId);
 ok('L17. Adjustment recorded → ADJUSTED; HR/requester emailed; thread updated', rec.status === 'ADJUSTED' && S.mails.some(m => /receivable adjusted/.test(m.subject)) && call(ba, 'req.get', { id: assistId }).conversation.some(m => /BA-CLM-2026-12/.test(m.text)));
-const dRec = rows('BA_Receivables').find(r => r.req_id === deployId);
-ok('L18. BA deployment creates monthly salary-recovery receivable', dRec && dRec.type === 'SALARY_RECOVERY' && dRec.frequency === 'Monthly');
+ok('L18. BA requirement: no claim deduction at undertaking – payroll and deduction are set per person at onboarding', !rows('BA_Receivables').some(r => r.req_id === deployId));
 call(hr, 'hr.update', { id: deployId, patch: { status: 'CANCELLED', comment: 'BA withdrew' } });
-ok('L19. Cancelling requisition cancels its open receivable (linked lifecycle)', rows('BA_Receivables').find(r => r.req_id === deployId).status === 'CANCELLED');
+ok('L19. Cancelling a requisition cancels its open receivable (linked lifecycle)', rows('BA_Receivables').filter(r => r.req_id === deployId).every(r => r.status === 'CANCELLED') && call(hr, 'req.get', { id: deployId }).status === 'CANCELLED');
 ok('L20. Every status change is in Stage_Log with matching outcome', (() => { const st = rows('Stage_Log').filter(s => s.req_id === assistId); return st.filter(s => !s.exited_at).length === 0 && st.length >= 8; })());
 
 // 23 failed email

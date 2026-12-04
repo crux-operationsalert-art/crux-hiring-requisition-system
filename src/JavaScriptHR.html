@@ -6,7 +6,9 @@ const DOCST = { DRAFT: 'Draft', SUBMITTED: 'Submitted for review', CHANGES_REQUE
 const ONBST = { NOT_STARTED: 'Not started', IN_PROGRESS: 'In progress', COMPLETED: 'Completed', COMPLETED_WITH_EXCEPTIONS: 'Completed (with approved exceptions)', CANCELLED: 'Cancelled' };
 const ITEMST = { DONE: 'Done', PENDING: 'Pending', IN_PROGRESS: 'In progress', SUBMITTED: 'Uploaded – to verify', EXCEPTION: 'Exception approved', EXCEPTION_REQUESTED: 'Exception requested', NA: 'Not applicable' };
 const PARTY = { COMPANY: 'Company (authorised signatory)', EMPLOYEE: 'Employee', CANDIDATE: 'Candidate', BA: 'Business Associate' };
-const OWNER = { HR: 'HR', BRANCH: 'Branch', BA: 'Business Associate', ADMIN: 'Admin' };
+const OWNER = { HR: 'HR', BRANCH: 'Branch', BA: 'Business Associate', ADMIN: 'Admin', FINANCE: 'Finance' };
+const hkv = (...a) => h('div', { class: 'kv', style: 'margin-bottom:10px' }, a.reduce((o, x, i) => o.concat([h('div', {}, String(x === '' || x == null ? '—' : x))]), []));
+const PAYROLL_OPTS = [['CRUX', 'Crux payroll – salary adjusted / deducted in BA claims (Finance confirms)'], ['BA', 'Paid directly by the BA – nothing adjusted in claims (Finance not involved)']];
 const isBAUser = () => S.me && S.me.user_type === 'BA_PARTNER';
 const docApprover = () => has('ADMIN') || has('DOC_APPROVER');
 function sBadge(st, label) {
@@ -30,9 +32,10 @@ function hrNavItems() {
   if (docApprover() && !staff()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);
   if (staff() && docApprover()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);
   if (staff() || (S.me && (S.me.user_type === 'CRUX_BM' || isBAUser()))) out.push(['onb', staff() ? 'Onboarding' : 'Onboarding status', 'users', q.onb || 0]);
+  else if (has('FINANCE')) out.push(['onb', 'BA claim deductions', 'users', q.onb || 0]);
   if (isBAUser()) out.push(['mydocs', 'My documents', 'book']);
-  if (has('ADMIN') || has('FINANCE') || has('HR')) out.push(['charges', 'BA charge control', 'shield']);
-  if (has('ADMIN') || has('FINANCE') || has('HR')) out.push(['accounts', 'MIS & Accounts', 'rupee']);
+  if (S.L.BA_FEE && (has('ADMIN') || has('FINANCE') || has('HR'))) out.push(['charges', 'BA charge control', 'shield']);
+  if (S.L.BA_FEE && (has('ADMIN') || has('FINANCE') || has('HR'))) out.push(['accounts', 'MIS & Accounts', 'rupee']);
   return out;
 }
 async function hrOpsDash() {
@@ -49,7 +52,7 @@ async function hrOpsDash() {
   }
   if (os) {
     if (staff()) { cards.push(['Onboarding incomplete', os.incomplete, () => go('onb', { filters: { status: 'INCOMPLETE' } })]); if (os.exceptions && has('ADMIN')) todo.push({ ic: 'alert', t: os.exceptions + ' onboarding exception(s) need Admin decision', s: 'Approve or reject with a comment', b: [['Open', 'primary', () => go('onb', { filters: { status: 'INCOMPLETE' } })]] }); }
-    else if (os.my_actions) todo.push({ ic: 'users', t: os.my_actions + ' onboarding item(s) waiting for you', s: 'Upload or acknowledge the requested documents', b: [['Open', 'primary', () => go('onb')]] });
+    else if (os.my_actions) todo.push({ ic: 'users', t: os.my_actions + ' onboarding item(s) waiting for you', s: has('FINANCE') ? 'Confirm the salary deduction in BA claims for hires on Crux payroll' : 'Upload or acknowledge the requested documents', b: [['Open', 'primary', () => go('onb', has('FINANCE') ? { filters: { owner: 'FINANCE', status: 'INCOMPLETE' } } : {})]] });
   }
   const node = cards.length ? h('div', { class: 'card' }, h('h2', {}, 'HR operations'), h('div', { class: 'stats' }, cards.map(c => h('div', { class: 'stat', onclick: c[2] }, h('div', {}, h('b', {}, c[1]), h('span', {}, c[0])))))) : null;
   return { todo: todo, node: node };
@@ -67,7 +70,7 @@ function hrReqHook(r) {
       { l: 'HRMS Onboarding Status', f: o => [sBadge(o.status, o.status_label), bar(o.percent)] }, { l: 'Pending', f: o => h('span', { class: 'small' }, o.pending.slice(0, 3).map(p => p.label + ' (' + OWNER[p.owner] + ')').join(', ') + (o.pending.length > 3 ? '…' : '')) }],
       list, o => go('onbDetail', { id: o.onb_id })) : h('div', { class: 'muted small' }, staff() ? 'No onboarding started yet.' : 'HR has not started onboarding yet.'));
     if (staff()) box.appendChild(h('div', { class: 'row', style: 'margin-top:10px' },
-      r.track !== 'BA_ASSIST' ? h('button', { class: 'sm primary', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: r.req_id, subject_name: r.candidate_name || '', employment_type: r.employment_type }) }, '+ Start employee onboarding') : null,
+      h('button', { class: 'sm primary', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: r.req_id, subject_name: r.candidate_name || '', employment_type: r.employment_type }) }, r.track === 'COMPANY' ? '+ Start employee onboarding' : '+ Start onboarding for selected person'),
       r.track !== 'COMPANY' ? h('button', { class: 'sm', onclick: () => onbStartModal({ kind: 'BA', req_id: r.req_id, subject_email: (r.ba_details || {}).ba_signatory_email || '', ba_firm: (r.ba_details || {}).ba_firm || '' }) }, '+ Start BA onboarding') : null));
   }).catch(e => { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert bad' }, e.message)); });
   return box;
@@ -269,14 +272,20 @@ async function onbStartModal(pre) {
   const m = Object.assign({ kind: 'EMPLOYEE', req_id: '', subject_name: '', subject_email: '', subject_ref: '', employment_type: 'Permanent', ba_firm: '', ba_code: '', location: '' }, pre);
   const reqs = await call('req.list', { filters: { status: 'OPEN' } }).catch(() => []);
   const okReq = reqs.filter(r => ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(r.status) >= 0);
-  const body = h('div', {}), draw = () => {
+  const body = h('div', {});
+  const baReqSel = () => { const r = reqs.find(x => x.req_id === m.req_id); return m.kind === 'EMPLOYEE' && !!r && r.track !== 'COMPANY'; };
+  const draw = () => {
     body.innerHTML = '';
-    const rq = okReq.filter(r => m.kind === 'BA' ? r.track !== 'COMPANY' : r.track !== 'BA_ASSIST').map(r => [r.req_id, r.req_id + ' – ' + r.designation + ' · ' + r.location + ' (' + r.status_label + ')']);
+    if (baReqSel() && !m.monthly_recovery) { const r = reqs.find(x => x.req_id === m.req_id) || {}; const g = num(r.sal_max); if (g) m.monthly_recovery = g + statM(g); }
+    const rq = okReq.filter(r => m.kind === 'BA' ? r.track !== 'COMPANY' : true).map(r => [r.req_id, r.req_id + ' – ' + r.designation + ' · ' + r.location + ' (' + r.status_label + ')']);
     if (m.req_id && !rq.some(x => x[0] === m.req_id)) rq.unshift([m.req_id, m.req_id]);
     body.appendChild(field({ k: 'kind', l: 'Onboarding for', t: 'opts', o: [['EMPLOYEE', 'Crux employee (company or BA-deployed staff)'], ['BA', 'Business Associate (partner firm)']] }, m, () => draw()));
-    body.appendChild(h('div', { class: 'grid' }, field({ k: 'req_id', l: 'Requisition', t: 'select', o: rq, req: m.kind === 'EMPLOYEE' }, m),
+    body.appendChild(h('div', { class: 'grid' }, field({ k: 'req_id', l: 'Requisition', t: 'select', o: rq, req: m.kind === 'EMPLOYEE' }, m, () => draw()),
       m.kind === 'EMPLOYEE' ? [field({ k: 'subject_name', l: 'Selected candidate – full name', req: 1 }, m), field({ k: 'subject_email', l: 'Candidate email (optional)', t: 'email' }, m), field({ k: 'subject_ref', l: 'Employee code (if known)' }, m),
-        field({ k: 'employment_type', l: 'Employment type', t: 'select', o: 'EMPLOYMENT_TYPE' }, m)]
+        field({ k: 'employment_type', l: 'Employment type', t: 'select', o: 'EMPLOYMENT_TYPE' }, m)].concat(baReqSel() ? [
+          field({ k: 'payroll', l: 'Payroll for this Business Associate hire', t: 'opts', o: PAYROLL_OPTS, req: 1, full: 1 }, m, () => draw()),
+          m.payroll === 'CRUX' ? [field({ k: 'monthly_recovery', l: 'Monthly amount to adjust / deduct from BA claims (₹)', t: 'number', req: 1, help: 'Salary + employer PF / ESIC / gratuity. Finance is emailed to confirm the deduction.' }, m),
+            field({ k: 'claim_ref', l: 'Claim reference / project code (optional)' }, m)] : m.payroll === 'BA' ? h('div', { class: 'alert info full' }, 'The BA pays this person directly. Nothing is adjusted in claims and Finance is not notified. Crux offer, appointment and compensation letters and the HRMS upload are not required.') : null] : [])
         : [field({ k: 'subject_email', l: 'BA email (their sign-in account)', t: 'email', req: 1 }, m), field({ k: 'ba_firm', l: 'BA firm name', req: 1 }, m), field({ k: 'ba_code', l: 'BA code' }, m), field({ k: 'location', l: 'BA location', o: 'LOCATION' }, m)]));
     body.appendChild(h('div', { class: 'help' }, m.kind === 'EMPLOYEE' ? 'The checklist covers JD, KRA/KPI, offer, appointment, compensation, policy and code-of-conduct acknowledgements, joining documents, HRMS upload and HR verification.' : 'The checklist covers BA details, commercial terms, agreement, scope, SLA, undertakings, KYC, SOP acknowledgement, verification and Admin final approval.'));
   };
@@ -288,8 +297,8 @@ VIEWS.onbDetail = async p => {
   const itemActions = it => {
     const b = [];
     if (it.can.tick) b.push(h('button', { class: 'sm ok', onclick: async e => {
-      const lbl = it.key === 'HRMS_INFO' ? 'HRMS employee ID / reference' : it.type === 'upload' ? 'Verification note (e.g. checked originals)' : it.type === 'ack' ? 'How was it acknowledged? (e.g. signed copy dated …)' : 'Note / evidence';
-      const n = await ask('Mark done – ' + it.label, lbl, { input: true, required: it.key === 'HRMS_INFO' || it.type !== 'manual' }); if (n !== null) act(e.target, () => call('onb.tick', { id: o.onb_id, key: it.key, note: n }), 'Updated').then(reload); } }, it.type === 'upload' ? 'Verify' : 'Mark done'));
+      const lbl = it.key === 'HRMS_INFO' ? 'HRMS employee ID / reference' : it.owner === 'FINANCE' ? 'How is the deduction set up? (claim / month it starts from)' : it.type === 'upload' ? 'Verification note (e.g. checked originals)' : it.type === 'ack' ? 'How was it acknowledged? (e.g. signed copy dated …)' : 'Note / evidence';
+      const n = await ask('Mark done – ' + it.label, lbl, { input: true, required: it.key === 'HRMS_INFO' || it.owner === 'FINANCE' || it.type !== 'manual' }); if (n !== null) act(e.target, () => call('onb.tick', { id: o.onb_id, key: it.key, note: n }), 'Updated').then(reload); } }, it.type === 'upload' ? 'Verify' : 'Mark done'));
     if (it.can.untick) b.push(h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Re-open – ' + it.label, 'Reason'); if (n) act(e.target, () => call('onb.untick', { id: o.onb_id, key: it.key, reason: n }), 'Re-opened').then(reload); } }, 'Re-open'));
     if (it.can.upload) b.push(fileInput(f => call('onb.upload', { id: o.onb_id, key: it.key, file: f }).then(() => { toast('Uploaded'); reload(); }), 'Upload'));
     if (it.can.ack) b.push(h('button', { class: 'sm primary', onclick: async e => { const n = await ask('Acknowledge – ' + it.label, 'Type your full name to acknowledge', { input: true, value: S.me.name }); if (n) act(e.target, () => call('onb.ack', { id: o.onb_id, key: it.key, name: n }), 'Acknowledged').then(reload); } }, 'I acknowledge'));
@@ -304,15 +313,28 @@ VIEWS.onbDetail = async p => {
   return h('div', {},
     h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, o.subject_name), h('div', { class: 'muted' }, o.onb_id + ' · ' + (o.kind === 'BA' ? 'Business Associate onboarding' : 'Employee onboarding · ' + (o.designation || '') + ' · ' + (o.employment_type || '')) + ' · ' + (o.location || ''))),
       o.req_id ? h('button', { class: 'sm', onclick: () => go('detail', { id: o.req_id }) }, 'Requisition ' + o.req_id) : null),
+    o.ba_requirement ? h('div', { class: 'card' }, h('h2', {}, 'Payroll (Business Associate requirement)'), hkv('Payroll', o.payroll_label,
+        ...(o.payroll === 'CRUX' ? ['Monthly adjustment in BA claims', inr(o.monthly_recovery) + (o.claim_ref ? ' · ' + o.claim_ref : ''), 'Salary recovery record', o.rec_id || '—'] : []), 'BA', o.ba_firm || '—'),
+      o.can.payroll ? h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => onbPayrollModal(o, reload) }, 'Change payroll / amount') : null) : null,
     h('div', { class: 'card onbhead' }, h('div', {}, h('div', { class: 'small muted' }, 'HRMS Onboarding Status'), h('div', { class: 'big' }, sBadge(o.status, o.status_label))), h('div', { class: 'grow' }, bar(o.percent)),
       hr && packTypes.length ? h('button', { class: 'primary sm', onclick: e => act(e.target, () => call('doc.pack', { onb_id: o.onb_id, doc_types: packTypes }), '').then(x => { toast(x.created.length + ' draft(s) created' + (x.skipped.length ? '; ' + x.skipped.length + ' skipped' : '')); reload(); }) }, '✨ Generate document pack (' + packTypes.length + ')') : null,
       o.can.cancel ? h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Cancel onboarding', 'Reason'); if (n) act(e.target, () => call('onb.cancel', { id: o.onb_id, reason: n }), 'Cancelled').then(reload); } }, 'Cancel onboarding') : null),
     o.pending.length ? h('div', { class: 'card' }, h('h2', {}, 'Pending (' + o.pending.length + ')'), ftable([{ l: 'Item', k: 'label' }, { l: 'Owner', f: x => OWNER[x.owner] + (hr && x.owner_email ? ' · ' + x.owner_email : '') }, { l: 'Status', f: x => sBadge(x.status) }, { l: 'Detail', f: x => h('span', { class: 'small' }, x.detail) }], o.pending)) : null,
-    h('div', { class: 'card' }, h('h2', {}, 'Checklist'), ftable([{ l: 'Item', f: i => [h('b', {}, i.label), h('div', { class: 'small muted' }, ({ system: 'Automatic', doc: 'Document', manual: 'HR confirms', upload: 'Upload + HR verifies', ack: 'Acknowledgement' }[i.type]) + ' · ' + OWNER[i.owner] + (i.mandatory ? '' : ' · optional') + (i.final ? ' · final step' : ''))] },
+    h('div', { class: 'card' }, h('h2', {}, 'Checklist'), ftable([{ l: 'Item', f: i => [h('b', {}, i.label), h('div', { class: 'small muted' }, (i.owner === 'FINANCE' ? 'Finance confirms' : i.owner === 'ADMIN' && i.type === 'manual' ? 'Admin confirms' : { system: 'Automatic', doc: 'Document', manual: 'HR confirms', upload: 'Upload + HR verifies', ack: 'Acknowledgement' }[i.type]) + ' · ' + OWNER[i.owner] + (i.mandatory ? '' : ' · optional') + (i.final ? ' · final step' : ''))] },
       { l: 'Status', f: i => [sBadge(i.status), i.doc_status ? h('div', { class: 'small muted' }, DOCST[i.doc_status]) : null] }, { l: 'Detail', f: i => h('div', { class: 'small' }, i.detail, i.note && i.note !== i.detail ? h('div', { class: 'muted' }, i.note) : null, i.exception ? h('div', { class: 'muted' }, 'Exception ' + i.exception.status.toLowerCase() + ': ' + i.exception.reason + (i.exception.decided_by ? ' · ' + i.exception.decided_by : '')) : null, i.at ? h('div', { class: 'muted' }, fmtDT(i.at) + (i.by ? ' · ' + i.by : '')) : null) },
       { l: '', f: itemActions }], o.items)),
     hr && o.documents ? h('div', { class: 'card' }, h('h2', {}, 'Documents'), table(docCols, o.documents, d => go('doc', { id: d.doc_id }), 'No documents yet – use “Generate document pack”.')) : null);
 };
+function onbPayrollModal(o, done) {
+  const m = { payroll: o.payroll === 'BA' ? 'BA' : 'CRUX', monthly_recovery: o.monthly_recovery || o.suggested_recovery || '', claim_ref: o.claim_ref || '', reason: '' };
+  const body = h('div', {}), draw = () => { body.innerHTML = '';
+    body.appendChild(h('div', { class: 'grid' }, field({ k: 'payroll', l: 'Payroll', t: 'opts', o: PAYROLL_OPTS, req: 1, full: 1 }, m, () => draw()),
+      m.payroll === 'CRUX' ? [field({ k: 'monthly_recovery', l: 'Monthly amount to adjust in BA claims (₹)', t: 'number', req: 1 }, m), field({ k: 'claim_ref', l: 'Claim reference (optional)' }, m)] : null,
+      field({ k: 'reason', l: 'Reason for the change', req: 1, full: 1 }, m)));
+    body.appendChild(h('div', { class: 'help' }, m.payroll === 'CRUX' ? 'Finance is emailed and must confirm the deduction again.' : 'Any open salary-recovery record is cancelled and Finance is told to stop the deduction.')); };
+  draw();
+  modal('Change payroll – ' + o.subject_name, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, () => call('onb.payroll', Object.assign({ id: o.onb_id }, m)), 'Payroll updated').then(() => { c(); done(); }) }]);
+}
 VIEWS.mydocs = async () => {
   const rows = await call('doc.party');
   return h('div', {}, h('h1', {}, 'My documents'), h('div', { class: 'muted', style: 'margin-bottom:10px' }, 'Documents Crux has issued to your firm. Print, sign and return the signed copy to HR as instructed.'),

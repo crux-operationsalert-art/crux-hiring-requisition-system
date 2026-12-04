@@ -207,10 +207,11 @@ function validateForSubmit_(ctx, r) {
     if (num_(r.sal_min) > num_(r.sal_max)) e.push('Minimum salary must not be more than maximum');
   }
   if (r.track === TRACKS.BA_DEPLOY) {
-    ['ba_firm', 'ba_location', 'deploy_start', 'ba_signatory_name'].forEach(k => { if (!str_(ba[k])) e.push('BA details: ' + ({ ba_firm: 'BA firm', ba_location: 'BA location', deploy_start: 'start date', ba_signatory_name: 'BA signatory name' })[k]); });
-    if (!num_(ba.monthly_recovery)) e.push('BA details: monthly amount to recover');
+    ['ba_firm', 'ba_location', 'deploy_start', 'ba_signatory_name'].forEach(k => { if (!str_(ba[k])) e.push('BA details: ' + ({ ba_firm: 'BA firm', ba_location: 'BA location', deploy_start: 'required-from date', ba_signatory_name: 'BA signatory name' })[k]); });
+    // payroll (Crux / paid by BA) and the monthly claim adjustment are decided by HR at onboarding, not here
     if (!isEmail_(ba.ba_signatory_email)) e.push('BA details: BA signatory email');
   }
+  if (r.track === TRACKS.BA_ASSIST && !settingBool_('BA_HIRING_FEE_ENABLED')) e.push('BA hiring assistance with a fee is not in use – choose "Business Associate requirement" in step 1');
   if (r.track === TRACKS.BA_ASSIST) {
     ['ba_firm', 'ba_contact_name', 'ba_location'].forEach(k => { if (!str_(ba[k])) e.push('BA details: ' + ({ ba_firm: 'BA firm', ba_contact_name: 'BA contact name', ba_location: 'BA location' })[k]); });
     if (!isEmail_(ba.ba_signatory_email)) e.push('BA details: BA contact email');

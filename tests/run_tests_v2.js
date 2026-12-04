@@ -33,6 +33,7 @@ X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
 set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
+set('BA_HIRING_FEE_ENABLED', 'TRUE'); // charge control / MIS / invoices are tested with fees switched on; the default payroll model is the P-series
 call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Operations', parent: '*', label: 'dh.ops@cruxindia.co.in' } });
 call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ba@cruxindia.co.in' } });
 call(admin, 'rate.save', { rate: { category: 'Executive', grade_slab: 'Slab A – Entry / Executive', fee: 15000, tax_name: 'GST', tax_pct: 18, effective_from: '2026-01-01', payment_terms: 'Payable on joining' } });
@@ -49,9 +50,9 @@ call(ba2, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Other B
 ok('S1. setup() seeds 29 PROPOSED starter templates (Employee and BA libraries separate)', rows('Doc_Templates').length === 29 && rows('Doc_Templates').every(t => t.status === 'PROPOSED') &&
   rows('Doc_Templates').filter(t => t.library === 'BA').length === 11 && rows('Doc_Templates').filter(t => t.library === 'EMPLOYEE').length === 18);
 ok('S2. setup() seeds PROPOSED clause library and both onboarding checklists', rows('Doc_Clauses').length === 25 && rows('Doc_Clauses').every(c => c.status === 'PROPOSED') &&
-  rows('Lookup_Master').filter(l => l.category === 'ONB_EMPLOYEE').length === 14 && rows('Lookup_Master').filter(l => l.category === 'ONB_BA').length === 13);
+  rows('Lookup_Master').filter(l => l.category === 'ONB_EMPLOYEE').length === 15 && rows('Lookup_Master').filter(l => l.category === 'ONB_BA').length === 13);
 const reqBefore = rows('Requests').length; X.setup();
-ok('S3. setup() is idempotent (no duplicate templates, clauses or checklist rows)', rows('Doc_Templates').length === 29 && rows('Doc_Clauses').length === 25 && rows('Lookup_Master').filter(l => /^ONB_/.test(l.category)).length === 27 && rows('Requests').length === reqBefore);
+ok('S3. setup() is idempotent (no duplicate templates, clauses or checklist rows)', rows('Doc_Templates').length === 29 && rows('Doc_Clauses').length === 25 && rows('Lookup_Master').filter(l => /^ONB_/.test(l.category)).length === 28 && rows('Requests').length === reqBefore);
 ok('S4. Signatory not configured → Admin warning (letterhead missing list)', call(hr, 'doc.types').letterhead.some(x => /signatory name/.test(x)));
 
 /* ---------- roles & access ---------- */
@@ -337,6 +338,64 @@ ok('L2. Admin-edited template (JD v2) is not touched by the audit', curT.find(t 
 ok('L3. Audit is recorded and runs only once', rows('Activity_Log').filter(l => l.action === 'DOC_LIBRARY_AUDIT').length === 1 && (fresh(), X.setup(), rows('Activity_Log').filter(l => l.action === 'DOC_LIBRARY_AUDIT').length === 1));
 ok('L4. Approved appointment template includes transferability and statutory-benefit clauses', /TRANSFERABILITY/.test(curT.find(t => t.doc_type === 'APPOINTMENT_LETTER').body) && /STATUTORY_BENEFITS/.test(curT.find(t => t.doc_type === 'APPOINTMENT_LETTER').body));
 ok('L5. No hard-coded commercial terms left in BA clauses (notice and non-solicit periods are fields)', /\{\{ba\.notice_days\}\}/.test(curC.find(c => /^BA_TERMINATION/.test(c.clause_key)).text) && !/12 months|30 days/.test(curC.filter(c => /^BA_/.test(c.clause_key)).map(c => c.text).join(' ')));
+
+/* ---------- P-series: current BA policy (04-Dec-2026) – no hiring fee; payroll chosen at onboarding; Finance only for Crux payroll, at the end ---------- */
+set('BA_HIRING_FEE_ENABLED', 'FALSE');
+ok('P1. With hiring fees off, a fee-based BA request cannot be sent', /not in use/.test(err(ba, 'req.submit', { id: call(ba, 'req.saveDraft', { data: assistDraft }).req_id })) && call(ba, 'me.get').lookups.BA_FEE === false);
+const baReqDraft = Object.assign({}, draft, { track: 'BA_DEPLOY', department: 'Business Associates', positions: 3, justification: 'Nagpur BA unit needs three field verifiers',
+  ba_details: { ba_firm: 'Sai Associates', ba_code: 'BA-SAI', ba_location: 'Nagpur Unit 2', deploy_start: day(20), ba_signatory_name: 'BA Partner', ba_signatory_email: 'ba.partner@gmail.com' } });
+const finMails = () => S.mails.filter(m => /finance@/.test(m.to)).length;
+let pr = call(ba, 'req.submit', { id: call(ba, 'req.saveDraft', { data: baReqDraft }).req_id }); const reqP = pr.req_id;
+ok('P2. BA requirement is sent without any monthly recovery amount (decided at onboarding)', pr.status === 'PENDING_DEPT_HEAD' && pr.track === 'BA_DEPLOY');
+call(dhba, 'appr.dept', { id: reqP, decision: 'APPROVE' });
+const undP = call(ba, 'und.view', { t: tokenOf(reqP) });
+ok('P3. Undertaking states no fee and both payroll options', /No fee is charged/.test(undP.terms_text) && /Crux India payroll/.test(undP.terms_text) && /Paid directly by us/.test(undP.terms_text) && !/Rs \d/.test(undP.terms_text));
+const fm0 = finMails();
+call(ba, 'und.accept', { t: tokenOf(reqP), name: 'BA Partner' });
+ok('P4. BA acceptance → Approved with no Finance approval, no receivable and no Finance email', call(hr, 'req.get', { id: reqP }).status === 'APPROVED' && !rows('BA_Receivables').some(x => x.req_id === reqP) && finMails() === fm0 &&
+  !rows('Approvals').some(a => a.req_id === reqP && a.stage === 'FINANCE'));
+call(hr, 'hr.update', { id: reqP, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, ba_verified: true } } });
+call(hr, 'hr.update', { id: reqP, patch: { status: 'INTERVIEWS' } }); call(hr, 'hr.update', { id: reqP, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: 'Sample Candidate P' } });
+ok('P5. Onboarding a BA hire needs the payroll choice', /Choose the payroll/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqP, subject_name: 'Paid By BA' })) &&
+  /monthly amount/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqP, subject_name: 'Crux Pay', payroll: 'CRUX' })));
+const fm1 = finMails();
+const oBA = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqP, subject_name: 'Paid By BA', payroll: 'BA' });
+const na = k => oBA.items.find(i => i.key === k).status === 'NA';
+ok('P6. Paid by the BA: no receivable, no Finance email; Crux offer/appointment/compensation/HRMS and Finance items not applicable', oBA.payroll === 'BA' && !oBA.rec_id && finMails() === fm1 &&
+  !rows('BA_Receivables').some(x => x.onb_id === oBA.onb_id) && ['OFFER_LETTER', 'APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'HRMS_INFO', 'FINANCE_CLAIM', 'OFFER_ACCEPTED'].every(na) && !na('JD') && !na('STATUTORY_DOCS'));
+ok('P7. Finance cannot see a BA-paid onboarding', /access denied/.test(err(fin, 'onb.get', { id: oBA.onb_id })) && !call(fin, 'onb.list', {}).some(x => x.onb_id === oBA.onb_id));
+const oCX = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqP, subject_name: 'Crux Pay', payroll: 'CRUX', monthly_recovery: 28500, claim_ref: 'CLM-NGP' });
+const recCX = rows('BA_Receivables').find(x => x.onb_id === oCX.onb_id);
+ok('P8. Crux payroll: per-person salary recovery created and Finance emailed to confirm the deduction', recCX && recCX.type === 'SALARY_RECOVERY' && Number(recCX.total) === 28500 && recCX.status === 'COMMITTED' && oCX.rec_id === recCX.rec_id &&
+  S.mails.some(m => /finance@/.test(m.to) && /confirm claim deduction/.test(m.subject) && /28,500/.test(m.body)));
+const fiItem = oCX.items.find(i => i.key === 'FINANCE_CLAIM');
+ok('P9. "Finance confirms salary deduction" is pending with Finance; HR cannot tick it', fiItem.status === 'PENDING' && fiItem.owner === 'FINANCE' && /Only Finance/.test(err(hr, 'onb.tick', { id: oCX.onb_id, key: 'FINANCE_CLAIM', note: 'x' })));
+ok('P10. Final HR verification is blocked until Finance has confirmed', /Finance confirms/.test(err(hr, 'onb.tick', { id: oCX.onb_id, key: 'HR_VERIFICATION', note: 'ok' })));
+ok('P11. Finance sees the record, its dashboard counts it, and must note how the deduction is set up', call(fin, 'onb.get', { id: oCX.onb_id }).items.find(i => i.key === 'FINANCE_CLAIM').can.tick &&
+  call(fin, 'onb.stats').my_actions >= 1 && /deduction is set up/.test(err(fin, 'onb.tick', { id: oCX.onb_id, key: 'FINANCE_CLAIM' })));
+const afterFin = call(fin, 'onb.tick', { id: oCX.onb_id, key: 'FINANCE_CLAIM', note: 'Deduct from Jan-2027 claim, CLM-NGP' });
+ok('P12. Finance confirmation recorded and audited; Finance sees no HR-only data', afterFin.items.find(i => i.key === 'FINANCE_CLAIM').status === 'DONE' && rows('Activity_Log').some(l => l.action === 'ONB_ITEM_DONE' && l.field === 'FINANCE_CLAIM') &&
+  !afterFin.documents && afterFin.notes === '');
+call(hr, 'hr.update', { id: reqP, patch: { status: 'FILLED', joining_date: day(-2), candidate_name: 'Crux Pay, Paid By BA', positions_filled: 2 } });
+const recFilled = rows('BA_Receivables').find(x => x.onb_id === oCX.onb_id);
+ok('P13. On joining the per-person recovery starts (1 person, not all positions)', recFilled.status === 'RECOVERING' && Number(recFilled.total) === 28500 && Number(recFilled.positions) === 1 && recFilled.due_from === day(-2));
+ok('P14. Changing payroll needs a reason; Crux → BA cancels the recovery and tells Finance to stop', /reason/.test(err(hr, 'onb.payroll', { id: oCX.onb_id, payroll: 'BA' })) &&
+  call(hr, 'onb.payroll', { id: oCX.onb_id, payroll: 'BA', reason: 'BA decided to pay directly' }).payroll === 'BA' && rows('BA_Receivables').find(x => x.rec_id === recFilled.rec_id).status === 'CANCELLED' &&
+  S.mails.some(m => /finance@/.test(m.to) && /stop the salary deduction/.test(m.body)));
+const back = call(hr, 'onb.payroll', { id: oCX.onb_id, payroll: 'CRUX', monthly_recovery: 30000, reason: 'Back on Crux payroll' });
+ok('P15. BA → Crux creates a new recovery and resets the Finance confirmation', back.payroll === 'CRUX' && back.items.find(i => i.key === 'FINANCE_CLAIM').status === 'PENDING' &&
+  rows('BA_Receivables').filter(x => x.onb_id === oCX.onb_id && x.status !== 'CANCELLED').length === 1 && Number(rows('BA_Receivables').find(x => x.rec_id === back.rec_id).total) === 30000);
+ok('P16. Branch / BA users never see the claim amount', call(ba, 'onb.list', {}).every(x => x.monthly_recovery === '' || x.monthly_recovery === undefined));
+ok('P17. Company-track onboarding is unaffected (payroll = company, Finance item not applicable)', (() => { const o = rows('Onboarding').find(x => x.kind === 'EMPLOYEE' && x.req_id === reqA); const v = call(hr, 'onb.get', { id: o.onb_id });
+  return v.payroll === 'COMPANY' && v.items.find(i => i.key === 'FINANCE_CLAIM').status === 'NA' && v.items.find(i => i.key === 'OFFER_LETTER').status !== 'NA'; })());
+// migration of an existing (pre-04-Dec) install
+fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
+X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });
+const lm = X.readAll_('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'OFFER_LETTER'); X.writeRow_('Lookup_Master', lm, { extra: JSON.stringify({ type: 'doc', doc_type: 'OFFER_LETTER', owner: 'HR', mandatory: true, applies: '*' }) }); X.finish_();
+delete S.props.BA_MODEL; fresh(); X.setup();
+ok('P18. Migration on an existing install: old undertaking wording replaced, checklist rows get payroll limits, runs once', /No fee is charged/.test(X.settings_().UND_TEMPLATE_SALARY_RECOVERY) &&
+  X.settings_().UND_TEMPLATE_SALARY_RECOVERY_VERSION === '2' && /CRUX/.test(rows('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'OFFER_LETTER').extra) &&
+  rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2 && (fresh(), X.setup(), rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2));
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

@@ -58,7 +58,8 @@ if (process.argv.indexOf('--v2') > 0) {
   call(T.hr, 'doc.submit', { id: kra, reviewer: 'approver@cruxindia.co.in' });
   call(T.hr, 'doc.save', { id: byType('APPOINTMENT_LETTER'), p: { fields: terms } }); call(T.hr, 'doc.save', { id: byType('COMP_ANNEXURE'), p: { fields: terms } });
   call(T.hr, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', note: 'Accepted by email ' + TODAY });
-  // BA hiring charges
+  // BA hiring charges (legacy fee model – shown only while BA_HIRING_FEE_ENABLED is TRUE)
+  set('BA_HIRING_FEE_ENABLED', 'TRUE');
   const assist = Object.assign({}, draft, { track: 'BA_ASSIST', department: 'Business Associates', location: 'Nagpur', positions: 1, sal_min: '', sal_max: '', justification: 'Need recruiters support for field staff',
     ba_details: { ba_firm: 'Nagpur Branch BA', ba_code: 'BA-NGP', ba_contact_name: 'Nagpur BA Partner', ba_signatory_email: 'ba.partner@gmail.com', ba_location: 'Nagpur Unit 2', employer: 'Nagpur Branch BA', offer_by: 'BA / employing entity', payroll_by: 'BA / employing entity', support: ['Sourcing'], grade_slab: 'Slab A – Entry / Executive' } });
   const tokenOf = id => S.mails.filter(x => x.subject.indexOf('[' + id + '] BA undertaking required') === 0).pop().body.match(/t=([a-f0-9]{64})/)[1];
@@ -78,7 +79,16 @@ if (process.argv.indexOf('--v2') > 0) {
   const agr = call(T.hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });
   call(T.hr, 'doc.save', { id: agr.doc_id, p: { fields: { 'ba.territory': 'Nagpur and Wardha districts', 'ba.commencement_date': day(1), 'ba.term_months': 12,
     'ai.scope': '## Services\n- Residence and office verification visits in the territory\n- Document collection and pickup\n- Tele-verification support during peak volumes\n\n## Deliverables\n- Verification reports in the Crux format within TAT\n- Daily MIS of cases handled\n\n## Out of scope\n- Any decision on loan approval' } } });
-  global.__DEMO = { onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: byType('APPOINTMENT_LETTER'), comp: byType('COMP_ANNEXURE'), agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
+  // current policy: no hiring fee; BA requirement → payroll chosen at onboarding
+  if (process.argv.indexOf('--fee') < 0) set('BA_HIRING_FEE_ENABLED', 'FALSE');
+  const baReq = Object.assign({}, draft, { track: 'BA_DEPLOY', department: 'Business Associates', location: 'Nagpur', positions: 2, justification: 'Nagpur BA unit needs two field verifiers for new bank work',
+    ba_details: { ba_firm: 'Nagpur Branch BA', ba_code: 'BA-NGP', ba_location: 'Nagpur Unit 2', deploy_start: day(20), ba_signatory_name: 'Nagpur BA Partner', ba_signatory_email: 'ba.partner@gmail.com' } });
+  const pq = call(T.ba, 'req.submit', { id: call(T.ba, 'req.saveDraft', { data: baReq }).req_id }); call(T.dh, 'appr.dept', { id: pq.req_id, decision: 'APPROVE' }); call(T.ba, 'und.accept', { t: tokenOf(pq.req_id), name: 'Nagpur BA Partner' });
+  call(T.hr, 'hr.update', { id: pq.req_id, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, ba_verified: true } } });
+  call(T.hr, 'hr.update', { id: pq.req_id, patch: { status: 'INTERVIEWS' } }); call(T.hr, 'hr.update', { id: pq.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: 'Sample Candidate E, Sample Candidate F' } });
+  const ocx = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate E', payroll: 'CRUX', monthly_recovery: 24800, claim_ref: 'CLM-NGP-01' });
+  const oba = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate F', payroll: 'BA' });
+  global.__DEMO = { reqba: pq.req_id, onbcx: ocx.onb_id, onbba: oba.onb_id, onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: byType('APPOINTMENT_LETTER'), comp: byType('COMP_ANNEXURE'), agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
 }
 const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');
 const shim = `<script>window.google = { script: { run: (function () { function mk(ok, ko) { return { withSuccessHandler: f => mk(f, ko), withFailureHandler: f => mk(ok, f),

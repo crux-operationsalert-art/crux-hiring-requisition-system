@@ -107,7 +107,7 @@ function tatBadge(r) {
   const hrs = Math.round((new Date(r.stage_due_at) - Date.now()) / 36e5);
   return h('span', { class: 'badge ' + (r.tat_state === 'OVERDUE' ? 'bad' : r.tat_state === 'DUE_SOON' ? 'warn' : 'ok'), title: 'Due ' + fmtDT(r.stage_due_at) }, r.tat_state === 'OVERDUE' ? 'Overdue ' + (-hrs) + ' h' : 'Due in ' + (hrs > 48 ? Math.round(hrs / 24) + ' d' : hrs + ' h'));
 }
-const trackShort = t => ({ COMPANY: 'Company', BA_DEPLOY: 'BA deployment', BA_ASSIST: 'BA assistance' }[t] || '—');
+const trackShort = t => ({ COMPANY: 'Company', BA_DEPLOY: 'BA requirement', BA_ASSIST: 'BA assistance (fee)' }[t] || '—');
 
 /* ============ boot / auth ============ */
 function signOutLocal() { S.token = ''; S.me = null; try { sessionStorage.removeItem('crux_tok'); } catch (e) { } }
@@ -377,11 +377,11 @@ function stepDefs(d) {
       { k: 'interview_panel', l: 'Who will interview?', more: 1 }] },
     { id: 'pay', t: 'Pay', f: payDefs(d) }];
   if (d.track === 'BA_DEPLOY') steps.push({ id: 'ba', t: 'BA details', f: [{ k: 'ba_details.ba_firm', l: 'BA firm', req: 1 }, { k: 'ba_details.ba_location', l: 'BA location / unit', req: 1 },
-    { k: 'ba_details.deploy_start', l: 'Start date at the BA', t: 'date', req: 1 }, { k: 'ba_details.monthly_recovery', l: 'Amount to recover from the BA each month (₹)', t: 'number', req: 1, help: 'Filled for you: monthly salary + employer PF/ESIC/gratuity' },
+    { k: 'ba_details.deploy_start', l: 'Required from (date)', t: 'date', req: 1 },
     { k: 'ba_details.ba_signatory_name', l: 'BA person who signs the undertaking', req: 1 }, { k: 'ba_details.ba_signatory_email', l: "Their Google email (they accept online)", t: 'email', req: 1 },
     { k: 'ba_details.ba_code', l: 'BA code', more: 1 }, { k: 'ba_details.deploy_end', l: 'End date (blank = open)', t: 'date', more: 1 }, { k: 'ba_details.attendance_approver', l: 'Who approves attendance', more: 1 },
     { k: 'ba_details.claim_ref', l: 'Claim reference / project code', more: 1 }, { k: 'ba_details.claim_frequency', l: 'Claim frequency', t: 'opts', o: 'CLAIM_FREQUENCY', more: 1 },
-    { k: 'ba_details.claim_owner', l: 'Claim owner', more: 1 }, { k: 'ba_details.components', l: 'What is recovered', t: 'checks', o: 'RECOVERABLE_COMPONENT', more: 1, full: 1 }] });
+    { k: 'ba_details.claim_owner', l: 'Claim owner', more: 1 }, { k: 'ba_details.components', l: 'If on Crux payroll – what is adjusted in claims', t: 'checks', o: 'RECOVERABLE_COMPONENT', more: 1, full: 1 }] });
   if (d.track === 'BA_ASSIST') steps.push({ id: 'ba', t: 'BA details', f: [{ k: 'ba_details.ba_firm', l: 'BA firm', req: 1 }, { k: 'ba_details.ba_location', l: 'BA location / unit', req: 1 },
     { k: 'ba_details.ba_contact_name', l: 'BA contact person', req: 1 }, { k: 'ba_details.ba_signatory_email', l: 'Their Google email (they accept online)', t: 'email', req: 1 },
     { k: 'ba_details.ba_code', l: 'BA code', more: 1 }, { k: 'ba_details.ba_contact_designation', l: 'Contact designation', t: 'select', o: 'BA_CONTACT_DESIGNATION', more: 1 },
@@ -413,7 +413,7 @@ function paySuggest(d) {
 VIEWS.wizard = async p => {
   let data;
   if (p.id) { data = await call('req.get', { id: p.id }); if (!data.can.edit) return go('detail', { id: p.id }); }
-  else data = { request_type: 'New position', positions: 1, track: S.me.user_type === 'BA_PARTNER' ? 'BA_ASSIST' : 'COMPANY', department: S.me.department || '', location: S.me.location || S.me.ba_location || '',
+  else data = { request_type: 'New position', positions: 1, track: S.me.user_type === 'BA_PARTNER' ? (S.L.BA_FEE ? 'BA_ASSIST' : 'BA_DEPLOY') : 'COMPANY', department: S.me.department || '', location: S.me.location || S.me.ba_location || '',
     city: S.me.city || '', zone: S.me.zone || '', jd_snapshot: {}, ba_details: {}, checklist: {}, employment_type: 'Permanent', work_arrangement: 'On-site', priority: 'Normal', shift: 'General (10 AM – 7 PM)', education: 'Graduate' };
   if (S.me.user_type === 'BA_PARTNER') { const b = data.ba_details = data.ba_details || {}; b.ba_firm = b.ba_firm || S.me.ba_firm; b.ba_code = b.ba_code || S.me.ba_code; b.ba_location = b.ba_location || S.me.ba_location;
     b.ba_signatory_email = b.ba_signatory_email || S.me.email; b.ba_contact_name = b.ba_contact_name || S.me.name; b.ba_signatory_name = b.ba_signatory_name || S.me.name; }
@@ -474,7 +474,6 @@ function drawWizard() {
     const miss = missing(st.f, d);
     if (miss.length) return toast('Please fill: ' + miss.join(', '), true);
     if (st.id === 'basics' && !w.sugg) quiet(call('req.suggest', { designation: d.designation, department: d.department }).then(x => { w.sugg = x; }));
-    if (st.id === 'pay' && d.track === 'BA_DEPLOY') { const b = d.ba_details; if (!b.monthly_recovery && num(d.sal_max)) b.monthly_recovery = num(d.sal_max) + statM(d.sal_max); }
     w.dirty = true; quiet(saveDraft(true)); w.step++; drawWizard(); window.scrollTo(0, 0); } }, 'Next →');
   box.appendChild(h('div', { class: 'row' }, w.step > 0 ? h('button', { onclick: () => { w.step--; drawWizard(); } }, '← Back') : null, h('span', { class: 'grow' }),
     d.req_id ? h('button', { class: 'ghost', onclick: () => discard(d) }, 'Discard draft') : null, st.id !== 'review' ? next : null));
@@ -482,8 +481,8 @@ function drawWizard() {
 function trackPicker(d, onCh) {
   const ba = S.me.user_type === 'BA_PARTNER';
   const c = [['COMPANY', 'Crux employee – our branch / team', 'Hired and paid by Crux. Approvals: Department Head / your manager → Finance → HR.'],
-    ['BA_DEPLOY', 'Crux employee working at a BA', 'On Crux payroll, salary recovered from the BA. Approvals: Department Head → BA accepts online. No Finance approval.'],
-    ['BA_ASSIST', "BA's own employee – HR helps hire", 'The BA employs the person; HR helps recruit for a one-time fee. Approvals: Department Head → BA accepts online.']].filter(x => !ba || x[0] !== 'COMPANY');
+    ['BA_DEPLOY', 'Business Associate requirement', 'Person needed at a BA. No hiring charge. Approvals: Department Head → BA accepts online (no Finance approval). At onboarding HR records the payroll: Crux payroll (salary adjusted in BA claims, confirmed by Finance) or paid directly by the BA.'],
+    ['BA_ASSIST', "BA's own employee – HR helps hire (fee)", 'The BA employs the person; HR helps recruit for a one-time fee. Approvals: Department Head → BA accepts online.']].filter(x => (!ba || x[0] !== 'COMPANY') && (x[0] !== 'BA_ASSIST' || S.L.BA_FEE || d.track === 'BA_ASSIST'));
   return h('div', { style: 'margin-bottom:16px' }, h('label', { class: 'f' }, 'Who will employ this person?', h('span', { class: 'req' }, ' *')),
     h('div', { class: 'choice' }, c.map(x => h('div', { class: 'c' + (d.track === x[0] ? ' on' : ''), onclick: () => { if (d.status === 'RETURNED' && d.track && d.track !== x[0]) return toast('This cannot change after sending – cancel and raise a new request.', true); d.track = x[0]; onCh('track', x[0], {}); } }, h('div', { class: 'ic' }, icon({ COMPANY: 'building', BA_DEPLOY: 'users', BA_ASSIST: 'brief' }[x[0]])), h('b', {}, x[1]), h('span', {}, x[2])))));
 }
@@ -533,13 +532,13 @@ function calcBox(d) {
     if (!num(d.sal_min)) { box.append(h('div', { class: 'muted small' }, 'Enter the monthly salary to see the yearly cost.')); return; }
     if (d.track === 'BA_ASSIST') { const sg = paySuggest(d), fee = sg && sg.fee ? sg.fee : c.fee; box.append(tile('One-time hiring fee per person', inr(fee), sg && sg.fee ? 'fixed rate' : ((S.L.MULT || {}).feePct || 9) + '% of gross yearly salary'), tile('For ' + Math.max(1, num(d.positions)) + ' people', inr(fee * Math.max(1, num(d.positions))), '+ GST, payable by the BA')); return; }
     box.append(tile('Employer PF / ESIC / gratuity', inr(c.statMonthly) + ' /month', 'calculated for you'), tile('Yearly cost to company (CTC)', inr(c.ctcMin) + ' – ' + inr(c.ctcMax), 'per person, calculated'),
-      d.track === 'BA_DEPLOY' ? tile('Recover from BA each month', inr(num(d.sal_max) + c.statMonthly), 'per person') : tile('Total yearly cost', inr(c.total), 'for ' + Math.max(1, num(d.positions)) + ' people')); };
+      d.track === 'BA_DEPLOY' ? tile('If on Crux payroll: adjusted in BA claims', '≈ ' + inr(num(d.sal_max) + c.statMonthly) + ' /month', 'per person – confirmed at onboarding') : tile('Total yearly cost', inr(c.total), 'for ' + Math.max(1, num(d.positions)) + ' people')); };
   paint(); S.w.paintCalc = paint; return box;
 }
 function updateCalc() { if (S.w && S.w.paintCalc && $('#calc')) S.w.paintCalc(); }
 function baNotice(d) {
   const ch = S.L.CHARGE || {};
-  return h('div', {}, h('div', { class: 'alert info', style: 'margin-top:12px' }, 'No Finance approval is needed for BA requests. After your Department Head approves, the BA person gets a secure link to accept online; hiring starts once they accept.'),
+  return h('div', {}, h('div', { class: 'alert info', style: 'margin-top:12px' }, 'No Finance approval is needed for BA requests and there is no hiring charge. After your Department Head approves, the BA person gets a secure link to accept online; hiring starts once they accept. When the person is selected, HR records the payroll: Crux payroll (salary adjusted in your claims – Finance confirms at the end) or paid directly by the BA (nothing adjusted).'),
     d.track === 'BA_ASSIST' && ch.state === 'PAUSED' ? h('div', { class: 'alert ok', style: 'margin-top:8px' }, 'BA hiring charges are currently paused (from ' + fmtD(ch.since) + '). Placements whose joining date falls in a paused period are not charged.') : null);
 }
 function reviewStep(d) {
@@ -553,7 +552,7 @@ function reviewStep(d) {
     h('h3', {}, 'The role', edit(2)), kv('What they will do', j.role_summary, 'Main tasks', j.responsibilities, 'Education / experience', (d.education || '') + ' · ' + (d.experience_years === '' || d.experience_years === undefined ? '—' : d.experience_years + ' years'), 'Must-have skills', j.essential_skills || '—'),
     h('h3', {}, 'Pay', edit(3)), kv('Monthly salary', inr(d.sal_min) + ' – ' + inr(d.sal_max) + (d.pay_source ? ' (' + d.pay_source + ')' : ''), ...(d.track === 'COMPANY' ? ['Yearly CTC per person', inr(c.ctcMin) + ' – ' + inr(c.ctcMax), 'Total yearly cost', inr(c.total)] : [])),
     isBA(d) ? [h('h3', {}, 'BA details', edit(4)), kv('BA', (b.ba_firm || '') + ' – ' + (b.ba_location || ''), 'Accepts online', (b.ba_signatory_name || b.ba_contact_name || '') + ' <' + (b.ba_signatory_email || '') + '>',
-      d.track === 'BA_DEPLOY' ? 'Recover monthly' : 'Hiring fee', d.track === 'BA_DEPLOY' ? inr(b.monthly_recovery) : inr((paySuggest(d) || {}).fee || c.fee) + ' per person + GST')] : null,
+      d.track === 'BA_DEPLOY' ? 'Payroll' : 'Hiring fee', d.track === 'BA_DEPLOY' ? 'Chosen by HR at onboarding (Crux payroll → adjusted in claims, or paid by the BA)' : inr((paySuggest(d) || {}).fee || c.fee) + ' per person + GST')] : null,
     field({ k: 'special_instructions', l: 'Anything HR should know? (optional)', t: 'textarea', ai: 'special_instructions' }, d, () => { S.w.dirty = true; }),
     h('div', { style: 'margin-top:12px' }, field({ k: 'confirm', l: '', t: 'bool', cb: 'I confirm the details are correct.' }, ck, () => { S.w.dirty = true; })),
     h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'sm', onclick: e => act(e.target, async () => { await saveDraft(true); const f = await call('req.pdf', { id: d.req_id }); download(f.name, f.mime, f.base64); }) }, 'Preview PDF'),
@@ -594,9 +593,9 @@ VIEWS.detail = async p => {
       'Employer PF / ESIC / gratuity', inr(r.employer_stat_monthly) + ' /month',
       ...(r.track === 'COMPANY' ? ['Yearly CTC per person', inr(r.ctc_min) + ' – ' + inr(r.ctc_max), 'Incentive / variable (yearly)', inr(r.variable_pay) || '—', 'Total yearly cost', inr(r.total_annual_cost)] : [])),
       r.track === 'COMPANY' && r.fin_decision ? h('div', { class: 'alert ' + (r.fin_decision === 'APPROVED' ? 'ok' : 'bad'), style: 'margin-top:10px' }, 'Finance ' + r.fin_decision.toLowerCase() + ' by ' + r.fin_by + ' on ' + fmtDT(r.fin_at) + (r.fin_decision === 'APPROVED' ? '\nApproved CTC ' + inr(r.fin_ctc_min) + ' – ' + inr(r.fin_ctc_max) + ' per person · yearly budget ' + inr(r.fin_budget_annual) : '') + (r.fin_conditions ? '\n' + r.fin_conditions : '')) : null,
-      r.track !== 'COMPANY' ? h('div', { class: 'muted small', style: 'margin-top:8px' }, 'Finance approval is not needed for BA requests.') : null),
-    r.track === 'BA_DEPLOY' ? sec('BA deployment & salary recovery', kv('BA', b.ba_firm + ' (' + (b.ba_code || '—') + ') – ' + b.ba_location, 'Deployment', fmtD(b.deploy_start) + ' → ' + (b.deploy_end ? fmtD(b.deploy_end) : 'open'), 'Reporting / attendance', (b.ba_reporting_contact || '—') + ' / ' + b.attendance_approver,
-      'Monthly recovery', inr(b.monthly_recovery), 'Components', (b.components || []).join(', ') + (b.components_other ? ' – ' + b.components_other : ''), 'Claims', b.claim_ref + ' · ' + b.claim_frequency + ' · owner ' + b.claim_owner)) : null,
+      r.track !== 'COMPANY' ? h('div', { class: 'muted small', style: 'margin-top:8px' }, 'No Finance approval at this stage for BA requests. Finance confirms the claim deduction at onboarding only for hires on Crux payroll.') : null),
+    r.track === 'BA_DEPLOY' ? sec('Business Associate requirement', kv('BA', b.ba_firm + ' (' + (b.ba_code || '—') + ') – ' + b.ba_location, 'Required from', fmtD(b.deploy_start) + (b.deploy_end ? ' → ' + fmtD(b.deploy_end) : ''), 'Reporting / attendance', (b.ba_reporting_contact || '—') + ' / ' + (b.attendance_approver || '—'),
+      'Payroll', 'Recorded per person at onboarding' + (num(b.monthly_recovery) ? ' (earlier estimate ' + inr(b.monthly_recovery) + '/month)' : ''), 'Components', (b.components || []).join(', ') + (b.components_other ? ' – ' + b.components_other : ''), 'Claims', b.claim_ref + ' · ' + b.claim_frequency + ' · owner ' + b.claim_owner)) : null,
     r.track === 'BA_ASSIST' ? sec('BA hiring assistance', kv('BA', b.ba_firm + ' (' + (b.ba_code || '—') + ') – ' + b.ba_location, 'Representative', b.ba_contact_name + ' · ' + (b.ba_contact_designation || '') + ' <' + b.ba_signatory_email + '>', 'Employer', b.employer,
       'Offer / payroll by', b.offer_by + ' / ' + b.payroll_by, 'Support', (b.support || []).join(', '), 'Grade slab', b.grade_slab, 'Fee (fixed at submission)', r.fee ? inr(r.fee) + ' + ' + r.tax_name + ' ' + r.tax_pct + '% · rate ' + r.rate_id + ' v' + r.rate_version : '—')) : null,
     r.undertaking ? sec('BA undertaking', kv('Undertaking', r.undertaking.und_id + ' · ' + r.undertaking.type, 'Status', r.undertaking.status, 'Addressed to', r.undertaking.ba_name + ' <' + r.undertaking.ba_email + '>', 'Sent / link expires', fmtDT(r.undertaking.sent_at) + ' / ' + fmtDT(r.undertaking.token_expires),
@@ -620,7 +619,7 @@ function lifecycleCard(r) {
     st('Requisition', r.status_label, r.status), st('Department Head', dh ? dh.decision : r.status === 'PENDING_DEPT_HEAD' ? 'PENDING' : '', dh ? dh.decision : 'PENDING'),
     isCo ? st('Finance approval', fin ? fin.decision : r.status === 'PENDING_FINANCE' ? 'PENDING' : '', fin ? fin.decision : 'PENDING') : h('div', { class: 'lc' }, h('b', {}, 'Finance approval'), h('span', { class: 'badge grey' }, 'Not required (BA)')),
     !isCo ? st('BA undertaking', u ? u.status : '', u ? u.status : '') : null,
-    !isCo ? st('BA receivable', rec ? rec.status + ' · ' + inr(rec.total) + (rec.type === 'SALARY_RECOVERY' ? '/mo' : '') : '', rec ? (rec.status === 'ADJUSTED' ? 'APPROVED' : rec.status === 'CANCELLED' ? 'CANCELLED' : 'PENDING') : '') : null,
+    !isCo ? st(r.track === 'BA_DEPLOY' ? 'Claim adjustment (Crux payroll hires)' : 'BA receivable', rec ? (r.receivables || []).filter(x => x.status !== 'CANCELLED').length + ' active · ' + rec.status + ' · ' + inr(rec.total) + (rec.type === 'SALARY_RECOVERY' ? '/mo' : '') : (r.track === 'BA_DEPLOY' ? 'Set at onboarding' : ''), rec ? (rec.status === 'ADJUSTED' ? 'APPROVED' : rec.status === 'CANCELLED' ? 'CANCELLED' : 'PENDING') : '') : null,
     st('HR readiness', r.gates.every(g => g.met) ? 'All requirements met' : r.gates.filter(g => !g.met).length + ' pending', r.gates.every(g => g.met) ? 'APPROVED' : 'PENDING'),
     h('div', { class: 'lc' }, h('b', {}, 'Pending with / TAT'), r.pending_with || '—', h('div', {}, tatBadge(r))),
     r.fill_target_at ? h('div', { class: 'lc' }, h('b', {}, 'Time-to-fill target'), fmtD(r.fill_target_at)) : null),

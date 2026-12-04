@@ -153,7 +153,8 @@ var CLAUSE_SEED = [
 ];
 
 /**
- * Onboarding checklists. extra JSON: {type: system|doc|manual|upload|ack, doc_type, mandatory, owner: HR|BRANCH|BA|ADMIN, applies: '*'|'Permanent,...'}
+ * Onboarding checklists. extra JSON: {type: system|doc|manual|upload|ack, doc_type, mandatory, owner: HR|BRANCH|BA|ADMIN|FINANCE, applies: '*'|'Permanent,...',
+ *   payroll: ['COMPANY','CRUX','BA'] – employee items limited to a payroll (BA hires paid directly by the BA skip Crux employment documents)}
  * system keys are computed (see ONB_SYSTEM_). Admin can add/edit/deactivate rows in Admin → Lookups (categories ONB_EMPLOYEE / ONB_BA).
  */
 var ONB_SEED = {
@@ -162,15 +163,16 @@ var ONB_SEED = {
     ['CANDIDATE_SELECTED', 'Candidate selection', { type: 'system', owner: 'HR' }],
     ['JD', 'Job Description', { type: 'doc', doc_type: 'JD', owner: 'HR' }],
     ['KRA_KPI', 'KRA / KPI', { type: 'doc', doc_type: 'KRA_KPI', owner: 'HR' }],
-    ['OFFER_LETTER', 'Offer Letter', { type: 'doc', doc_type: 'OFFER_LETTER', owner: 'HR' }],
-    ['OFFER_ACCEPTED', 'Offer acceptance', { type: 'manual', owner: 'HR' }],
-    ['APPOINTMENT_LETTER', 'Appointment Letter', { type: 'doc', doc_type: 'APPOINTMENT_LETTER', owner: 'HR' }],
-    ['COMP_ANNEXURE', 'Compensation Annexure', { type: 'doc', doc_type: 'COMP_ANNEXURE', owner: 'HR' }],
+    ['OFFER_LETTER', 'Offer Letter', { type: 'doc', doc_type: 'OFFER_LETTER', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
+    ['OFFER_ACCEPTED', 'Offer acceptance', { type: 'manual', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
+    ['APPOINTMENT_LETTER', 'Appointment Letter', { type: 'doc', doc_type: 'APPOINTMENT_LETTER', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
+    ['COMP_ANNEXURE', 'Compensation Annexure', { type: 'doc', doc_type: 'COMP_ANNEXURE', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
     ['POLICY_ACK', 'Employee policy acknowledgement', { type: 'doc', doc_type: 'POLICY_ACK', owner: 'HR' }],
     ['COC_ACK', 'Code of Conduct acknowledgement', { type: 'doc', doc_type: 'CODE_OF_CONDUCT_ACK', owner: 'HR' }],
     ['STATUTORY_DOCS', 'Statutory & joining documents collected (ID, address, PAN, bank, PF/ESIC nomination)', { type: 'upload', owner: 'BRANCH' }],
-    ['HRMS_INFO', 'Employee information uploaded to HRMS', { type: 'manual', owner: 'HR' }],
+    ['HRMS_INFO', 'Employee information uploaded to HRMS', { type: 'manual', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
     ['SIGNED_DOCS', 'Signed documents received and uploaded', { type: 'system', owner: 'HR' }],
+    ['FINANCE_CLAIM', 'Finance confirms salary deduction in BA claims (Crux payroll only)', { type: 'manual', owner: 'FINANCE', payroll: ['CRUX'] }],
     ['HR_VERIFICATION', 'HR verification', { type: 'manual', owner: 'HR', final: true }]
   ],
   ONB_BA: [

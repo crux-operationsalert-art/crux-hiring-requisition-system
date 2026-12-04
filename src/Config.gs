@@ -26,8 +26,8 @@ var TRACKS = {
 };
 var TRACK_LABEL = {
   COMPANY: 'Company employee – Company location',
-  BA_DEPLOY: 'Company employee – BA deployment / salary via claims',
-  BA_ASSIST: 'BA-location hiring assistance'
+  BA_DEPLOY: 'Business Associate requirement',
+  BA_ASSIST: 'BA hiring assistance (legacy – fee model)'
 };
 
 var ST = {
@@ -94,7 +94,7 @@ var SCHEMA = {
     'hours_taken', 'breached', 'due_soon_sent', 'breach_sent_at', 'escalations', 'outcome'],
   BA_Receivables: ['rec_id', 'req_id', 'und_id', 'type', 'frequency', 'ba_firm', 'ba_code', 'ba_email', 'positions', 'unit_amount',
     'tax_pct', 'amount', 'tax_amount', 'total', 'status', 'due_from', 'adjusted_total', 'adjustments', 'created_at', 'updated_at', 'notes',
-    'charge_status', 'invoice_id'],
+    'charge_status', 'invoice_id', 'onb_id'],
   // ---- v2.0: HR Document Centre, onboarding, BA charge control, Accounts ----
   Doc_Templates: ['tpl_id', 'version', 'library', 'doc_type', 'name', 'body', 'fields', 'signatories', 'ai_sections', 'status',
     'is_current', 'created_by', 'created_at', 'approved_by', 'approved_at', 'notes'],
@@ -106,7 +106,7 @@ var SCHEMA = {
     'completed_at', 'remarks', 'reject_reason', 'pdf_file_id', 'docx_file_id', 'signed_file_id', 'superseded_by', 'ai_used', 'history', 'share_with_party'],
   Onboarding: ['onb_id', 'kind', 'req_id', 'subject_name', 'subject_email', 'subject_ref', 'employment_type', 'designation', 'department',
     'location', 'ba_firm', 'ba_code', 'owner_email', 'requester_sub', 'items', 'percent', 'status', 'pending', 'created_by', 'created_at',
-    'updated_at', 'completed_at', 'notes'],
+    'updated_at', 'completed_at', 'notes', 'payroll', 'monthly_recovery', 'claim_ref', 'rec_id', 'payroll_by', 'payroll_at'],
   Charge_Control: ['cc_id', 'state', 'wef', 'reason', 'authorised_by', 'retro_authorised', 'status', 'created_by', 'created_at',
     'cancelled_by', 'cancelled_at', 'cancel_reason'],
   Invoice_Drafts: ['inv_id', 'ba_code', 'ba_firm', 'ba_email', 'period_from', 'period_to', 'rec_ids', 'lines', 'amount', 'tax_amount', 'total',
@@ -207,11 +207,12 @@ var DEFAULT_SETTINGS = [
   ['STAT_ESIC_PCT', '3.25', 'Employer ESIC %'],
   ['STAT_ESIC_LIMIT', '21000', 'ESIC applicable up to this gross'],
   ['STAT_GRATUITY_PCT', '4.81', 'Gratuity provision % of basic'],
+  ['BA_HIRING_FEE_ENABLED', 'FALSE', 'TRUE = Business Associates are charged a hiring-assistance fee (charge control, MIS, invoice statements). FALSE (current policy) = no hiring charge; only salary of BA hires on Crux payroll is adjusted in BA claims'],
   ['UND_TEMPLATE_SALARY_RECOVERY_VERSION', '1', 'Auto-incremented on edit'],
   ['UND_TEMPLATE_HIRING_ASSIST_VERSION', '1', 'Auto-incremented on edit'],
   ['UND_TEMPLATE_SALARY_RECOVERY',
-    'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nRequisition: {{reqId}} | Designation: {{designation}} | Positions: {{positions}}\nBA location / unit: {{baLocation}} | Deployment: {{deployStart}} to {{deployEnd}}\n\nWe, {{baFirm}}, confirm that the employee(s) above will be employed and paid by Crux India and deployed at our location. We accept that the salary and the following employer cost components will be recovered by Crux India through claims:\n{{components}}\n\nExpected monthly recovery: Rs {{monthlyRecovery}} per month (estimate). Claim reference / project code: {{claimRef}}. Claim frequency: {{claimFrequency}}. Claim owner: {{claimOwner}}.\n\nWe agree to approve attendance through {{attendanceApprover}} and to settle claims as per agreed payment terms. Statutory revisions to salary components will be recovered at actuals.',
-    'Salary-recovery undertaking wording'],
+    'UNDERTAKING – BUSINESS ASSOCIATE MANPOWER REQUIREMENT\n\nRequisition: {{reqId}} | Designation: {{designation}} | Positions: {{positions}}\nBA location / unit: {{baLocation}} | Required from: {{deployStart}}\n\nWe, {{baFirm}}, request Crux India HR to recruit for the position(s) above. No fee is charged by Crux India for this recruitment.\n\nThe payroll for each person selected will be confirmed by Crux India HR at onboarding:\n1. Crux India payroll – the person is employed and paid by Crux India. We accept that the salary and employer cost components (for example PF, ESIC, gratuity) for that person will be adjusted / deducted from our claims, as confirmed by Crux India Finance at onboarding.\n2. Paid directly by us – we employ and pay the person directly. Nothing is adjusted in our claims for that person.\n\nWe agree to approve attendance for persons on Crux India payroll and to settle claims as per agreed payment terms. Statutory revisions to salary components will be adjusted at actuals.',
+    'BA requirement undertaking wording (Crux payroll / paid by BA)'],
   ['UND_TEMPLATE_HIRING_ASSIST',
     'UNDERTAKING – RECRUITMENT ASSISTANCE CHARGES\n\nRequisition: {{reqId}} | Designation: {{designation}} | Grade slab: {{gradeSlab}} | Positions: {{positions}}\nBA location / unit: {{baLocation}} | Intended employing entity: {{employer}}\nOffer issued by: {{offerBy}} | Payroll managed by: {{payrollBy}}\n\nWe, {{baFirm}}, request Crux India HR to provide the following recruitment support: {{support}}.\n\nWe accept a one-time recruitment assistance fee of Rs {{fee}} per position filled ({{feeWords}}), plus {{taxName}} at {{taxPct}}%. Separately chargeable expenses: {{expenses}}. Payment terms: {{paymentTerms}}.\n\nRate card reference: {{rateId}} v{{rateVersion}}. The employee will not be on Crux India payroll unless agreed separately in writing.',
     'Hiring-assistance undertaking wording']
@@ -234,6 +235,7 @@ var EMAIL_EVENTS = {
   CANCELLED_HOLD: { to: 'REQUESTER,HR,DEPT_HEAD', subject: '[{{reqId}}] Requisition {{status}}', action: '{{comments}}' },
   REMINDER: { to: 'APPROVER', subject: '[{{reqId}}] Reminder: action pending for {{days}} days', action: 'Please complete your pending action.' },
   FIN_INFO_BA: { to: 'FINANCE,HR', subject: '[{{reqId}}] New BA receivable – {{baFirm}} – ₹{{recTotal}}', action: 'Information only – no approval needed. Record this receivable against the BA claim ({{recBasis}}) and mark the adjustment in the tool under BA receivables.' },
+  ONB_PAYROLL: { to: 'FINANCE', subject: 'BA hire on Crux payroll – confirm claim deduction – {{subject}}', action: '{{subject}} ({{designation}}) joining {{baFirm}} through requisition {{reqId}} will be on Crux payroll.\nMonthly amount to adjust / deduct from the BA\'s claims: Rs {{monthlyRecovery}} ({{claimRef}}).\nPlease set up the deduction and confirm it on onboarding {{onbId}} (item "Finance confirms salary deduction in BA claims").' },
   RECEIVABLE_DUE: { to: 'FINANCE,HR', subject: '[{{reqId}}] BA receivable now due – {{baFirm}} – ₹{{recTotal}}', action: '{{recBasis}}. Adjust from the next BA claim and record it under BA receivables.' },
   RECEIVABLE_UPDATED: { to: 'FINANCE,HR,REQUESTER', subject: '[{{reqId}}] BA receivable {{recStatus}} – {{baFirm}}', action: '{{comments}}' },
   HR_VERIFIED: { to: 'REQUESTER,RECRUITER,DEPT_HEAD', subject: '[{{reqId}}] HR verification complete – sourcing can start', action: 'All approvals and requirements verified by HR.' },
