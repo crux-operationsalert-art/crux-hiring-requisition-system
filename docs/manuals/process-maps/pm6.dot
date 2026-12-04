@@ -1,10 +1,13 @@
 digraph G { rankdir=TB;
 #include
-  u [label="BA accepts undertaking\n→ fee COMMITTED"]; f [label="Position filled\n(joining date)"];
-  q [label="Charges paused on\njoining date?", shape=diamond, fillcolor="#FFF6DB", color="#B7791F"];
-  ex [label="Excluded – not charged", fillcolor="#FFF1F1", color="#B30000"]; due [label="DUE – eligible\nfor billing"];
-  dr [label="Finance prepares\ninvoice-ready statement"]; vf [label="Another Finance /\nAdmin user verifies"]; iv [label="Accounts raises invoice;\nrecords invoice no.", fillcolor="#E7F6EC", color="#1E7B3A"];
-  adj [label="or: adjusted against\nBA claim (Finance)"];
-  cc [label="Admin: pause / resume\ncharges with WEF date\n(reason + approver)", shape=note, fillcolor="#FFFFFF"];
-  u->f->q; q->ex [label="Yes"]; q->due [label="No"]; due->dr->vf->iv; due->adj [style=dashed]; cc->q [style=dotted];
+  a [label="BA requirement approved\n(Dept Head + BA undertaking)\nNo hiring fee"];
+  s [label="Candidate selected;\nHR starts onboarding"];
+  q [label="Who pays the salary?", shape=diamond, fillcolor="#FFF6DB", color="#B7791F"];
+  c [label="Crux payroll\nHR enters monthly amount\n(salary + employer PF/ESIC/gratuity)"];
+  b [label="Paid directly by the BA\nNothing adjusted in claims\nFinance not notified", fillcolor="#E7F6EC", color="#1E7B3A"];
+  m [label="Finance emailed;\nsalary-recovery record created"];
+  f [label="Finance confirms deduction\nset up (end of onboarding)", fillcolor="#FFF1F1", color="#B30000"];
+  j [label="Joining → recovery starts;\nFinance records monthly\nadjustments against BA claims"];
+  ch [label="Payroll changed later? HR records it with a reason:\nCrux → BA cancels the recovery (Finance told to stop);\nBA → Crux creates it and Finance confirms again", shape=note, fillcolor="#FFFFFF"];
+  a->s->q; q->c [label="Crux"]; q->b [label="BA"]; c->m->f->j; ch->q [style=dotted, arrowhead=none];
 }

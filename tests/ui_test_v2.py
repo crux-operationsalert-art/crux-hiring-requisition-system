@@ -1,5 +1,5 @@
 """v2.0 UI checks + screenshots for the user manual.
-Usage: node tests/ui_server.js 8766 --v2 &  then  python3 tests/ui_test_v2.py [shots_dir]"""
+Usage: node tests/ui_server.js 8766 --v2 --fee &  then  python3 tests/ui_test_v2.py [shots_dir]"""
 import re, sys, json, urllib.request, os
 from playwright.sync_api import sync_playwright
 

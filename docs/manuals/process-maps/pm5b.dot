@@ -1,0 +1,7 @@
+digraph G { rankdir=LR;
+#include
+  node [fontsize=12];
+  b1 [label="HR starts BA\n(partner firm) onboarding"]; b2 [label="BA completes profile\n(firm, address, GSTIN)"]; b3 [label="BA documents: agreement,\nscope, SLA, terms annexure,\nundertaking"];
+  b4 [label="BA uploads KYC;\nacknowledges SOP\n& terms in app"]; b5 [label="HR / Admin\nverification"]; b6 [label="Final approval\n(Admin)", fillcolor="#E7F6EC", color="#1E7B3A"];
+  b1->b2; b1->b3; b1->b4; b2->b5; b3->b5; b4->b5; b5->b6;
+}

@@ -58,29 +58,25 @@ if (process.argv.indexOf('--v2') > 0) {
   call(T.hr, 'doc.submit', { id: kra, reviewer: 'approver@cruxindia.co.in' });
   call(T.hr, 'doc.save', { id: byType('APPOINTMENT_LETTER'), p: { fields: terms } }); call(T.hr, 'doc.save', { id: byType('COMP_ANNEXURE'), p: { fields: terms } });
   call(T.hr, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', note: 'Accepted by email ' + TODAY });
+  const tokenOf = id => S.mails.filter(x => x.subject.indexOf('[' + id + '] BA undertaking required') === 0).pop().body.match(/t=([a-f0-9]{64})/)[1];
+  const FEE = process.argv.indexOf('--fee') > 0; let b1 = '';
+  if (FEE) {
   // BA hiring charges (legacy fee model – shown only while BA_HIRING_FEE_ENABLED is TRUE)
   set('BA_HIRING_FEE_ENABLED', 'TRUE');
   const assist = Object.assign({}, draft, { track: 'BA_ASSIST', department: 'Business Associates', location: 'Nagpur', positions: 1, sal_min: '', sal_max: '', justification: 'Need recruiters support for field staff',
     ba_details: { ba_firm: 'Nagpur Branch BA', ba_code: 'BA-NGP', ba_contact_name: 'Nagpur BA Partner', ba_signatory_email: 'ba.partner@gmail.com', ba_location: 'Nagpur Unit 2', employer: 'Nagpur Branch BA', offer_by: 'BA / employing entity', payroll_by: 'BA / employing entity', support: ['Sourcing'], grade_slab: 'Slab A – Entry / Executive' } });
-  const tokenOf = id => S.mails.filter(x => x.subject.indexOf('[' + id + '] BA undertaking required') === 0).pop().body.match(/t=([a-f0-9]{64})/)[1];
   const fill = (j, c) => { const q = call(T.ba, 'req.submit', { id: call(T.ba, 'req.saveDraft', { data: assist }).req_id }); call(T.dh, 'appr.dept', { id: q.req_id, decision: 'APPROVE' }); call(T.ba, 'und.accept', { t: tokenOf(q.req_id), name: 'Nagpur BA Partner' });
     call(T.hr, 'hr.update', { id: q.req_id, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, ba_verified: true } } }); call(T.hr, 'hr.update', { id: q.req_id, patch: { status: 'INTERVIEWS' } });
     call(T.hr, 'hr.update', { id: q.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: c } }); call(T.hr, 'hr.update', { id: q.req_id, patch: { status: 'FILLED', joining_date: j, candidate_name: c } }); return q.req_id; };
-  const b1 = fill(day(-12), 'Sample Candidate B');
+  b1 = fill(day(-12), 'Sample Candidate B');
   call(A, 'charge.save', { state: 'PAUSED', wef: day(-5), reason: 'Management decision: no hiring charges to BAs during the year-end drive', authorised_by: 'MD – email of 28-Nov-2026', retro_authorised: true });
   fill(day(-2), 'Sample Candidate C');
   call(A, 'charge.save', { state: 'ACTIVE', wef: day(10), reason: 'Year-end drive ends; charges resume as per rate card', authorised_by: 'MD – email of 28-Nov-2026' });
   fill(day(-11), 'Sample Candidate D');
   call(T.fin, 'inv.create', { ba: 'BA-NGP', period_from: day(-30), period_to: day(-10) });
-  const bon = call(T.hr, 'onb.create', { kind: 'BA', req_id: b1 });
-  call(T.ba, 'onb.upload', { id: bon.onb_id, key: 'BA_KYC', file: { name: 'GST_certificate.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4 test').toString('base64') } });
-  const fee = call(T.hr, 'doc.create', { doc_type: 'BA_COMMERCIAL_ANNEXURE', onb_id: bon.onb_id }); call(T.hr, 'doc.save', { id: fee.doc_id, p: { fields: { 'ba.code': 'BA-NGP', 'ba.commencement_date': day(1) } } });
-  call(T.hr, 'doc.submit', { id: fee.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: fee.doc_id, decision: 'APPROVE' }); call(T.hr, 'doc.issue', { id: fee.doc_id });
-  const agr = call(T.hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });
-  call(T.hr, 'doc.save', { id: agr.doc_id, p: { fields: { 'ba.territory': 'Nagpur and Wardha districts', 'ba.commencement_date': day(1), 'ba.term_months': 12,
-    'ai.scope': '## Services\n- Residence and office verification visits in the territory\n- Document collection and pickup\n- Tele-verification support during peak volumes\n\n## Deliverables\n- Verification reports in the Crux format within TAT\n- Daily MIS of cases handled\n\n## Out of scope\n- Any decision on loan approval' } } });
+  }
   // current policy: no hiring fee; BA requirement → payroll chosen at onboarding
-  if (process.argv.indexOf('--fee') < 0) set('BA_HIRING_FEE_ENABLED', 'FALSE');
+  set('BA_HIRING_FEE_ENABLED', 'FALSE');
   const baReq = Object.assign({}, draft, { track: 'BA_DEPLOY', department: 'Business Associates', location: 'Nagpur', positions: 2, justification: 'Nagpur BA unit needs two field verifiers for new bank work',
     ba_details: { ba_firm: 'Nagpur Branch BA', ba_code: 'BA-NGP', ba_location: 'Nagpur Unit 2', deploy_start: day(20), ba_signatory_name: 'Nagpur BA Partner', ba_signatory_email: 'ba.partner@gmail.com' } });
   const pq = call(T.ba, 'req.submit', { id: call(T.ba, 'req.saveDraft', { data: baReq }).req_id }); call(T.dh, 'appr.dept', { id: pq.req_id, decision: 'APPROVE' }); call(T.ba, 'und.accept', { t: tokenOf(pq.req_id), name: 'Nagpur BA Partner' });
@@ -88,6 +84,13 @@ if (process.argv.indexOf('--v2') > 0) {
   call(T.hr, 'hr.update', { id: pq.req_id, patch: { status: 'INTERVIEWS' } }); call(T.hr, 'hr.update', { id: pq.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: 'Sample Candidate E, Sample Candidate F' } });
   const ocx = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate E', payroll: 'CRUX', monthly_recovery: 24800, claim_ref: 'CLM-NGP-01' });
   const oba = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate F', payroll: 'BA' });
+  const bon = call(T.hr, 'onb.create', { kind: 'BA', req_id: b1 || pq.req_id });
+  call(T.ba, 'onb.upload', { id: bon.onb_id, key: 'BA_KYC', file: { name: 'GST_certificate.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4 test').toString('base64') } });
+  const fee = call(T.hr, 'doc.create', { doc_type: 'BA_COMMERCIAL_ANNEXURE', onb_id: bon.onb_id }); call(T.hr, 'doc.save', { id: fee.doc_id, p: { fields: { 'ba.code': 'BA-NGP', 'ba.commencement_date': day(1) } } });
+  call(T.hr, 'doc.submit', { id: fee.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: fee.doc_id, decision: 'APPROVE' }); call(T.hr, 'doc.issue', { id: fee.doc_id });
+  const agr = call(T.hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });
+  call(T.hr, 'doc.save', { id: agr.doc_id, p: { fields: { 'ba.territory': 'Nagpur and Wardha districts', 'ba.commencement_date': day(1), 'ba.term_months': 12,
+    'ai.scope': '## Services\n- Residence and office verification visits in the territory\n- Document collection and pickup\n- Tele-verification support during peak volumes\n\n## Deliverables\n- Verification reports in the Crux format within TAT\n- Daily MIS of cases handled\n\n## Out of scope\n- Any decision on loan approval' } } });
   global.__DEMO = { reqba: pq.req_id, onbcx: ocx.onb_id, onbba: oba.onb_id, onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: byType('APPOINTMENT_LETTER'), comp: byType('COMP_ANNEXURE'), agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
 }
 const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');
