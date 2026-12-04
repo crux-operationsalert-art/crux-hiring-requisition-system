@@ -11,7 +11,7 @@ function doGet(e) {
   try { ready = !!props_().getProperty('ACTIVE_SS_ID'); cid = ready ? clientId_() : (props_().getProperty('GIS_CLIENT_ID') || ''); } catch (err) { console.error(err); }
   const t = HtmlService.createTemplateFromFile('Index');
   let co = {}; try { co = ready ? companyInfo_() : {}; } catch (err) { co = {}; }
-  t.boot = JSON.stringify({ clientId: cid, appName: APP.NAME, ready: ready, page: str_(p.page, 20), id: str_(p.id, 40), t: str_(p.t, 80), company: co }).replace(/</g, '\\u003c');
+  t.boot = JSON.stringify({ clientId: cid, appName: APP.NAME, ready: ready, page: str_(p.page, 20), id: str_(p.id, 40), t: str_(p.t, 80), gis: /^[\w-]+\.[\w-]+\.[\w-]+$/.test(String(p.gis || '')) ? String(p.gis).slice(0, 4000) : '', company: co }).replace(/</g, '\\u003c');
   return t.evaluate().setTitle(APP.NAME).addMetaTag('viewport', 'width=device-width, initial-scale=1')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }

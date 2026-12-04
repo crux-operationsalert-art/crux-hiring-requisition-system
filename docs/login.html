@@ -14,12 +14,23 @@
    The app's server then verifies the token (audience, expiry, email verified, one-time nonce). */
 var CLIENT_ID = '373088014163-c2uhs7t34q0mqptlan4ag6mks16hs5ca.apps.googleusercontent.com';
 var ALLOWED_ORIGINS = ['https://n-4xrk4cflles6hdqfvvs2mcv7egtge6kflyjeewy-0lu-script.googleusercontent.com'];
+var APP_URL = 'https://script.google.com/macros/s/AKfycbyUWfEpgWa_7cWDK0qWhN292kRG5-rhGKEctsKcROz4XQgHGRBKiOsaHn-a9XoOC8rodA/exec';
 var q = new URLSearchParams(location.search), origin = q.get('o') || '', nonce = q.get('n') || '';
 function msg(t) { document.getElementById('m').textContent = t; }
+var DIRECT = ALLOWED_ORIGINS.indexOf(origin) < 0 || !/^[a-f0-9]{32,64}$/.test(nonce);
+if (DIRECT) { // opened directly (bookmark / shared link / phone): this is only the sign-in helper – go to the app
+  msg('This is the sign-in helper page. Opening the Hiring Requisitions app…');
+  document.getElementById('b').innerHTML = '<a href="' + APP_URL + '" style="display:inline-block;background:#0b2a5b;color:#fff;padding:12px 22px;border-radius:24px;text-decoration:none">Open Hiring Requisitions</a>';
+  setTimeout(function () { location.replace(APP_URL); }, 1500);
+}
 function init() {
-  if (!window.opener || ALLOWED_ORIGINS.indexOf(origin) < 0 || !/^[a-f0-9]{32,64}$/.test(nonce)) { msg('Please open this page from the Hiring Requisition app.'); return; }
+  if (DIRECT) return;
+  var opener = null; try { opener = window.opener && !window.opener.closed ? window.opener : null; } catch (e) { opener = null; }
   google.accounts.id.initialize({ client_id: CLIENT_ID, nonce: nonce, auto_select: true, ux_mode: 'popup', cancel_on_tap_outside: false,
-    callback: function (r) { window.opener.postMessage({ type: 'crux-gis', credential: r.credential }, origin); msg('Signed in – returning to the app…'); setTimeout(function () { window.close(); }, 600); } });
+    callback: function (r) {
+      if (opener) { opener.postMessage({ type: 'crux-gis', credential: r.credential }, origin); msg('Signed in – returning to the app…'); setTimeout(function () { window.close(); }, 600); }
+      else { msg('Signed in – opening the app…'); location.replace(APP_URL + '?gis=' + encodeURIComponent(r.credential)); } // phones: no link back to the app tab
+    } });
   google.accounts.id.renderButton(document.getElementById('b'), { theme: 'filled_blue', size: 'large', text: 'continue_with', shape: 'pill', width: 280 });
   google.accounts.id.prompt();
 }

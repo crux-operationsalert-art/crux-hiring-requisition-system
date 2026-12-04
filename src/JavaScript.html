@@ -120,6 +120,7 @@ window.addEventListener('message', e => {
   onCredential({ credential: e.data.credential });
 });
 function startSignIn() {
+  try { localStorage.setItem('crux_return', JSON.stringify({ page: BOOT.page || '', id: BOOT.id || '', t: BOOT.t || '', at: Date.now() })); } catch (e) { } // phones come back in a new tab
   loginWin = window.open('', 'crux_login', 'width=460,height=620'); // opened synchronously on the click so it isn't blocked
   if (!loginWin) return toast('Pop-up blocked – allow pop-ups for this site and click again.', true);
   try { loginWin.document.write('<p style="font-family:Arial;padding:30px">Opening Google sign-in…</p>'); } catch (x) { }
@@ -1039,6 +1040,14 @@ async function renderUndertaking() {
 }
 
 /* ============ start ============ */
-document.addEventListener('DOMContentLoaded', boot);
+// Phones open the Google sign-in page in a new tab without a link back; it then returns here with ?gis=<one-time token>.
+document.addEventListener('DOMContentLoaded', () => {
+  if (BOOT.gis && !S.token) { const g = BOOT.gis; BOOT.gis = '';
+    try { const ret = JSON.parse(localStorage.getItem('crux_return') || '{}'); localStorage.removeItem('crux_return');
+      if (ret.at && Date.now() - ret.at < 15 * 60000 && !BOOT.page) Object.assign(BOOT, { page: ret.page, id: ret.id, t: ret.t }); } catch (e) { }
+    try { google.script.history.replace(null, {}); } catch (e) { } // remove the token from the address bar
+    return onCredential({ credential: g }); }
+  boot();
+});
 if (document.readyState !== 'loading') boot();
 </script>
