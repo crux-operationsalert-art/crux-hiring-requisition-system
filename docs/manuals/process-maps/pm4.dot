@@ -1,0 +1,11 @@
+digraph G { rankdir=TB;
+#include
+  D [label="Draft\n(HR fills fields,\nAI drafts sections)"]; R [label="Submitted\nfor review"]; CR [label="Changes\nrequested", fillcolor="#FFF6DB", color="#B7791F"];
+  AP [label="Approved\nfor issue"]; IS [label="Issued\n(PDF + Word\non letterhead)"]; PS [label="Pending /\npartially signed"]; FE [label="Fully\nexecuted"];
+  RC [label="Received\nby HR"]; UP [label="Uploaded to HRMS\n(employee master ref)"]; CO [label="Completed\n(HR verified)", fillcolor="#E7F6EC", color="#1E7B3A"];
+  RJ [label="Rejected / Voided /\nSuperseded", fillcolor="#FFF1F1", color="#B30000"];
+  D->R [label="HR submits to\nauthorised approver"]; R->CR [label="Approver"]; CR->D; R->AP [label="Approver\n(not the creator)"]; R->RJ [label="Reject"];
+  AP->IS [label="HR issues\n(gates: approved template,\nclauses, signatory)"]; IS->PS [label="has signature\nblocks"]; PS->FE [label="all signatures\nrecorded"]; FE->RC; RC->UP;
+  IS->UP [label="no signatures\n(e.g. JD, SOP)", style=dashed]; UP->CO [label="HR verifies"];
+  IS->RJ [label="Revise / Void", style=dashed, color="#B30000"];
+}

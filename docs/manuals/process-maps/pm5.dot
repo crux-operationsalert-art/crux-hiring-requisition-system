@@ -1,0 +1,13 @@
+digraph G { rankdir=LR;
+#include
+  subgraph cluster_e { label="Employee onboarding (Company / BA-deployed staff)"; style="rounded"; color="#C9D3E3";
+    e1 [label="HR starts onboarding\nfrom approved requisition"]; e2 [label="Generate document pack\n(JD, KRA/KPI, Offer, Appointment,\nCompensation, Policy & CoC ack)"];
+    e3 [label="Documents go through approval\n→ issue → signatures → receipt → HRMS"]; e4 [label="Branch uploads joining documents;\nHR verifies"]; e5 [label="HR records offer acceptance\n& HRMS employee reference"];
+    e6 [label="Final: HR verification", fillcolor="#E7F6EC", color="#1E7B3A"]; e1->e2->e3; e1->e4; e1->e5; e3->e6; e4->e6; e5->e6; }
+  subgraph cluster_b { label="Business Associate onboarding"; style="rounded"; color="#C9D3E3";
+    b1 [label="HR starts BA onboarding\n(BA requisition or BA email)"]; b2 [label="BA completes profile\n(firm, address, GSTIN)"]; b3 [label="BA documents: agreement, scope,\nSLA, commercial annexure, undertaking"];
+    b4 [label="BA uploads KYC; acknowledges\nSOP & commercial terms in app"]; b5 [label="HR / Admin verification"]; b6 [label="Final approval (Admin)", fillcolor="#E7F6EC", color="#1E7B3A"];
+    b1->b2; b1->b3; b1->b4; b2->b5; b3->b5; b4->b5; b5->b6; }
+  x [label="Item can't be completed?\nHR requests exception (reason) →\nAdmin (another person) approves", shape=note, fillcolor="#FFF6DB", color="#B7791F"];
+  x->e6 [style=dotted, arrowhead=none]; x->b6 [style=dotted, arrowhead=none];
+}

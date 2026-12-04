@@ -1,0 +1,18 @@
+digraph G { rankdir=TB; nodesep=0.5; ranksep=0.5;
+#include
+  node [fontsize=12];
+  r1 [label="REQUESTER\nFills 5-step form and submits", fillcolor="#05247A", fontcolor=white];
+  d1 [label="DEPARTMENT HEAD\nApprove / Send back / Reject", shape=diamond, fillcolor="#FFF6DB", color="#B7791F"];
+  t [label="Track?", shape=diamond, fillcolor="#FFF6DB", color="#B7791F"];
+  f1 [label="FINANCE\nBudget check\n(Company employee)", shape=diamond, fillcolor="#FFF6DB", color="#B7791F"];
+  b1 [label="BA SIGNATORY\nAccepts undertaking\n(BA tracks)", shape=diamond, fillcolor="#FFF6DB", color="#B7791F"];
+  h1 [label="APPROVED\nHR readiness checks", fillcolor="#E7F6EC", color="#1E7B3A"];
+  back [label="Sent back:\nrequester edits\nand resubmits", fillcolor="#FFFFFF"];
+  rej [label="Rejected –\nclosed", shape=oval, fillcolor="#FFF1F1", color="#B30000"];
+  ob [label="HR may record any approval on\nthe approver's behalf (channel +\nevidence; approver notified)", shape=note, fillcolor="#FFFFFF"];
+  r1->d1; d1->t [label=" Approve"]; t->f1 [label=" Company"]; t->b1 [label=" BA"];
+  f1->h1 [label=" Approve"]; b1->h1 [label=" Accept"];
+  d1->back [label=" Send back", style=dashed]; d1->rej [label=" Reject", color="#B30000"];
+  f1->rej [label=" Reject", color="#B30000"]; back->r1 [label=" resubmit", style=dashed];
+  {rank=same; d1; back; rej} {rank=same; h1; ob}
+}

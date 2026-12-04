@@ -1,0 +1,7 @@
+digraph G { rankdir=TB;
+#include
+  s [label="Stage starts\n(owner + due time set)"]; w [label="Clock runs in working hours\n10 AM–7 PM, Mon–Sat"]; d [label="75% of TAT used\n→ 'due soon' reminder\nto stage owner"];
+  b [label="TAT breached → alert to owner\n+ escalation list", fillcolor="#FFF1F1", color="#B30000"]; r [label="Repeat escalation\nevery REMINDER_DAYS", fillcolor="#FFF1F1", color="#B30000"];
+  n [label="Stage completed → closed\nin Stage log (hours, breached?)", fillcolor="#E7F6EC", color="#1E7B3A"];
+  s->w->d->b->r; w->n [style=dashed]; d->n [style=dashed];
+}

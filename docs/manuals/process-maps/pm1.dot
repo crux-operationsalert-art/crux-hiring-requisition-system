@@ -1,0 +1,20 @@
+digraph G { rankdir=TB; newrank=true;
+#include
+  start [label="Need for\nmanpower", shape=oval, fillcolor="#05247A", fontcolor=white];
+  raise [label="1. Raise requisition\n(Branch / Dept user / BA)"];
+  dh [label="2. Department Head\napproval"];
+  split [label="Track?", shape=diamond, fillcolor="#FFF6DB", color="#B7791F"];
+  fin [label="3a. Finance budget\napproval (Company)"];
+  und [label="3b. BA accepts\nundertaking online (BA)"];
+  ready [label="4. HR readiness checks\n+ recruiter assigned"];
+  rec [label="5. Recruitment\nSourcing → Screening → Interviews"];
+  offer [label="6. Offer made"];
+  join [label="7. Joined (Filled)"];
+  onb [label="8. Onboarding & HR documents\n(Document Centre)"];
+  hrms [label="9. HRMS Onboarding\nStatus = Completed", shape=oval, fillcolor="#E7F6EC", color="#1E7B3A"];
+  recv [label="BA fee receivable\n(BA hiring assistance)", fillcolor="#FFF1F1", color="#B30000"];
+  mis [label="MIS & invoice-ready\nstatement (Accounts)", fillcolor="#FFF1F1", color="#B30000"];
+  start->raise->dh->split; split->fin [label="Company employee"]; split->und [label="BA deployment /\nBA hiring help"];
+  fin->ready; und->ready; ready->rec->offer->join->onb->hrms;
+  join->recv [style=dashed, label="BA hiring\nassistance"]; recv->mis [style=dashed];
+}

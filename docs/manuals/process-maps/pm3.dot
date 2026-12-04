@@ -1,0 +1,10 @@
+digraph G { rankdir=LR;
+#include
+  g [label="Gates before sourcing:\n• Dept Head approved\n• Finance approved (Company) or\n   BA undertaking accepted (BA)\n• JD on record\n• HR checks: form, approvals verified\n• Recruiter assigned", shape=note, fillcolor="#FFFFFF"];
+  A [label="Approved"]; S [label="Sourcing"]; SC [label="Screening"]; I [label="Interviews"]; O [label="Offer made\n(offer date,\ncandidate)"]; F [label="Joined\n(joining date)", fillcolor="#E7F6EC", color="#1E7B3A"];
+  any [label="From any open stage", shape=plaintext, fillcolor="white", style=""];
+  H [label="On hold\n(reason; resumes to\nthe same stage)", fillcolor="#FFF6DB", color="#B7791F"]; C [label="Closed – not filled /\nCancelled (reason)", fillcolor="#FFF1F1", color="#B30000"];
+  g->A [style=dotted, arrowhead=none]; A->S->SC->I->O->F; S->I [style=dashed]; O->S [label="offer declined", style=dashed, constraint=false];
+  any->H [color="#B7791F"]; any->C [color="#B30000"];
+  {rank=same; any; SC}
+}
