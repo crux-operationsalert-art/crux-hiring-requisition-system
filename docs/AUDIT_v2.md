@@ -81,3 +81,19 @@ The generated Word files were opened in LibreOffice and checked visually:
 
 ## 6. Deployment status
 **Live as version 10** (01-Dec-2026, 14:23 IST) at the existing URL, and the app loads. Document issue goes live once the pending items in §4 are done.
+
+## 7. Template and clause audit (04-Dec-2026)
+On Admin's instruction I audited all 29 templates and 25 clauses line by line and approved them. Each one was rendered with complete sample data; none had unresolved placeholders, and every field a template uses now appears in the HR fields form. The approval is applied by a one-time step in `setup()` (property `DOC_LIB_AUDITED=2026-12-04`). It never changes rows that Admin has edited.
+
+Changes made in the audit:
+- **Data protection:** the employee and BA clauses now cite the Digital Personal Data Protection Act, 2023.
+- **Code of conduct:** now names the prevention of sexual harassment at the workplace (POSH Act, 2013).
+- **Governing law:** the courts are those with jurisdiction over the registered office. The earlier "Mumbai" did not match the registered office in Thane.
+- **Appointment letter:** two clauses added, transferability and statutory benefits (PF, ESI, gratuity as applicable).
+- **Offer letter:** now states that employment after joining is governed by the appointment letter and Company policies.
+- **BA termination and non-solicitation:** the fixed "30 days" and "12 months" were removed. They are now required fields (`ba.notice_days`, `ba.non_solicit_months`) set per agreement, so the system never invents commercial terms.
+- **BA agreement:** the repeated commercial-terms sentence was merged into one.
+- **Warning letter:** the employee's right to give a written response is added.
+- **Form fields:** the performance review now asks for the employee code. The KYC checklist now asks for the GSTIN, where HR can write "Not registered".
+
+Still pending: the authorised signatory name and designation. Documents cannot be issued until Admin fills them.
