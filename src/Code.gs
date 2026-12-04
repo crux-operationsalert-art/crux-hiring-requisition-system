@@ -230,6 +230,7 @@ function setup() {
     if (have.indexOf('MAINTENANCE') < 0) append_('Settings', { key: 'MAINTENANCE', value: 'FALSE', description: 'Maintenance / legacy mode (blocks requester writes)', updated_by: 'setup', updated_at: now_() });
     upgradeSeeds_();
     seedDocLibrary_();
+    const la = docLibraryAudit_(); if (la) log.push('HR document library audit ' + DOC_LIB_AUDIT_ID + ': approved ' + la.templates + ' templates and ' + la.clauses + ' clauses.');
     emails_(setting_('ADMIN_EMAILS')).forEach(e => {
       if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))
         append_('Users', { user_id: '', email: e, name: e, roles: 'REQUESTER,ADMIN', status: 'ACTIVE', profile_complete: 'FALSE', created_at: now_(), notes: 'Bootstrap admin (setup)' });

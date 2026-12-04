@@ -28,7 +28,7 @@ const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); 
 const TODAY = day(0);
 
 /* ---------- setup ---------- */
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY';
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
 X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -48,10 +48,10 @@ call(ba2, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Other B
 
 ok('S1. setup() seeds 29 PROPOSED starter templates (Employee and BA libraries separate)', rows('Doc_Templates').length === 29 && rows('Doc_Templates').every(t => t.status === 'PROPOSED') &&
   rows('Doc_Templates').filter(t => t.library === 'BA').length === 11 && rows('Doc_Templates').filter(t => t.library === 'EMPLOYEE').length === 18);
-ok('S2. setup() seeds PROPOSED clause library and both onboarding checklists', rows('Doc_Clauses').length === 23 && rows('Doc_Clauses').every(c => c.status === 'PROPOSED') &&
+ok('S2. setup() seeds PROPOSED clause library and both onboarding checklists', rows('Doc_Clauses').length === 25 && rows('Doc_Clauses').every(c => c.status === 'PROPOSED') &&
   rows('Lookup_Master').filter(l => l.category === 'ONB_EMPLOYEE').length === 14 && rows('Lookup_Master').filter(l => l.category === 'ONB_BA').length === 13);
 const reqBefore = rows('Requests').length; X.setup();
-ok('S3. setup() is idempotent (no duplicate templates, clauses or checklist rows)', rows('Doc_Templates').length === 29 && rows('Doc_Clauses').length === 23 && rows('Lookup_Master').filter(l => /^ONB_/.test(l.category)).length === 27 && rows('Requests').length === reqBefore);
+ok('S3. setup() is idempotent (no duplicate templates, clauses or checklist rows)', rows('Doc_Templates').length === 29 && rows('Doc_Clauses').length === 25 && rows('Lookup_Master').filter(l => /^ONB_/.test(l.category)).length === 27 && rows('Requests').length === reqBefore);
 ok('S4. Signatory not configured → Admin warning (letterhead missing list)', call(hr, 'doc.types').letterhead.some(x => /signatory name/.test(x)));
 
 /* ---------- roles & access ---------- */
@@ -148,7 +148,7 @@ ok('W6. Approver approves → Approved for issue (approval recorded with name an
 
 // issue gates
 ok('I1. Issue blocked: template and clauses not approved, signatory not configured', (() => { const e = err(hr, 'doc.issue', { id: offer.doc_id }); return /not approved by Admin/.test(e) && /Clause OFFER_CONDITIONS/.test(e) && /signatory name/.test(e); })());
-['OFFER_CONDITIONS', 'BACKGROUND_VERIFICATION', 'PROBATION', 'NOTICE_PERIOD', 'CONFIDENTIALITY', 'DATA_PROTECTION', 'CODE_OF_CONDUCT', 'TERMINATION', 'GOVERNING_LAW', 'POLICY_ACKNOWLEDGEMENT'].forEach(k => call(admin, 'clause.approve', { key: k }));
+['OFFER_CONDITIONS', 'BACKGROUND_VERIFICATION', 'TRANSFERABILITY', 'STATUTORY_BENEFITS', 'PROBATION', 'NOTICE_PERIOD', 'CONFIDENTIALITY', 'DATA_PROTECTION', 'CODE_OF_CONDUCT', 'TERMINATION', 'GOVERNING_LAW', 'POLICY_ACKNOWLEDGEMENT'].forEach(k => call(admin, 'clause.approve', { key: k }));
 ['OFFER_LETTER', 'JD', 'KRA_KPI', 'APPOINTMENT_LETTER', 'POLICY_ACK'].forEach(t => call(admin, 'tpl.approve', { id: rows('Doc_Templates').find(x => x.doc_type === t && x.is_current === 'TRUE').tpl_id }));
 ok('I2. Still blocked until the authorised signatory is configured', /signatory/.test(err(hr, 'doc.issue', { id: offer.doc_id })));
 set('DOC_SIGNATORY_NAME', 'Authorised Signatory Test'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR');
@@ -329,6 +329,14 @@ ok('X1. Dashboard counters for HR and approver', call(hr, 'doc.stats').to_issue 
 ok('X2. Existing APIs unchanged (requisition list, receivables, reports still work)', call(bm, 'req.listMine').length >= 2 && call(fin, 'recv.list').length >= 3 && !!call(hr, 'report.dashboard', {}));
 ok('X3. No new record deletes: requisitions only grew', rows('Requests').length >= reqBefore);
 
+// library audit (04-Dec-2026): approves untouched system rows once; Admin-edited rows are left alone
+delete S.props.DOC_LIB_AUDITED; fresh(); X.setup();
+const curT = rows('Doc_Templates').filter(t => t.is_current === 'TRUE'), curC = rows('Doc_Clauses').filter(c => c.is_current === 'TRUE');
+ok('L1. Library audit approves every untouched current template and clause', curT.filter(t => t.created_by !== 'operations.alert@cruxindia.co.in').every(t => t.status === 'APPROVED') && curC.every(c => c.status === 'APPROVED') && curC.length === 25);
+ok('L2. Admin-edited template (JD v2) is not touched by the audit', curT.find(t => t.doc_type === 'JD').created_by === 'operations.alert@cruxindia.co.in' && !/Library audit/.test(curT.find(t => t.doc_type === 'JD').notes || '') && curT.find(t => t.doc_type === 'JD').version == 2);
+ok('L3. Audit is recorded and runs only once', rows('Activity_Log').filter(l => l.action === 'DOC_LIBRARY_AUDIT').length === 1 && (fresh(), X.setup(), rows('Activity_Log').filter(l => l.action === 'DOC_LIBRARY_AUDIT').length === 1));
+ok('L4. Approved appointment template includes transferability and statutory-benefit clauses', /TRANSFERABILITY/.test(curT.find(t => t.doc_type === 'APPOINTMENT_LETTER').body) && /STATUTORY_BENEFITS/.test(curT.find(t => t.doc_type === 'APPOINTMENT_LETTER').body));
+ok('L5. No hard-coded commercial terms left in BA clauses (notice and non-solicit periods are fields)', /\{\{ba\.notice_days\}\}/.test(curC.find(c => /^BA_TERMINATION/.test(c.clause_key)).text) && !/12 months|30 days/.test(curC.filter(c => /^BA_/.test(c.clause_key)).map(c => c.text).join(' ')));
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

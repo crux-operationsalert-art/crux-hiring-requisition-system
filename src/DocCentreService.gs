@@ -118,6 +118,46 @@ function seedDocLibrary_() {
   return { clauses: addC.length, templates: addT.length, checklist: addL.length };
 }
 
+/**
+ * One-time library audit (04-Dec-2026): the starter templates and clauses were reviewed line by line and revised
+ * (see docs/AUDIT_v2.md §7). On Admin's instruction they are approved here. Rows Admin has edited are never touched.
+ * Runs from setup() once per audit id; re-running is a no-op.
+ */
+const DOC_LIB_AUDIT_ID = '2026-12-04';
+function docLibraryAudit_() {
+  if (props_().getProperty('DOC_LIB_AUDITED') === DOC_LIB_AUDIT_ID) return null;
+  const by = (emails_(setting_('ADMIN_EMAILS'))[0] || 'admin'), when = now_(), note = 'Library audit ' + DOC_LIB_AUDIT_ID + ' – reviewed and approved on Admin instruction';
+  const sys = r => !r || r.created_by === 'setup' || r.created_by === 'library-audit';
+  let nc = 0, nt = 0;
+  CLAUSE_SEED.forEach(c => {
+    const cur = clauseCurrent_(c[0]);
+    if (cur && !sys(cur)) return;
+    if (!cur || String(cur.text) !== c[3]) {
+      const ver = cur ? num_(cur.version) + 1 : 1;
+      if (cur) writeRow_('Doc_Clauses', cur, { is_current: 'FALSE' });
+      append_('Doc_Clauses', { clause_key: c[0] + '@v' + ver, version: ver, library: c[1], title: c[2], text: c[3], status: 'APPROVED', is_current: 'TRUE', created_by: 'library-audit', created_at: when, approved_by: by, approved_at: when, notes: note });
+    } else if (cur.status !== 'APPROVED') writeRow_('Doc_Clauses', cur, { status: 'APPROVED', approved_by: by, approved_at: when, notes: note });
+    else return;
+    nc++;
+  });
+  DOC_TYPES.forEach(d => {
+    const seed = TEMPLATE_SEED[d[0]]; if (!seed) return;
+    const cur = tplCurrent_(d[0]);
+    if (cur && !sys(cur)) return;
+    if (!cur || String(cur.body) !== seed[0] || String(cur.fields) !== seed[1]) {
+      const ver = cur ? num_(cur.version) + 1 : 1;
+      if (cur) writeRow_('Doc_Templates', cur, { is_current: 'FALSE' });
+      append_('Doc_Templates', { tpl_id: 'TPL-' + d[0] + '-v' + ver, version: ver, library: d[1], doc_type: d[0], name: d[2], body: seed[0], fields: seed[1], signatories: '', ai_sections: d[4],
+        status: 'APPROVED', is_current: 'TRUE', created_by: 'library-audit', created_at: when, approved_by: by, approved_at: when, notes: note });
+    } else if (cur.status !== 'APPROVED') writeRow_('Doc_Templates', cur, { status: 'APPROVED', approved_by: by, approved_at: when, notes: note });
+    else return;
+    nt++;
+  });
+  audit_({ email: by, name: 'Library audit' }, 'DOC_LIBRARY_AUDIT', 'Doc_Templates', DOC_LIB_AUDIT_ID, '', 'approved', '', nt + ' templates, ' + nc + ' clauses', note);
+  props_().setProperty('DOC_LIB_AUDITED', DOC_LIB_AUDIT_ID);
+  return { templates: nt, clauses: nc };
+}
+
 /* ======================= values & rendering ======================= */
 const fmtDateDoc_ = v => { const s = String(v || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? Utilities.formatDate(new Date(s + 'T12:00:00+05:30'), 'Asia/Kolkata', 'dd-MMM-yyyy') : String(v || ''); };
 const fmtMoneyDoc_ = v => { const n = num_(v); return n ? n.toLocaleString('en-IN') : String(v || ''); };

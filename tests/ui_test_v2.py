@@ -68,7 +68,7 @@ with sync_playwright() as p:
     # Draft editor (appointment letter)
     open_as(page, 'hr', 'doc', {'id': DEMO['appt']})
     t = text(page)
-    ok('Draft editor shows fields grouped, submit panel and approver list', 'terms' in t.lower() and 'Submit for approval' in t and 'BUSINESS ASSOCIATE' not in t.upper() and 'Priya Nair' in page.inner_html('#main'))
+    ok('Draft editor shows fields grouped, submit panel and approver list', 'terms' in t.lower() and 'Submit for approval' in t and 'BUSINESS ASSOCIATE' not in t.upper() and 'Operations Head' in page.inner_html('#main'))
     ok('Gross salary is entered in the fields form (pre-filled 22000)', page.locator('input[type=number]').first.input_value() != '')
     shot(page, '07_doc_editor')
     page.get_by_role('button', name='Save & preview').click(); page.wait_for_timeout(1500)
@@ -117,7 +117,7 @@ with sync_playwright() as p:
 
     # BA agreement draft
     open_as(page, 'hr', 'doc', {'id': DEMO['agr']})
-    ok('BA agreement draft pre-filled from the BA profile', 'Sai Associates' in page.inner_html('#main') and 'Draft with AI' in text(page))
+    ok('BA agreement draft pre-filled from the BA profile', 'Nagpur Branch BA' in page.inner_html('#main') and 'Draft with AI' in text(page))
     shot(page, '16_ba_agreement_editor')
 
     # Charges (admin) + MIS (finance)
@@ -141,7 +141,7 @@ with sync_playwright() as p:
     open_as(page, 'bm')
     ok('Branch user sees Onboarding status nav but no Document Centre', 'Onboarding status' in page.inner_text('body') and 'HR Document Centre' not in page.inner_text('body'))
     open_as(page, 'bm', 'onb')
-    ok('Branch sees own onboarding status', 'Anil Kumar' in text(page))
+    ok('Branch sees own onboarding status', 'Sample Candidate A' in text(page))
     shot(page, '21_branch_onboarding_list')
     open_as(page, 'bm', 'onbDetail', {'id': DEMO['onb']})
     ok('Branch sees checklist without HR notes; can upload joining documents', 'Upload' in text(page) and 'Accepted by email' not in text(page))
