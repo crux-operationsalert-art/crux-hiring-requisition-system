@@ -207,6 +207,7 @@ var DEFAULT_SETTINGS = [
   ['STAT_ESIC_PCT', '3.25', 'Employer ESIC %'],
   ['STAT_ESIC_LIMIT', '21000', 'ESIC applicable up to this gross'],
   ['STAT_GRATUITY_PCT', '4.81', 'Gratuity provision % of basic'],
+  ['HOD_SELF_BYPASS', 'TRUE', 'TRUE = when a Department Head raises a request for a department they head, Department Head approval is not needed and it moves straight to the next step'],
   ['BA_HIRING_FEE_ENABLED', 'FALSE', 'TRUE = Business Associates are charged a hiring-assistance fee (charge control, MIS, invoice statements). FALSE (current policy) = no hiring charge; only salary of BA hires on Crux payroll is adjusted in BA claims'],
   ['UND_TEMPLATE_SALARY_RECOVERY_VERSION', '1', 'Auto-incremented on edit'],
   ['UND_TEMPLATE_HIRING_ASSIST_VERSION', '1', 'Auto-incremented on edit'],

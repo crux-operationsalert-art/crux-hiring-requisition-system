@@ -15,7 +15,7 @@ function login(key, email, name) {
   const c = { aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: String(++n), email: email, name: name, nonce: call('', 'auth.start').nonce };
   T[key] = call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify(c)).toString('base64url') + '.s' }).token;
 }
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a'; X.setup();
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b'; X.setup();
 login('admin', 'operations.alert@cruxindia.co.in', 'Ops Admin');
 const A = T.admin, set = (k, v) => call(A, 'admin.settingSave', { key: k, value: v });
 set('HR_EMAIL', 'hr@cruxindia.co.in'); set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');

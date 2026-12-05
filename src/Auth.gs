@@ -148,7 +148,7 @@ function meView_(ctx) {
 /* Kept deliberately short: name + mobile + where you are. Everything else is optional or captured per request. */
 const PROFILE_FIELDS_ = {
   common: ['name', 'mobile'],
-  CRUX_BM: ['location', 'department', 'designation', 'reporting_manager_email'],
+  CRUX_BM: ['location', 'department', 'designation', 'reporting_manager', 'reporting_manager_email'],
   BA_PARTNER: ['ba_firm', 'ba_location', 'designation', 'address', 'gstin'],
   CRUX_STAFF: ['department', 'designation']
 };
@@ -185,6 +185,6 @@ function saveProfile_(ctx, p) {
     return meView_(ctxFromUser_(findBy_('Users', 'user_id', ctx.sub), ctx.hd));
   });
   // invite the reporting manager if they are not using the tool yet
-  if (patch.reporting_manager_email) try { me.manager_state = userInvite_(ctx, patch.reporting_manager_email, '', 'reporting manager (approver) for ' + (patch.name || ctx.name)); } catch (e) { console.error(e); }
+  if (patch.reporting_manager_email) try { me.manager_state = userInvite_(ctx, patch.reporting_manager_email, patch.reporting_manager || '', 'reporting manager (approver) for ' + (patch.name || ctx.name)); } catch (e) { console.error(e); }
   return me;
 }

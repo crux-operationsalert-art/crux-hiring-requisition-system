@@ -16,6 +16,38 @@ function recordApproval_(ctx, r, stage, decision, comments, data, proxy) {
 
 function setStatus_(ctx, r, to, patch, note) { return transition_(ctx, r, to, patch, note); }
 
+/** After Department Head approval (or HOD bypass): Company → Finance; BA tracks → BA undertaking. Call inside the lock. */
+function deptApprovedNext_(ctx, r0, patch, note) {
+  if (r0.track === TRACKS.COMPANY) return { r: setStatus_(ctx, r0, ST.PENDING_FINANCE, patch, note), und: null };
+  const r1 = writeRow_('Requests', r0, patch);
+  const und = createUndertaking_(ctx, r1);
+  return { r: setStatus_(ctx, findById_('Requests', r0.req_id), ST.PENDING_BA_UNDERTAKING, { und_id: und.und_id, und_status: 'PENDING' }, note), und: und };
+}
+
+/** True when email is set as Head of this department (any zone) in Admin → Approvers. */
+function isHeadOf_(email, dept) {
+  email = String(email || '').toLowerCase(); dept = String(dept || '').toLowerCase();
+  return !!email && !!dept && lookups_('ROUTING').some(x => String(x.value).toLowerCase() === dept && String(x.label).toLowerCase() === email);
+}
+
+/** An HOD's own request needs no Department Head approval: record it as not needed and move on. Call inside the lock with status PENDING_DEPT_HEAD. */
+function hodBypass_(ctx, r0) {
+  const who = String(r0.requester_email).toLowerCase(), name = r0.requester_name || who;
+  const why = 'Not needed – ' + name + ' is the Head of ' + r0.department + ' (own request)';
+  append_('Approvals', { appr_id: uid_('A'), req_id: r0.req_id, cycle: r0.cycle, stage: 'DEPT_HEAD', decision: 'APPROVED', approver_email: who, approver_sub: '',
+    approver_name: name + ' (Head of ' + r0.department + ' – auto)', comments: why, data: { hod_bypass: true }, at: now_() });
+  audit_(ctx, 'HOD_BYPASS', 'Requests', r0.req_id, r0.req_id, 'dept_head_decision', '', 'APPROVED', why);
+  convAdd_(ctx, r0, 'DECISION', 'Department Head: ' + why, 'ALL');
+  const patch = { dept_head_email: who, dept_head_route_note: why, dept_head_decision: 'APPROVED', dept_head_by: why, dept_head_at: now_() };
+  return deptApprovedNext_(ctx, r0, patch, why);
+}
+
+/** Notifications after an HOD bypass (call outside the lock). */
+function hodBypassNotify_(r, und) {
+  if (r.track === TRACKS.COMPANY) notify_('FIN_PENDING', r, {});
+  if (und) { renderUndertakingDoc_(und.und_id); notify_('BA_UND_REQUIRED', r, { undLink: und.link, baEmail: und.ba_email }); }
+}
+
 function deptDecide_(ctx, id, decision, comments, proxy) {
   comments = str_(comments, 2000);
   const d = DECISIONS_[decision];
@@ -34,11 +66,9 @@ function deptDecide_(ctx, id, decision, comments, proxy) {
     if (proxy) patch.dept_head_email = proxy.email;
     if (d === 'REJECTED') return setStatus_(ctx, r0, ST.REJECTED, Object.assign(patch, { closed_at: now_(), closure_outcome: 'Rejected by Department Head' }));
     if (d === 'RETURNED') return setStatus_(ctx, r0, ST.RETURNED, patch, 'Returned by Department Head');
-    if (r0.track === TRACKS.COMPANY) return setStatus_(ctx, r0, ST.PENDING_FINANCE, patch);
-    // BA tracks: no Finance gate – generate undertaking
-    const r1 = writeRow_('Requests', r0, patch);
-    und = createUndertaking_(ctx, r1);
-    return setStatus_(ctx, findById_('Requests', id), ST.PENDING_BA_UNDERTAKING, { und_id: und.und_id, und_status: 'PENDING' });
+    const out = deptApprovedNext_(ctx, r0, patch);
+    und = out.und;
+    return out.r;
   });
   const r2 = refreshDocs_(r);
   const next = d === 'APPROVED' ? (r.track === TRACKS.COMPANY ? 'Sent to Finance for budget approval.' : 'BA undertaking has been sent for acceptance.') :

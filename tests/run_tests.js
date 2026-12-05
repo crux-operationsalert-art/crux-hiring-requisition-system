@@ -30,7 +30,7 @@ const rows = t => { fresh(); return X.readAll_(t); };
 const set = (adm, k, v) => call(adm, 'admin.settingSave', { key: k, value: v });
 
 // ---------- setup ----------
-S.props.GIS_CLIENT_ID = CID; S.props.DATA_FIXES_DONE = '2026-12-05-a';
+S.props.GIS_CLIENT_ID = CID; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b';
 const log = X.setup();
 ok('setup() creates folders, spreadsheet, 20 tabs (14 + 6 v2.0)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 20, Object.keys(Object.values(S.ss)[0].sheets).join(','));
 ok('setup() seeds confirmed HR mailbox hr@cruxindia.co.in and Finance BA notices on', X.settings_().HR_EMAIL === 'hr@cruxindia.co.in' && X.settings_().FINANCE_NOTIFY_BA_INFO === 'TRUE');
@@ -168,7 +168,13 @@ ok('    Only exported entry points are public', Object.keys(ctx).filter(k => typ
 const opsHead = login('dh.ops@cruxindia.co.in');
 call(opsHead, 'me.saveProfile', { profile: { user_type: 'CRUX_BM', reporting_manager_email: 'ceo@cruxindia.co.in', name: 'Ops Head', mobile: '9822000000', city: 'Pune', state: 'Maharashtra', employee_code: 'CRX1', designation: 'Department Head', department: 'Operations', location: 'Pune – HO', zone: 'West' } });
 d = call(opsHead, 'req.saveDraft', { data: draftData }); r = call(opsHead, 'req.submit', { id: d.req_id });
-ok('    Self-approval prevented → routed to alternate approver', r.dept_head_email === 'alt.ops@cruxindia.co.in' && /alternate/.test(r.dept_head_route_note));
+ok('    HOD raising a request for their own department: Department Head approval not needed (bypassed, recorded)', r.status !== 'PENDING_DEPT_HEAD' && r.dept_head_decision === 'APPROVED' &&
+  /Head of Operations/.test(r.dept_head_by) && X.readAll_('Approvals').some(a => a.req_id === r.req_id && a.stage === 'DEPT_HEAD' && /Not needed/.test(a.comments)) &&
+  !X.readAll_('Email_Log').some(m => m.event === 'DH_PENDING' && m.req_id === r.req_id));
+call(admin, 'admin.settingSave', { key: 'HOD_SELF_BYPASS', value: 'FALSE' });
+d = call(opsHead, 'req.saveDraft', { data: draftData }); r = call(opsHead, 'req.submit', { id: d.req_id });
+ok('    With HOD bypass switched off: self-approval prevented → routed to alternate approver', r.dept_head_email === 'alt.ops@cruxindia.co.in' && /alternate/.test(r.dept_head_route_note));
+call(admin, 'admin.settingSave', { key: 'HOD_SELF_BYPASS', value: 'TRUE' });
 
 // return & resubmit restarts chain
 call(dh, 'appr.dept', { id: (r = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: draftData }).req_id })).req_id, decision: 'APPROVE' });

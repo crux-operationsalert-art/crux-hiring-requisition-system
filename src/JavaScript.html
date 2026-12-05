@@ -218,6 +218,9 @@ function setP(o, p, v) { const ks = p.split('.'); let t = o; ks.slice(0, -1).for
 const opts = o => typeof o === 'string' ? L(o) : (o || []);
 /** d = {k,l,t,o,req,help,ph,re,ro,full}; model = object; onCh(k,v,d) */
 const ov = o => Array.isArray(o) ? o[0] : o, ol = o => Array.isArray(o) ? o[1] : o;
+/** Crux people directory (managers and approvers added before) for "pick a person" email fields. */
+function peopleList() { return h('datalist', { id: 'dl_people' }, (S.L.PEOPLE || []).map(p => h('option', { value: p.value, label: p.label }, p.label))); }
+function personOf(email) { const p = (S.L.PEOPLE || []).find(x => x.value === String(email || '').trim().toLowerCase()); return p ? { email: p.value, name: p.label.split(' – ')[0] } : null; }
 function field(d, model, onCh) {
   const v = getP(model, d.k), set = val => { setP(model, d.k, val); onCh && onCh(d.k, val, d); };
   let inp;
@@ -228,10 +231,12 @@ function field(d, model, onCh) {
   else if (d.t === 'textarea') inp = h('textarea', { placeholder: d.ph || '', readonly: d.ro, oninput: e => set(e.target.value) }, v || '');
   else if (d.t === 'bool') inp = h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', style: 'width:auto', checked: !!v, onchange: e => set(e.target.checked) }), d.cb || 'Yes');
   else {
-    const listId = d.o ? 'dl_' + d.k.replace(/\W/g, '_') : null;
+    const people = d.o === 'PEOPLE', listId = people ? 'dl_people' : d.o ? 'dl_' + d.k.replace(/\W/g, '_') : null;
     inp = h('span', {}, h('input', { type: d.t || 'text', value: v === undefined || v === null ? '' : v, placeholder: d.ph || '', readonly: d.ro, list: listId, min: d.min, step: d.t === 'number' ? 'any' : null,
-      oninput: e => set(d.t === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value), onchange: d.re ? e => onCh && onCh(d.k, getP(model, d.k), Object.assign({}, d, { commit: true })) : null }),
-      listId ? h('datalist', { id: listId }, opts(d.o).map(o => h('option', { value: ov(o) }))) : null);
+      oninput: e => { set(d.t === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value);
+        if (people && d.nameKey) { const p = personOf(e.target.value); if (p) { setP(model, d.nameKey, p.name); const n = e.target.closest('.grid') && e.target.closest('.grid').querySelector('[data-k="' + d.nameKey + '"]'); if (n) n.value = p.name; } } },
+      onchange: d.re ? e => onCh && onCh(d.k, getP(model, d.k), Object.assign({}, d, { commit: true })) : null, 'data-k': d.k }),
+      people ? peopleList() : listId ? h('datalist', { id: listId }, opts(d.o).map(o => h('option', { value: ov(o) }))) : null);
   }
   const aiBtn = d.ai && S.L.AI ? h('button', { class: 'sm ai', style: 'margin-left:8px;padding:2px 9px;font-size:11px', title: 'AI suggestion based on what you have filled', onclick: e => {
     const c = (S.w && S.w.data) || model;
@@ -246,7 +251,8 @@ function missing(defs, model) { return defs.filter(d => d.req && (!d.show || d.s
 function profileDefs(type) {
   const common = [{ k: 'name', l: 'Full name', req: 1 }, { k: 'mobile', l: 'Mobile number', t: 'tel', req: 1, ph: '10-digit mobile' }];
   if (type === 'CRUX_BM') return common.concat([{ k: 'location', l: 'Branch / location', o: 'LOCATION', req: 1, help: 'Pick or type your branch' }, { k: 'department', l: 'Department', t: 'select', o: 'DEPARTMENT' },
-    { k: 'designation', l: 'Your designation', o: 'DESIGNATION', help: 'e.g. Branch Manager' }, { k: 'reporting_manager_email', l: "Your reporting manager's email", t: 'email', req: 1, help: 'They approve your requests. If they are not on the tool yet we will email them an invite.' }]);
+    { k: 'designation', l: 'Your designation', o: 'DESIGNATION', help: 'e.g. Branch Manager' }, { k: 'reporting_manager_email', l: "Your reporting manager's email", t: 'email', o: 'PEOPLE', nameKey: 'reporting_manager', req: 1, help: 'Pick from the list or type a new email. They approve your requests; if they are not on the tool yet we add them and email an invite.' },
+    { k: 'reporting_manager', l: "Your reporting manager's name", ph: 'e.g. Manish S', help: 'Filled in when you pick someone from the list' }]);
   if (type === 'BA_PARTNER') return common.concat([{ k: 'ba_firm', l: 'BA / partner firm name', req: 1 }, { k: 'ba_location', l: 'BA location / unit', req: 1 },
     { k: 'designation', l: 'Your designation in the firm (optional)', o: 'BA_CONTACT_DESIGNATION' }, { k: 'address', l: 'Registered address of the firm (needed for agreements)', t: 'textarea', full: 1 }, { k: 'gstin', l: 'GSTIN (if registered)', ph: '15-character GSTIN' }]);
   if (type === 'CRUX_STAFF') return [{ k: 'name', l: 'Full name', req: 1 }, { k: 'designation', l: 'Designation (shown in email signatures)', ph: 'e.g. Assistant Manager HR' }, { k: 'mobile', l: 'Mobile number (optional)', t: 'tel' }, { k: 'department', l: 'Department (optional)', t: 'select', o: 'DEPARTMENT' }];
@@ -923,19 +929,27 @@ ADMIN.approvers = async () => {
   const d = await call('admin.routing'), adm = has('ADMIN');
   const stB = st => st === 'ACTIVE' ? h('span', { class: 'badge ok' }, 'Using the tool') : st === 'INVITED' ? h('span', { class: 'badge warn' }, 'Invited') : st === 'NOT_INVITED' ? h('span', { class: 'badge grey' }, 'Not invited') : '';
   const fin = { v: d.finance }, inv = { email: '', why: '' }, route = { v: d.route };
-  return h('div', {}, h('div', { class: 'alert info' }, 'Who approves a request first: the Department Head you set below for the requester\'s department. If none is set, the requester\'s reporting manager (asked at signup). Company hiring then goes to Finance. Saving an email sends that person an invite automatically if they are not on the tool yet.'),
+  let asg = { head: '', name: '', departments: [] }; try { if (S.params && S.params.asg) asg = Object.assign(asg, JSON.parse(S.params.asg)); } catch (e) { }
+  return h('div', {}, h('div', { class: 'alert info' }, 'Who approves a request first: the Department Head you set below for the requester\'s department. If none is set, the requester\'s reporting manager (asked at signup). When the requester is the Head of that department, this step is not needed and the request moves straight on. Company hiring then goes to Finance. Saving an email sends that person an invite automatically if they are not on the tool yet.'),
     h('div', { class: 'grid2' },
       h('div', { class: 'card' }, h('h2', {}, 'Finance approver(s)'), field({ k: 'v', l: 'Email(s), comma-separated', t: 'email' }, fin),
         adm ? h('button', { class: 'sm primary', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.settingSave', { key: 'FINANCE_EMAILS', value: fin.v }), 'Finance approver saved').then(() => go('admin', { tab: 'approvers' })) }, 'Save') : null),
       h('div', { class: 'card' }, h('h2', {}, 'Who approves first'), field({ k: 'v', l: '', t: 'opts', o: [['DEPT_HEAD_FIRST', 'Department Head (manager if none set)'], ['MANAGER_FIRST', 'Reporting manager (Department Head if none)']] }, route),
         adm ? h('button', { class: 'sm primary', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.settingSave', { key: 'APPROVAL_ROUTE', value: route.v }), 'Saved') }, 'Save') : null)),
-    h('div', { class: 'card' }, h('h2', {}, 'Department Heads'), table([{ l: 'Department', f: x => h('b', {}, x.department) },
-      { l: 'Department Head email', f: x => h('div', {}, h('input', { value: x.head, placeholder: 'name@cruxindia.co.in', oninput: e => x.head = e.target.value.trim(), disabled: !adm }), stB(x.head_state)) },
-      { l: 'Back-up approver (optional)', f: x => h('div', {}, h('input', { value: x.alt, placeholder: 'used when the Head raises a request', oninput: e => x.alt = e.target.value.trim(), disabled: !adm }), stB(x.alt_state)) },
+    peopleList(),
+    h('div', { class: 'card' }, h('h2', {}, 'Heads and their departments'), h('div', { class: 'help', style: 'margin-bottom:8px' }, 'One person can head several departments (e.g. a CAO heading Operations, Administration and PMO). A Head sees all requests of the departments they head, and their own requests for those departments go ahead without Department Head approval.'),
+      table([{ l: 'Head', f: x => [h('b', {}, x.name), h('div', { class: 'help' }, x.email)] }, { l: 'Departments', f: x => x.departments.join(', ') }, { l: 'Status', f: x => stB(x.state) },
+        { l: '', f: x => adm ? h('button', { class: 'sm', onclick: () => { asg.head = x.email; asg.name = x.name; asg.departments = x.departments.slice(); go('admin', { tab: 'approvers', asg: JSON.stringify(asg) }); } }, 'Change') : '' }], d.heads || [], null, 'No Department Heads set yet.'),
+      adm ? h('div', { style: 'margin-top:12px' }, h('h3', {}, 'Set the departments a person heads'), h('div', { class: 'grid' }, field({ k: 'head', l: 'Person (email)', t: 'email', o: 'PEOPLE', nameKey: 'name' }, asg), field({ k: 'name', l: 'Name' }, asg)),
+        field({ k: 'departments', l: 'Departments they head', t: 'checks', o: 'DEPARTMENT' }, asg),
+        h('button', { class: 'sm primary', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.routingAssign', asg), 'Saved – invite sent if needed').then(() => go('admin', { tab: 'approvers' })) }, 'Save departments')) : null),
+    h('div', { class: 'card' }, h('h2', {}, 'Department Heads (by department)'), table([{ l: 'Department', f: x => h('b', {}, x.department) },
+      { l: 'Department Head email', f: x => h('div', {}, h('input', { value: x.head, list: 'dl_people', placeholder: 'name@cruxindia.co.in', oninput: e => x.head = e.target.value.trim(), disabled: !adm }), stB(x.head_state)) },
+      { l: 'Back-up approver (optional)', f: x => h('div', {}, h('input', { value: x.alt, list: 'dl_people', placeholder: 'used when the Head is away', oninput: e => x.alt = e.target.value.trim(), disabled: !adm }), stB(x.alt_state)) },
       { l: '', f: x => adm ? h('button', { class: 'sm primary', onclick: e => act(e.target, () => call('admin.routingSave', { department: x.department, head: x.head, alt: x.alt }), 'Saved' + (x.head ? ' – invite sent if needed' : '')).then(() => go('admin', { tab: 'approvers' })) }, 'Save & invite') : '' }], d.departments)),
     h('div', { class: 'card' }, h('h2', {}, 'Reporting managers (from signup)'), table([{ l: 'Employee', k: 'user' }, { l: 'Reporting manager', k: 'manager' }, { l: 'Status', f: x => stB(x.state) },
       { l: '', f: x => x.state !== 'ACTIVE' ? h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.invite', { email: x.manager, why: 'reporting manager (approver) for ' + x.user }), 'Invite sent').then(() => go('admin', { tab: 'approvers' })) }, 'Send invite again') : '' }], d.managers, null, 'No one has added a reporting manager yet.')),
-    h('div', { class: 'card' }, h('h2', {}, 'Invite someone'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Email', t: 'email' }, inv), field({ k: 'why', l: 'As (shown in the invite)', ph: 'e.g. Zonal Manager – West' }, inv)),
+    h('div', { class: 'card' }, h('h2', {}, 'Invite someone'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Email', t: 'email', o: 'PEOPLE' }, inv), field({ k: 'why', l: 'As (shown in the invite)', ph: 'e.g. Zonal Manager – West' }, inv)),
       h('button', { class: 'sm primary', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.invite', inv), 'Invite sent') }, 'Send invite')));
 };
 ADMIN.rates = async () => {

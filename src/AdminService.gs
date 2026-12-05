@@ -125,6 +125,11 @@ function lookupsPublic_(ctx) {
   g.MULT = { exp: J_(setting_('EXP_MULT'), {}), qual: J_(setting_('QUAL_MULT'), {}), city: J_(setting_('CITY_MULT'), {}), feePct: num_(setting_('BA_FEE_PCT', 9)) };
   g.WORK = { start: num_(setting_('WORK_START', 10)), end: num_(setting_('WORK_END', 19)) };
   g.HR_USERS = !isStaff_(ctx) ? [] : readAll_('Users').filter(u => /HR|ADMIN/.test(effectiveRoles_(u, '').join(','))).map(u => ({ value: String(u.email).toLowerCase(), label: u.name }));
+  // Crux people directory for "pick a person" fields (reporting manager, approvers). Not sent to Business Associates.
+  g.PEOPLE = ctx.user.user_type === USER_TYPES.BA && !isStaff_(ctx) ? [] : readAll_('Users')
+    .filter(u => isEmail_(u.email) && String(u.status).toUpperCase() !== 'INACTIVE' && u.user_type !== USER_TYPES.BA)
+    .map(u => ({ value: String(u.email).toLowerCase(), label: (u.name || String(u.email).split('@')[0]) + (u.designation ? ' – ' + u.designation : '') }))
+    .sort((a, b) => a.label.localeCompare(b.label));
   g.COMPANY = companyInfo_();
   g.AI = settingBool_('AI_ENABLED') && !!props_().getProperty('GEMINI_API_KEY');
   g.STAT = { basic: num_(setting_('STAT_BASIC_PCT', 50)), pf: num_(setting_('STAT_PF_PCT', 12)), pfCap: num_(setting_('STAT_PF_WAGE_CAP', 15000)),
@@ -205,6 +210,8 @@ function routingList_(ctx) {
     departments: lookups_('DEPARTMENT').map(d => { const r = routes.find(x => String(x.value).toLowerCase() === String(d.value).toLowerCase() && (!x.parent || x.parent === '*')) || {};
       const head = String(r.label || '').toLowerCase(), alt = String(r.extra || '').toLowerCase();
       return { department: d.value, head: head, head_state: reg(head), alt: alt, alt_state: reg(alt) }; }),
+    heads: Object.values(routes.filter(x => (!x.parent || x.parent === '*') && x.label).reduce((o, x) => { const e = String(x.label).toLowerCase(), u = users.find(y => String(y.email).toLowerCase() === e) || {};
+      (o[e] = o[e] || { email: e, name: u.name || e, state: reg(e), departments: [] }).departments.push(x.value); return o; }, {})),
     managers: users.filter(u => u.reporting_manager_email).map(u => ({ user: u.name + ' <' + u.email + '>', manager: String(u.reporting_manager_email).toLowerCase(), state: reg(String(u.reporting_manager_email).toLowerCase()) })) };
 }
 
@@ -215,12 +222,26 @@ function routingSave_(ctx, a) {
   if (head && !isEmail_(head)) throw new Error('Department Head email is not valid.');
   if (alt && !isEmail_(alt)) throw new Error('Alternate approver email is not valid.');
   if (alt && alt === head) throw new Error('Alternate approver must be a different person.');
-  withLock_(() => {
-    const row = readAll_('Lookup_Master').find(x => x.category === 'ROUTING' && String(x.value).toLowerCase() === dept.toLowerCase() && (!x.parent || x.parent === '*'));
-    if (row) { audit_(ctx, 'ROUTING_CHANGE', 'Lookup_Master', 'ROUTING:' + dept, '', 'approver', row.label + ' / ' + row.extra, head + ' / ' + alt); writeRow_('Lookup_Master', row, { label: head, extra: alt, active: head ? 'TRUE' : 'FALSE' }); }
-    else if (head) { append_('Lookup_Master', { category: 'ROUTING', value: dept, label: head, parent: '*', extra: alt, sort: 0, active: 'TRUE' }); audit_(ctx, 'ROUTING_CHANGE', 'Lookup_Master', 'ROUTING:' + dept, '', 'approver', '', head + ' / ' + alt); }
-  });
+  withLock_(() => routeSet_(ctx, dept, head, alt));
   if (a.invite !== false) [head, alt].filter(Boolean).forEach(e => userInvite_(ctx, e, '', 'Department Head approver for ' + dept));
+  return routingList_(ctx);
+}
+
+/** Set every department one person heads in one go (a person can head several departments). Unticked departments they headed lose their Head. */
+function routingAssign_(ctx, a) {
+  requireRole_(ctx, ['ADMIN']);
+  const head = str_(a.head, 200).toLowerCase(), name = str_(a.name, 120);
+  if (!isEmail_(head)) throw new Error('Choose the person (email).');
+  const valid = lookups_('DEPARTMENT').map(d => String(d.value));
+  const want = (Array.isArray(a.departments) ? a.departments : String(a.departments || '').split(',')).map(x => String(x).trim()).filter(Boolean);
+  const bad = want.filter(d => valid.map(v => v.toLowerCase()).indexOf(d.toLowerCase()) < 0);
+  if (bad.length) throw new Error('Unknown department: ' + bad.join(', ') + '. Add it under Master data first.');
+  withLock_(() => {
+    want.forEach(d => routeSet_(ctx, d, head));
+    lookups_('ROUTING').filter(x => String(x.label).toLowerCase() === head && (!x.parent || x.parent === '*') && want.map(w => w.toLowerCase()).indexOf(String(x.value).toLowerCase()) < 0)
+      .forEach(x => routeSet_(ctx, x.value, ''));
+  });
+  if (want.length && a.invite !== false) userInvite_(ctx, head, name, 'Department Head approver for ' + want.join(', '));
   return routingList_(ctx);
 }
 
@@ -229,6 +250,9 @@ function userInvite_(ctx, email, name, why, force) {
   email = String(email || '').trim().toLowerCase();
   if (!isEmail_(email)) throw new Error('Invalid email: ' + email);
   const existing = readAll_('Users').find(u => String(u.email).toLowerCase() === email);
+  // a manager profile created earlier with only the email gets the real name once someone gives it
+  if (existing && !existing.user_id && str_(name, 120) && String(existing.name || '') === email.split('@')[0])
+    withLock_(() => writeRow_('Users', readAll_('Users').find(u => String(u.email).toLowerCase() === email), { name: str_(name, 120) }));
   if (existing && existing.user_id) return 'ACTIVE'; // already uses the tool
   if (existing && !force && existing.invited_at && (Date.now() - new Date(existing.invited_at).getTime()) < 24 * 3600 * 1000) return 'INVITED'; // one invite a day is enough
   if (!existing) withLock_(() => {
@@ -318,8 +342,34 @@ const DATA_FIXES_ = [
     if (y) { const sub = String(y.user_id || ''), used = readAll_('Requests').some(r => String(r.requester_email).toLowerCase() === 'shantanu.suravase@yahoo.com' || (sub && String(r.requester_sub) === sub));
       if (!used) { deleteRows_('Users', [y._row]); audit_(ctx, 'USER_DELETED', 'Users', sub || y.email, '', 'email', y.email, '', 'Second ID created by mistake (HR instruction)'); out.push('shantanu.suravase@yahoo.com deleted'); } }
     return out.join('; ') || 'nothing to change';
+  } },
+  { id: '2026-12-05-b', note: 'HR instruction 05-Dec-2026 (department heads; HOD own requests need no HOD approval)', run: ctx => {
+    const out = [];
+    ['PMO', 'Business Intelligence'].forEach(d => { if (!readAll_('Lookup_Master').some(x => x.category === 'DEPARTMENT' && String(x.value).toLowerCase() === d.toLowerCase())) {
+      append_('Lookup_Master', { category: 'DEPARTMENT', value: d, label: d, parent: '', extra: '', sort: 50, active: 'TRUE' }); out.push('department ' + d + ' added'); } });
+    [['Operations', 'manish.s@cruxindia.co.in'], ['Administration', 'manish.s@cruxindia.co.in'], ['PMO', 'manish.s@cruxindia.co.in'],
+     ['HR', 'shantanu.suravase@cruxindia.co.in'], ['Business Intelligence', 'shantanu.suravase@cruxindia.co.in']].forEach(x => { if (routeSet_(ctx, x[0], x[1])) out.push(x[0] + ' head = ' + x[1]); });
+    readAll_('Requests').filter(r => r.status === ST.PENDING_DEPT_HEAD && isHeadOf_(r.requester_email, r.department)).forEach(r => {
+      const o = hodBypass_(ctx, r); DATA_FIX_AFTER_.push(() => hodBypassNotify_(findById_('Requests', o.r.req_id), o.und)); out.push(r.req_id + ': HOD approval not needed (requester heads ' + r.department + ')'); });
+    return out.join('; ') || 'nothing to change';
   } }
 ];
+var DATA_FIX_AFTER_ = [];
+/** Set the Head of a department (all zones row), keeping its back-up approver. Call inside the lock. Returns true if it changed. */
+function routeSet_(ctx, dept, head, alt) {
+  head = String(head || '').toLowerCase();
+  const row = readAll_('Lookup_Master').find(x => x.category === 'ROUTING' && String(x.value).toLowerCase() === String(dept).toLowerCase() && (!x.parent || x.parent === '*'));
+  const newAlt = alt === undefined ? (row ? String(row.extra || '').toLowerCase() : '') : String(alt || '').toLowerCase();
+  const fixedAlt = newAlt === head ? '' : newAlt;
+  if (row) {
+    if (String(row.label).toLowerCase() === head && String(row.extra || '').toLowerCase() === fixedAlt && bool_(row.active) === !!head) return false;
+    audit_(ctx, 'ROUTING_CHANGE', 'Lookup_Master', 'ROUTING:' + dept, '', 'approver', row.label + ' / ' + row.extra, head + ' / ' + fixedAlt);
+    writeRow_('Lookup_Master', row, { label: head, extra: fixedAlt, active: head ? 'TRUE' : 'FALSE' }); return true;
+  }
+  if (!head) return false;
+  append_('Lookup_Master', { category: 'ROUTING', value: dept, label: head, parent: '*', extra: fixedAlt, sort: 0, active: 'TRUE' });
+  audit_(ctx, 'ROUTING_CHANGE', 'Lookup_Master', 'ROUTING:' + dept, '', 'approver', '', head + ' / ' + fixedAlt); return true;
+}
 function runDataFixes_(ctx) {
   ctx = ctx || { email: 'system', sub: '', user: { name: 'System' } };
   const done = String(props_().getProperty('DATA_FIXES_DONE') || '').split(',').filter(Boolean), log = [];
@@ -328,6 +378,7 @@ function runDataFixes_(ctx) {
     audit_(ctx, 'DATA_FIX', 'Settings', f.id, '', 'fix', '', f.id, f.note + ': ' + res);
     done.push(f.id); props_().setProperty('DATA_FIXES_DONE', done.join(','));
     log.push(f.id + ': ' + res);
+    DATA_FIX_AFTER_.splice(0).forEach(fn => { try { fn(); } catch (e) { console.error('data fix follow-up: ' + e); } });
   });
   return log;
 }

@@ -31,6 +31,7 @@ const API_ = {
   'rate.multipliers': { fn: (ctx, a) => multipliersSave_(ctx, a || {}) },
   'admin.routing': { fn: ctx => routingList_(ctx) },
   'admin.routingSave': { fn: (ctx, a) => routingSave_(ctx, a) },
+  'admin.routingAssign': { w: true, fn: (ctx, a) => routingAssign_(ctx, a) },
   'admin.invite': { fn: (ctx, a) => inviteApi_(ctx, a) },
   'auth.signIn': { pub: true, fn: a => authSignIn_(a.idToken) },
   'me.get': { fn: ctx => ({ me: meView_(ctx), lookups: lookupsPublic_(ctx), queue: myQueue_(ctx), warnings: has_(ctx, 'ADMIN') ? setupWarnings_() : [],

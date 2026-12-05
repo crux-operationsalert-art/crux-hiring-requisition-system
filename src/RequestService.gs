@@ -292,6 +292,7 @@ function nextReqId_() {
 
 function submit_(ctx, id) {
   requireActive_(ctx);
+  let bypass = null;
   const res = withLock_(() => {
     let r = findById_('Requests', id);
     if (!r || !isOwner_(ctx, r)) throw new Error('Requisition not found.');
@@ -316,11 +317,13 @@ function submit_(ctx, id) {
       const rate = baFee_(r);
       Object.assign(patch, { rate_id: rate.rate_id, rate_version: rate.version, fee: rate.fee, tax_name: rate.tax_name, tax_pct: rate.tax_pct });
     } else Object.assign(patch, { rate_id: '', rate_version: '', fee: '', tax_name: '', tax_pct: '' });
-    const route = routeDeptHead_(r);
+    const hod = bool_(setting_('HOD_SELF_BYPASS', 'TRUE')) && isHeadOf_(r.requester_email, r.department);
+    const route = hod ? { email: String(r.requester_email).toLowerCase(), note: '' } : routeDeptHead_(r);
     Object.assign(patch, { dept_head_email: route.email, dept_head_route_note: route.note, recruiter_email: r.status === ST.RETURNED ? r.recruiter_email : '' });
     const from = r.status;
     r = writeRow_('Requests', r, patch);
     r = transition_(ctx, r, ST.PENDING_DEPT_HEAD, {}, (from === ST.RETURNED ? 'Resubmitted (cycle ' + patch.cycle + ') – all approvals restart' : 'Submitted') + (route.note ? '; ' + route.note : ''));
+    if (hod) { const o = hodBypass_(ctx, r); r = o.r; bypass = { und: o.und }; }
     // a reinitiation closes the earlier open request it replaces (approvals are not carried forward)
     if (r.prev_ref && r.prev_ref !== r.req_id) {
       const old = findById_('Requests', r.prev_ref);
@@ -333,7 +336,7 @@ function submit_(ctx, id) {
   });
   const r = refreshDocs_(res, true);
   notify_('SUBMITTED', r, {});
-  notify_('DH_PENDING', r, {});
+  if (bypass) hodBypassNotify_(r, bypass.und); else notify_('DH_PENDING', r, {});
   flushRecvMail_(r);
   return fullView_(ctx, r);
 }

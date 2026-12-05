@@ -28,7 +28,7 @@ const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); 
 const TODAY = day(0);
 
 /* ---------- setup ---------- */
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
 X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -483,10 +483,39 @@ ok('M7. An unused user created by mistake is deleted and audited', call(admin, '
 // one-time data correction (05-Dec): signatory, Manish not a tool admin, remove the mistaken Yahoo ID
 fresh(); X.withLock_(() => { X.append_('Users', { user_id: '999001', email: 'manish.s@cruxindia.co.in', name: 'Manish', roles: 'REQUESTER,ADMIN', status: 'ACTIVE', created_at: X.now_() });
   X.append_('Users', { user_id: '999002', email: 'shantanu.suravase@yahoo.com', name: 'Shantanu (Yahoo)', roles: 'REQUESTER', status: 'ACTIVE', created_at: X.now_() }); }); X.finish_();
+const sh = login('shantanu.suravase@cruxindia.co.in', 'Shantanu Suravase'); call(sh, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'Shantanu Suravase', department: 'HR', reporting_manager_email: 'md@cruxindia.co.in' }) });
+const shReq = call(sh, 'req.submit', { id: call(sh, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'HR', justification: 'HR head own request raised before the head was set' }) }).req_id });
+const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && /Business Intelligence/.test(X.settings_().DOC_SIGNATORY_DESIGNATION) &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 1);
+  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 2);
+const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
+ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
+  ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&
+  ['Operations', 'Administration', 'PMO'].every(d => headOf(d) === 'manish.s@cruxindia.co.in') && ['HR', 'Business Intelligence'].every(d => headOf(d) === 'shantanu.suravase@cruxindia.co.in'));
+const shAfter = rows('Requests').find(r => r.req_id === shReq.req_id);
+ok('H2. A request an HOD raised for their own department that was waiting for approval moves on (approval not needed, recorded)', shWasPending && shAfter.status === 'PENDING_FINANCE' &&
+  /Head of HR/.test(shAfter.dept_head_by) && rows('Activity_Log').some(l => l.action === 'HOD_BYPASS' && l.entity_id === shReq.req_id));
+const mn = login('manish.s@cruxindia.co.in', 'Manish'); call(mn, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'Manish S', department: 'Operations', reporting_manager_email: 'md@cruxindia.co.in' }) });
+const adx = login('admin.exec@cruxindia.co.in', 'Admin Exec'); call(adx, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'Admin Exec', department: 'Administration', reporting_manager_email: 'someone.else@cruxindia.co.in' }) });
+const admReq = call(adx, 'req.submit', { id: call(adx, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'Administration', justification: 'Front office needs a receptionist for the head office' }) }).req_id });
+const pmoReq = call(adx, 'req.submit', { id: call(adx, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'PMO', justification: 'PMO needs an analyst for project tracking' }) }).req_id });
+ok('H3. A person heading several departments approves and sees requests of each of them', admReq.dept_head_email === 'manish.s@cruxindia.co.in' && pmoReq.dept_head_email === 'manish.s@cruxindia.co.in' &&
+  [admReq.req_id, pmoReq.req_id].every(id => call(mn, 'req.list', {}).some(x => x.req_id === id)) && !!call(mn, 'req.get', { id: admReq.req_id }).req_id);
+const mnReq = call(mn, 'req.submit', { id: call(mn, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'Administration', justification: 'CAO own request for Administration' }) }).req_id });
+ok('H4. HOD own request for any department they head needs no Department Head approval', mnReq.status === 'PENDING_FINANCE' && mnReq.dept_head_decision === 'APPROVED');
+const mnOther = call(mn, 'req.submit', { id: call(mn, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'Sales', justification: 'Request for a department he does not head' }) }).req_id });
+ok('H5. …but a request for a department they do not head still goes to that department\'s Head', mnOther.status === 'PENDING_DEPT_HEAD' && mnOther.dept_head_email !== 'manish.s@cruxindia.co.in');
+const asg = call(admin, 'admin.routingAssign', { head: 'new.head@cruxindia.co.in', name: 'New Head', departments: ['IT', 'Customer Support'] });
+const asg2 = call(admin, 'admin.routingAssign', { head: 'new.head@cruxindia.co.in', departments: ['IT'] });
+ok('H6. Admin sets all departments of one person in one go; unticked ones are released', (asg.heads.find(x => x.email === 'new.head@cruxindia.co.in') || {}).departments.sort().join() === 'Customer Support,IT' &&
+  (asg2.heads.find(x => x.email === 'new.head@cruxindia.co.in') || {}).departments.join() === 'IT' && headOf('Customer Support') !== 'new.head@cruxindia.co.in' &&
+  /permission/i.test(err(hr, 'admin.routingAssign', { head: 'x@cruxindia.co.in', departments: ['IT'] })) && /Unknown department/.test(err(admin, 'admin.routingAssign', { head: 'x@cruxindia.co.in', departments: ['Nope'] })));
+const nm = login('new.joiner@cruxindia.co.in', 'New Joiner'); call(nm, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'New Joiner', department: 'IT', reporting_manager: 'Rahul Mehta', reporting_manager_email: 'rahul.mehta@cruxindia.co.in' }) });
+const rm = rows('Users').find(u => u.email === 'rahul.mehta@cruxindia.co.in');
+ok('H7. A reporting manager given at signup gets a profile with their name and appears in the people list for everyone at Crux', rm && rm.name === 'Rahul Mehta' && !rm.user_id &&
+  call(sx, 'me.get').lookups.PEOPLE.some(p => p.value === 'rahul.mehta@cruxindia.co.in' && /Rahul Mehta/.test(p.label)) && call(ba, 'me.get').lookups.PEOPLE.length === 0);
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });
