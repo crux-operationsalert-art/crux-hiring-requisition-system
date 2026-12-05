@@ -638,6 +638,22 @@ function lifecycleCard(r) {
       table([{ l: 'Stage', f: s => s.label + (s.cycle > 1 ? ' (c' + s.cycle + ')' : '') }, { l: 'Owner', f: s => [s.owner, h('div', { class: 'small muted' }, s.owner_email)] }, { l: 'Entered', f: s => fmtDT(s.entered_at) },
         { l: 'Due', f: s => fmtDT(s.due_at) }, { l: 'TAT h', k: 'tat_hours' }, { l: 'Taken h', k: 'hours_taken' }, { l: 'Result', f: s => s.open ? badge(s.breached ? 'FAILED' : 'PENDING', s.breached ? 'Open – overdue' : 'Open') : badge(s.breached ? 'FAILED' : 'APPROVED', s.breached ? 'Breached' : 'Within TAT') }, { l: 'Escalations', k: 'escalations' }], r.stages)) : null);
 }
+/** Reminder / ask-for-details buttons: different for each person and stage (worked out by the server). */
+function nudgeBar(r, onDone) {
+  const opts = r.nudges || []; if (!opts.length) return null;
+  const send = (o, note, el) => act(el, () => call('req.nudge', { id: r.req_id, kind: o.kind, note: note || '' }), o.kind === 'REMIND' ? 'Reminder sent to ' + o.toLabel : 'Sent to ' + o.toLabel).then(x => onDone && onDone(x.conv));
+  return h('div', { class: 'nudges', style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;padding:10px;border:1px dashed #c9d4e6;border-radius:8px;background:#f8fbff' },
+    h('span', { class: 'small muted', style: 'margin-right:4px' }, 'Follow up:'),
+    opts.map(o => h('button', { class: 'sm' + (o.kind === 'REMIND' ? ' primary' : ''), title: 'Emails ' + o.toLabel, onclick: e => {
+      const el = e.target;
+      if (!o.note && o.kind === 'REMIND') { const m = { note: '' };
+        return modal(o.label, h('div', {}, h('p', { class: 'small' }, 'An email reminder goes to ' + o.toLabel + (/approve/.test(o.label) ? ', with Approve / Send back / Reject buttons.' : '.')), field({ k: 'note', l: 'Add a note (optional)', t: 'textarea' }, m)),
+          [{ label: 'Cancel', fn: (ev, c) => c() }, { label: 'Send reminder', cls: 'primary', fn: (ev, c) => { c(); send(o, m.note, el); } }]); }
+      const m = { note: '' };
+      modal(o.label, h('div', {}, h('p', { class: 'small' }, 'Goes by email to ' + o.toLabel + ' and is added to this conversation. Their email reply comes back here.'), field({ k: 'note', l: o.kind === 'ASK_DETAILS' ? 'What details do you need?' : 'Your question', t: 'textarea', req: 1 }, m)),
+        [{ label: 'Cancel', fn: (ev, c) => c() }, { label: 'Send', cls: 'primary', fn: (ev, c) => { if (!String(m.note).trim()) return toast('Please write what you need.', true); c(); send(o, m.note, el); } }]);
+    } }, o.label)));
+}
 function conversationCard(r) {
   const box = h('div', { class: 'thread' }), m = { text: '', internal: false };
   const paint = list => { box.innerHTML = ''; list.slice().reverse().forEach(x => box.appendChild(h('div', { class: 'msg ' + x.kind + (x.internal ? ' internal' : '') },
@@ -648,6 +664,7 @@ function conversationCard(r) {
   const internal = (has('HR') || has('ADMIN') || has('FINANCE')) ? h('label', { class: 'row small', style: 'gap:6px' }, h('input', { type: 'checkbox', style: 'width:auto', onchange: e => m.internal = e.target.checked }), 'Internal note (HR/Finance only)') : null;
   return h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Conversation & activity (' + (r.conversation || []).length + ')'),
     h('label', { class: 'small row', style: 'gap:6px' }, h('input', { type: 'checkbox', style: 'width:auto', checked: true, onchange: e => paint((r.conversation || []).filter(x => e.target.checked || x.kind === 'COMMENT' || x.kind === 'DECISION')) }), 'Show system & email events')),
+    nudgeBar(r, list => { r.conversation = list; paint(list); }),
     ['CANCELLED', 'REJECTED'].indexOf(r.status) < 0 || true ? h('div', { style: 'margin-bottom:10px' }, ta, h('div', { class: 'row', style: 'margin-top:6px' }, internal, h('span', { class: 'grow' }),
       h('button', { class: 'primary sm', onclick: e => act(e.target, () => call('conv.post', { id: r.req_id, text: ta.value, internal: m.internal }), 'Message posted & emailed').then(list => { r.conversation = list; ta.value = ''; paint(list); }) }, 'Post message'))) : null, box);
 }
@@ -813,7 +830,12 @@ VIEWS.hr = async p => {
   const f = p.filters || { status: 'OPEN' }, rows = await readCall('req.list', { filters: f });
   const groups = [['New / pending approval', r => /^PENDING|RETURNED/.test(r.status)], ['Ready to source', r => r.status === 'APPROVED'], ['Sourcing / screening', r => ['SOURCING', 'SCREENING'].indexOf(r.status) >= 0],
     ['Interviews', r => r.status === 'INTERVIEWS'], ['Offer released', r => r.status === 'OFFER_RELEASED'], ['On hold', r => r.status === 'ON_HOLD']];
-  return h('div', {}, h('h1', {}, 'HR Talent Acquisition desk'), filterBar(f, nf => go('hr', { filters: nf })),
+  const remindAll = e => act(e.target, () => call('admin.remindAll', { dryRun: true })).then(p => {
+    if (!p.count) return toast('Nothing is pending with anyone right now.');
+    modal('Send reminders to everyone with a pending action', h('div', {}, h('p', {}, p.count + ' requisition(s) – one email to each person the action is pending with. BA undertakings get a fresh link.'),
+      table([{ l: 'Req', k: 'req_id' }, { l: 'Position', k: 'designation' }, { l: 'Stage', k: 'status' }, { l: 'Pending with', f: x => x.role + ': ' + x.to }], p.items)),
+      [{ label: 'Cancel', fn: (ev, c) => c() }, { label: 'Send ' + p.count + ' reminder(s)', cls: 'primary', fn: (ev, c) => act(ev.target, () => call('admin.remindAll', {}), 'Reminders sent').then(() => c()) }]); });
+  return h('div', {}, h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'HR Talent Acquisition desk'), h('button', { class: 'sm primary', onclick: remindAll }, 'Send reminders to all pending')), filterBar(f, nf => go('hr', { filters: nf })),
     h('div', { class: 'stats', style: 'margin-bottom:12px' }, groups.map(g => h('div', { class: 'stat' }, h('b', {}, rows.filter(g[1]).length), h('span', {}, g[0])))),
     table(reqCols.concat([{ l: 'Recruiter', k: 'recruiter_email' }, { l: 'Age (days)', f: r => r.submitted_at ? Math.floor((Date.now() - new Date(r.submitted_at)) / 864e5) : '' }]), rows, r => go('detail', { id: r.req_id }), 'No requisitions match.'));
 };

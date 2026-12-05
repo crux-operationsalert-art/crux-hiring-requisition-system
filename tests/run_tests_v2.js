@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
-  'EmailService', 'MailInService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -28,7 +28,7 @@ const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); 
 const TODAY = day(0);
 
 /* ---------- setup ---------- */
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
 X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -489,7 +489,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && /Business Intelligence/.test(X.settings_().DOC_SIGNATORY_DESIGNATION) &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 2);
+  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 3 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&
@@ -577,6 +577,27 @@ S.relayOld = true; mi = call(admin, 'admin.mailIn', { run: true }); S.relayOld =
 ok('E10. If the hr@ relay is still the old version, Admin sees a clear message; only Admin/HR can see reply status', /old version/.test(mi.status) && /permission/i.test(err(bm, 'admin.mailIn', {})));
 const baMail = S.mails.filter(m => /ba\.partner@gmail\.com/.test(m.to)).pop();
 ok('E11. Emails that go outside Crux (BA) carry no cost figures or reply buttons', !baMail || (!/Total yearly cost|Yearly CTC/.test(baMail.opts.htmlBody || '') && !/Decide by email/.test(baMail.opts.htmlBody || '') && /Monthly gross per person/.test(baMail.opts.htmlBody || '')));
+
+/* ---------- N-series: reminders and ask-for-details buttons (05-Dec-2026) ---------- */
+const nq = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Request to test reminders and follow-ups' }) }).req_id });
+const nAppr = login(nq.dept_head_email, 'Approver');
+const vReqr = call(bm, 'req.get', { id: nq.req_id }), vAppr = call(nAppr, 'req.get', { id: nq.req_id }), vHr = call(hr, 'req.get', { id: nq.req_id });
+const kinds = v => (v.nudges || []).map(o => o.kind).sort().join();
+ok('F1. Buttons differ by person: requester can remind the approver and ask HR; approver can ask the requester for details and ask HR; HR can remind and ask for details',
+  kinds(vReqr) === 'ASK_HR,REMIND' && /Remind .* to approve/.test(vReqr.nudges.find(o => o.kind === 'REMIND').label) && kinds(vHr) === 'ASK_DETAILS,REMIND' && /ASK_DETAILS/.test(kinds(vAppr)) && !/REMIND/.test(kinds(vAppr)));
+const before = S.mails.length;
+call(bm, 'req.nudge', { id: nq.req_id, kind: 'REMIND', note: 'Joining planned for 1 Jan' });
+const nm1 = S.mails.slice(before).find(m => m.subject.indexOf('[' + nq.req_id + '] Reminder from Pune BM') === 0);
+ok('F2. Requester\'s reminder goes to the approver with the details and Approve / Send back / Reject buttons, and shows in the conversation', !!nm1 && nm1.to.indexOf(nq.dept_head_email) >= 0 &&
+  /Joining planned for 1 Jan/.test(nm1.body) && />Approve<\/a>/.test(nm1.opts.htmlBody) && /Why needed/.test(nm1.opts.htmlBody) && rows('Conversation').some(c => c.req_id === nq.req_id && c.kind === 'NUDGE' && /Reminder sent/.test(c.text)));
+ok('F3. A second reminder within 2 hours is held back; a question needs text; an unrelated user gets nothing', /last 2 hours/.test(err(bm, 'req.nudge', { id: nq.req_id, kind: 'REMIND' })) &&
+  /write what you need/.test(err(nAppr, 'req.nudge', { id: nq.req_id, kind: 'ASK_DETAILS', note: '' })) && /access denied/i.test(err(bm2, 'req.nudge', { id: nq.req_id, kind: 'REMIND' })));
+call(nAppr, 'req.nudge', { id: nq.req_id, kind: 'ASK_DETAILS', note: 'Which branch will this person sit in?' });
+ok('F4. Approver asks the requester for details by email; the reply comes back into the requisition', S.mails.some(m => m.subject.indexOf('[' + nq.req_id + '] Details needed by ') === 0 && /branch\.pune@/.test(m.to) && /Which branch/.test(m.body) && /Just reply to this email/.test(m.body)));
+const dry = call(hr, 'admin.remindAll', { dryRun: true }), mailsB = S.mails.length, all = call(hr, 'admin.remindAll', {});
+ok('F5. HR sends reminders to everyone with a pending action (preview first); each email goes to the person it is pending with', dry.count > 0 && dry.count === all.count && dry.items.some(x => x.req_id === nq.req_id) &&
+  S.mails.slice(mailsB).some(m => m.subject.indexOf('[' + nq.req_id + '] Reminder: action pending with you') === 0 && m.to.indexOf(nq.dept_head_email) >= 0 && /Department Head approval is pending with you/.test(m.body)) &&
+  /permission/i.test(err(bm, 'admin.remindAll', {})));
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });

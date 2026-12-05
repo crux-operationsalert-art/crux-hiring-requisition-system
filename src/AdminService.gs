@@ -352,6 +352,11 @@ const DATA_FIXES_ = [
     readAll_('Requests').filter(r => r.status === ST.PENDING_DEPT_HEAD && isHeadOf_(r.requester_email, r.department)).forEach(r => {
       const o = hodBypass_(ctx, r); DATA_FIX_AFTER_.push(() => hodBypassNotify_(findById_('Requests', o.r.req_id), o.und)); out.push(r.req_id + ': HOD approval not needed (requester heads ' + r.department + ')'); });
     return out.join('; ') || 'nothing to change';
+  } },
+  { id: '2026-12-05-c', note: 'HR instruction 05-Dec-2026: send reminders to everyone with a pending action', run: ctx => {
+    DATA_FIX_AFTER_.push(() => { const hr = Object.assign({}, ctx, { email: 'system', sub: 'system', user: { name: 'Crux India HR' }, roles: ['HR'], active: true });
+      const res = remindAll_(hr); console.log('Reminders sent: ' + res.count); });
+    return 'reminders queued for every requisition with a pending action';
   } }
 ];
 var DATA_FIX_AFTER_ = [];

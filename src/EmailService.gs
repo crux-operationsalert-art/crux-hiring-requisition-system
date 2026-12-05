@@ -134,6 +134,7 @@ function mailDetails_(event, r, m, external) {
     case 'OFFER_RELEASED': add('Candidate', r.candidate_name); add('Offer date', when(r.offer_date)); add('Expected joining', when(r.joining_date)); status(); break;
     case 'FILLED': add('Candidate', r.candidate_name); add('Joining date', when(r.joining_date)); status(); break;
     case 'CANCELLED_HOLD': status(); add('Reason / outcome', r.closure_outcome || m.comments); break;
+    case 'NUDGE': if (m.kind !== 'REMIND') { status(); break; } // falls through for reminders
     case 'REMINDER': case 'TAT_DUE_SOON': case 'TAT_BREACH': why(); pay(); costs(); status(); add('Waiting since', d_(r.status_since)); due(); break;
     case 'POSITIONS_CHANGED': role(); pay(); costs(); status(); break;
     case 'ON_BEHALF': case 'EMAIL_ACTION_DONE': status(); add('Next step', r.status === ST.PENDING_FINANCE ? 'Finance budget approval' : r.status === ST.PENDING_BA_UNDERTAKING ? 'BA undertaking' : r.status === ST.APPROVED ? 'HR starts recruitment' : ''); break;
@@ -146,7 +147,7 @@ function mailDetails_(event, r, m, external) {
 /** Reply buttons (open a ready reply to HR) for the person whose approval is pending. Approval also works in the app. */
 function mailButtons_(event, r, subject, extra) {
   const pend = (event === 'DH_PENDING' && r.status === ST.PENDING_DEPT_HEAD) || (event === 'FIN_PENDING' && r.status === ST.PENDING_FINANCE) ||
-    (['REMINDER', 'TAT_DUE_SOON', 'TAT_BREACH'].indexOf(event) >= 0 && [ST.PENDING_DEPT_HEAD, ST.PENDING_FINANCE].indexOf(r.status) >= 0);
+    ((['REMINDER', 'TAT_DUE_SOON', 'TAT_BREACH'].indexOf(event) >= 0 || (event === 'NUDGE' && extra.kind === 'REMIND')) && [ST.PENDING_DEPT_HEAD, ST.PENDING_FINANCE].indexOf(r.status) >= 0);
   if (!pend || !bool_(setting_('MAIL_REPLIES_ENABLED', 'TRUE')) || !bool_(setting_('MAIL_REPLY_ACTIONS', 'TRUE'))) return [];
   const to = emails_(setting_('HR_EMAIL'))[0]; if (!to) return [];
   const subj = 'Re: ' + subject.replace(/^Re:\s*/i, ''), fin = r.status === ST.PENDING_FINANCE;

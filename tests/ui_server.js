@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), http = require('http');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'MailInService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_ };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client';
@@ -15,7 +15,7 @@ function login(key, email, name) {
   const c = { aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: String(++n), email: email, name: name, nonce: call('', 'auth.start').nonce };
   T[key] = call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify(c)).toString('base64url') + '.s' }).token;
 }
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b'; X.setup();
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c'; X.setup();
 login('admin', 'operations.alert@cruxindia.co.in', 'Ops Admin');
 const A = T.admin, set = (k, v) => call(A, 'admin.settingSave', { key: k, value: v });
 set('HR_EMAIL', 'hr@cruxindia.co.in'); set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
