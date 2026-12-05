@@ -47,13 +47,35 @@ function financeInvolved_(r) {
 function wasApprover_(ctx, r) {
   return readAll_('Approvals').some(a => a.req_id === r.req_id && String(a.approver_email).toLowerCase() === ctx.email);
 }
+/** Departments this person heads (Admin → Approvers: Department Head column). */
+function headedDepts_(email) {
+  email = String(email || '').toLowerCase();
+  return lookups_('ROUTING').filter(x => String(x.label).toLowerCase() === email).map(x => String(x.value).toLowerCase());
+}
+/** Everyone reporting to this person, directly or further down (by the reporting manager in each profile). */
+function teamEmails_(email) {
+  email = String(email || '').toLowerCase();
+  const users = readAll_('Users'), out = {}; let frontier = [email];
+  for (let depth = 0; depth < 6 && frontier.length; depth++) {
+    const next = users.filter(u => frontier.indexOf(String(u.reporting_manager_email || '').toLowerCase()) >= 0).map(u => String(u.email).toLowerCase()).filter(e => e && !out[e] && e !== email);
+    next.forEach(e => out[e] = 1); frontier = next;
+  }
+  return Object.keys(out);
+}
+/**
+ * Who can see a requisition (05-Dec-2026 rule): HR and tool Admin see all; a manager / Department Head sees only
+ * requests of the department they head and of their own team; anyone sees their own; an approver sees what is (or was)
+ * routed to them; Finance sees what reaches Finance; the BA sees its own BA request. Nobody else.
+ */
 function canView_(ctx, r) {
   if (isOwner_(ctx, r)) return true;
   if (r.status === ST.DRAFT) return false;
   if (isStaff_(ctx)) return true;
   if (String(r.dept_head_email).toLowerCase() === ctx.email) return true;
+  if (headedDepts_(ctx.email).indexOf(String(r.department || '').toLowerCase()) >= 0) return true;
+  if (teamEmails_(ctx.email).indexOf(String(r.requester_email || '').toLowerCase()) >= 0) return true;
   if (has_(ctx, 'FINANCE') && financeInvolved_(r)) return true;
-  if (String(J_(r.ba_details, {}).ba_signatory_email).toLowerCase() === ctx.email && r.status !== ST.DRAFT) return true;
+  if (String(J_(r.ba_details, {}).ba_signatory_email).toLowerCase() === ctx.email) return true;
   return wasApprover_(ctx, r);
 }
 /** HR-internal fields are removed for everyone outside HR / Admin; budget detail only for Finance, the requester and the approver. */

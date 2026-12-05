@@ -28,7 +28,7 @@ const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); 
 const TODAY = day(0);
 
 /* ---------- setup ---------- */
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
 X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -460,6 +460,33 @@ call(admin, 'admin.routingSave', { department: 'Legal', head: 'not.yet@cruxindia
 ok('V5. Saving several departments for the same person sends at most one invite a day', S.mails.filter(m => /not\.yet@/.test(m.to)).length - routeBefore <= 1);
 const vReq2 = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'Legal', justification: 'Legal team needs one more person' }) }).req_id }).req_id;
 ok('V6. HR is warned when the approver has never signed in', call(hr, 'req.get', { id: vReq2 }).approver_not_active === 'not.yet@cruxindia.co.in' && !call(bm, 'req.get', { id: vReq2 }).approver_not_active);
+
+/* ---------- M-series: managers see only their department / team (05-Dec-2026) ---------- */
+call(admin, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Sales', parent: '*', label: 'head.sales@cruxindia.co.in' } });
+const hs = login('head.sales@cruxindia.co.in', 'Sales Head'); call(hs, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'Sales Head', department: 'Sales', reporting_manager_email: 'md@cruxindia.co.in' }) });
+const sx = login('exec.sales@cruxindia.co.in', 'Sales Exec'); call(sx, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'Sales Exec', department: 'Sales', reporting_manager_email: 'head.sales@cruxindia.co.in' }) });
+const tm = login('team.member@cruxindia.co.in', 'Team Member'); call(tm, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof, { name: 'Team Member', department: 'Operations', reporting_manager_email: 'head.sales@cruxindia.co.in' }) });
+const salesReq = call(sx, 'req.submit', { id: call(sx, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'Sales', justification: 'Sales team needs a new executive' }) }).req_id }).req_id;
+const opsReq = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Ops request for visibility test' }) }).req_id }).req_id;
+const teamReq = call(tm, 'req.submit', { id: call(tm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Raised by a Sales Head team member in Operations' }) }).req_id }).req_id;
+ok('M1. A Department Head sees requests of the department they head', !!call(hs, 'req.get', { id: salesReq }).req_id && call(hs, 'req.list', {}).some(x => x.req_id === salesReq));
+ok('M2. …and of their own team, even in another department', !!call(hs, 'req.get', { id: teamReq }).req_id);
+ok('M3. …but not other departments requests', /access denied/i.test(err(hs, 'req.get', { id: opsReq })) && !call(hs, 'req.list', {}).some(x => x.req_id === opsReq) &&
+  /access denied/i.test(err(dh, 'req.get', { id: salesReq })) && !call(dh, 'report.dashboard', { scope: 'all' }).cards.some(() => false));
+ok('M4. Another manager / branch user sees neither', /access denied/i.test(err(bm2, 'req.get', { id: salesReq })) && /access denied/i.test(err(sx, 'req.get', { id: opsReq })));
+ok('M5. HR and tool Admin see all', [salesReq, opsReq, teamReq].every(id => !!call(hr, 'req.get', { id: id }).req_id && !!call(admin, 'req.get', { id: id }).req_id));
+ok('M6. Only Admin deletes users; a user with requests cannot be deleted', /permission/i.test(err(hr, 'admin.userDelete', { key: 'nobody@x.com', reason: 'test' })) &&
+  /suspend the account/.test(err(admin, 'admin.userDelete', { key: 'exec.sales@cruxindia.co.in', reason: 'test' })));
+fresh(); X.withLock_(() => X.append_('Users', { user_id: '', email: 'mistake@gmail.com', name: 'Mistake', roles: 'REQUESTER', status: 'ACTIVE', created_at: X.now_() })); X.finish_();
+ok('M7. An unused user created by mistake is deleted and audited', call(admin, 'admin.userDelete', { key: 'mistake@gmail.com', reason: 'Created by mistake' }).deleted === 'mistake@gmail.com' &&
+  !rows('Users').some(u => u.email === 'mistake@gmail.com') && rows('Activity_Log').some(l => l.action === 'USER_DELETED'));
+// one-time data correction (05-Dec): signatory, Manish not a tool admin, remove the mistaken Yahoo ID
+fresh(); X.withLock_(() => { X.append_('Users', { user_id: '999001', email: 'manish.s@cruxindia.co.in', name: 'Manish', roles: 'REQUESTER,ADMIN', status: 'ACTIVE', created_at: X.now_() });
+  X.append_('Users', { user_id: '999002', email: 'shantanu.suravase@yahoo.com', name: 'Shantanu (Yahoo)', roles: 'REQUESTER', status: 'ACTIVE', created_at: X.now_() }); }); X.finish_();
+delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
+ok('M8. Data correction applied once on the first request after deployment', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && /Business Intelligence/.test(X.settings_().DOC_SIGNATORY_DESIGNATION) &&
+  !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
+  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 1);
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });

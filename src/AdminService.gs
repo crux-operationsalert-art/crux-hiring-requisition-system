@@ -281,3 +281,53 @@ function usersDedupe_(ctx) {
     return out;
   });
 }
+
+/** Delete a user created by mistake – only if they have never raised, approved or owned anything. Admin only; audited. */
+function userDelete_(ctx, key, reason) {
+  requireRole_(ctx, ['ADMIN']);
+  reason = str_(reason, 300); if (!reason) throw new Error('Give a reason for deleting the user.');
+  return withLock_(() => {
+    const k = String(key || '').trim().toLowerCase(), u = readAll_('Users').find(x => String(x.email).toLowerCase() === k || (x.user_id && String(x.user_id) === k));
+    if (!u) throw new Error('User not found.');
+    if (String(u.email).toLowerCase() === ctx.email) throw new Error('You cannot delete your own account.');
+    const e = String(u.email).toLowerCase(), sub = String(u.user_id || '');
+    const used = readAll_('Requests').some(r => String(r.requester_email).toLowerCase() === e || (sub && String(r.requester_sub) === sub)) ||
+      readAll_('Approvals').some(a => String(a.approver_email).toLowerCase() === e) ||
+      readAll_('Onboarding').some(o => String(o.subject_email || '').toLowerCase() === e);
+    if (used) throw new Error('This user has requisitions, approvals or onboarding records – suspend the account instead of deleting it.');
+    deleteRows_('Users', [u._row]);
+    audit_(ctx, 'USER_DELETED', 'Users', sub || e, '', 'email', e, '', reason);
+    return { deleted: e };
+  });
+}
+
+/**
+ * One-time data corrections agreed with HR (applied once, audited): run from setup() and, so they apply as soon as a new
+ * version is live, on the first signed-in request after deployment.
+ */
+const DATA_FIXES_ = [
+  { id: '2026-12-05-a', note: 'HR instruction 05-Dec-2026', run: ctx => {
+    const out = [], users = () => readAll_('Users'), set = (k, v) => { const r = readAll_('Settings').find(x => x.key === k);
+      if (r && String(r.value) !== v) { writeRow_('Settings', r, { value: v, updated_by: 'data-fix', updated_at: now_() }); out.push(k + ' set'); } };
+    set('DOC_SIGNATORY_NAME', 'Shantanu Suravase');
+    set('DOC_SIGNATORY_DESIGNATION', 'AVP Human Resources and Business Intelligence');
+    const m = users().find(u => String(u.email).toLowerCase() === 'manish.s@cruxindia.co.in');
+    if (m && /ADMIN/.test(String(m.roles))) { const roles = String(m.roles).split(',').filter(x => x.trim() && x.trim() !== 'ADMIN').join(',') || 'REQUESTER';
+      writeRow_('Users', m, { roles: roles }); audit_(ctx, 'USER_ADMIN', 'Users', m.user_id || m.email, '', 'roles', m.roles, roles, 'Not a tool Admin – heads the Administration department (HR instruction)'); out.push('manish.s: ADMIN removed'); }
+    const y = users().find(u => String(u.email).toLowerCase() === 'shantanu.suravase@yahoo.com');
+    if (y) { const sub = String(y.user_id || ''), used = readAll_('Requests').some(r => String(r.requester_email).toLowerCase() === 'shantanu.suravase@yahoo.com' || (sub && String(r.requester_sub) === sub));
+      if (!used) { deleteRows_('Users', [y._row]); audit_(ctx, 'USER_DELETED', 'Users', sub || y.email, '', 'email', y.email, '', 'Second ID created by mistake (HR instruction)'); out.push('shantanu.suravase@yahoo.com deleted'); } }
+    return out.join('; ') || 'nothing to change';
+  } }
+];
+function runDataFixes_(ctx) {
+  ctx = ctx || { email: 'system', sub: '', user: { name: 'System' } };
+  const done = String(props_().getProperty('DATA_FIXES_DONE') || '').split(',').filter(Boolean), log = [];
+  DATA_FIXES_.filter(f => done.indexOf(f.id) < 0).forEach(f => {
+    const res = withLock_(() => f.run(ctx));
+    audit_(ctx, 'DATA_FIX', 'Settings', f.id, '', 'fix', '', f.id, f.note + ': ' + res);
+    done.push(f.id); props_().setProperty('DATA_FIXES_DONE', done.join(','));
+    log.push(f.id + ': ' + res);
+  });
+  return log;
+}

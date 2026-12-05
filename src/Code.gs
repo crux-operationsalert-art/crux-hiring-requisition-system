@@ -85,6 +85,7 @@ const API_ = {
   'admin.users': { fn: ctx => usersList_(ctx) },
   'admin.userUpdate': { fn: (ctx, a) => userUpdate_(ctx, a.key, a.patch || {}) },
   'admin.usersDedupe': { w: true, fn: ctx => { requireRole_(ctx, ['ADMIN']); return { merged: usersDedupe_(ctx), users: usersList_(ctx) }; } },
+  'admin.userDelete': { w: true, fn: (ctx, a) => userDelete_(ctx, a.key, a.reason) },
   'admin.userAdd': { fn: (ctx, a) => userAdd_(ctx, a.email, a.roles, a.name) },
   'admin.lookups': { fn: ctx => lookupsAdmin_(ctx) },
   'admin.lookupSave': { fn: (ctx, a) => lookupSave_(ctx, a.row || {}, a.original) },
@@ -178,6 +179,7 @@ function api(token, method, args) {
     else {
       const ctx = requireSession_(token);
       DB_.actor = ctx;
+      try { if (props_().getProperty('DATA_FIXES_DONE') !== DATA_FIXES_.map(f => f.id).join(',')) runDataFixes_({ email: 'system', sub: '', user: { name: 'System' } }); } catch (e) { console.error('data fix: ' + e); }
       if (def.w && settingBool_('MAINTENANCE') && !has_(ctx, 'ADMIN')) throw new Error('The system is in maintenance mode (storage migration). Please try again later.');
       data = def.fn(ctx, args || {});
     }
@@ -235,6 +237,7 @@ function setup() {
     seedDocLibrary_();
     const la = docLibraryAudit_(); if (la) log.push('HR document library audit ' + DOC_LIB_AUDIT_ID + ': approved ' + la.templates + ' templates and ' + la.clauses + ' clauses.');
     const bm = baModelMigrate_(); if (bm) log.push('BA payroll model ' + BA_MODEL_ID + ': ' + bm.checklist + ' checklist rows updated; undertaking wording ' + bm.undertaking + '.');
+    runDataFixes_().forEach(x => log.push('Data correction ' + x));
     const dd = usersDedupe_(); if (dd.length) log.push('Duplicate users merged: ' + dd.map(x => x.email + ' (' + x.removed + ' extra)').join(', ') + '.');
     emails_(setting_('ADMIN_EMAILS')).forEach(e => {
       if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))

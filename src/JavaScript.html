@@ -899,7 +899,10 @@ ADMIN.users = async () => {
       { l: 'Mobile', k: 'mobile' }, { l: 'Roles', f: u => { const cur = String(u.roles || '').split(','), m = { r: cur.filter(x => x && x !== 'REQUESTER') };
         return adm ? h('div', {}, field({ k: 'r', l: '', t: 'checks', o: [['HR', 'HR'], ['FINANCE', 'Finance'], ['ADMIN', 'Admin'], ['DOC_APPROVER', 'Doc approver']] }, m), h('div', { class: 'small muted' }, 'Effective: ' + u.effective_roles.join(', ')), h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.userUpdate', { key: u.user_id || u.email, patch: { roles: m.r } }), 'Roles saved').then(() => go('admin', { tab: 'users' })) }, 'Save roles')) : u.effective_roles.join(', '); } },
       { l: 'Status', f: u => h('select', { onchange: e => act(null, () => call('admin.userUpdate', { key: u.user_id || u.email, patch: { status: e.target.value } }), 'Status updated') }, ['ACTIVE', 'PENDING', 'INACTIVE'].map(s => h('option', { selected: u.status === s ? 'selected' : null }, s))) },
-      { l: 'Last login', f: u => fmtDT(u.last_login) }], us));
+      { l: 'Last login', f: u => fmtDT(u.last_login) },
+      { l: '', f: u => adm && String(u.email).toLowerCase() !== String(S.me.email).toLowerCase() ? h('button', { class: 'sm', title: 'Delete a user created by mistake (only if they have no requests or approvals)', onclick: async e => {
+        const why = await ask('Delete ' + u.email + '?', 'Reason (e.g. created by mistake). Users with requests or approvals cannot be deleted – suspend them instead.', { input: true, required: true }); if (!why) return;
+        act(e.target, () => call('admin.userDelete', { key: u.email, reason: why }), 'User deleted').then(() => go('admin', { tab: 'users' })); } }, 'Delete') : null }], us));
 };
 ADMIN.lookups = async () => {
   const rows = await call('admin.lookups'), cats = Array.from(new Set(rows.map(r => r.category).concat(['ROUTING', 'COST_CENTRE']))).sort();
