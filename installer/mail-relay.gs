@@ -1,6 +1,9 @@
 /**
  * Crux Hiring Requisitions – HR mail relay.
- * Lets the hiring app send every email genuinely FROM hr@cruxindia.co.in.
+ * Lets the hiring app send every email genuinely FROM hr@cruxindia.co.in, and read the REPLIES people send back
+ * (only messages whose subject carries a requisition number like [HR-2026-0004]; nothing else in the mailbox is read).
+ * Version 2 (05-Dec-2026): adds reading replies. To update: paste this file over the old one, Save, run `authorize`,
+ * then Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy (the URL stays the same).
  *
  * Install (once, signed in as hr@cruxindia.co.in):
  *   1. script.google.com → New project → name it "Crux HR Mail Relay" → paste this file.
@@ -21,6 +24,8 @@ function doPost(e) {
     const secret = PropertiesService.getScriptProperties().getProperty('RELAY_SECRET');
     const trusted = ALLOWED_SENDERS.indexOf(caller) >= 0 || (secret && p.secret === secret);
     if (!trusted) return out_({ ok: false, error: 'Not allowed (' + (caller || 'unknown caller') + ')' });
+    if (p.action === 'inbox') return out_(inbox_(p));
+    if (p.action === 'ack') return out_(ack_(p));
     if (!p.to || !p.subject) return out_({ ok: false, error: 'Missing recipient or subject' });
     const opts = { htmlBody: String(p.html || ''), name: String(p.name || 'Crux India HR') };
     if (p.cc) opts.cc = String(p.cc);
@@ -30,6 +35,45 @@ function doPost(e) {
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
+}
+
+const REPLY_LABEL = 'Crux-App-Read';
+
+/** Unread-by-the-app replies to requisition emails (last 14 days), oldest first. Message bodies are capped. */
+function inbox_(p) {
+  const max = Math.min(Number(p.max) || 20, 50), me = Session.getEffectiveUser().getEmail().toLowerCase(), out = [];
+  const threads = GmailApp.search('subject:"[HR-" newer_than:14d -label:' + REPLY_LABEL + ' -from:' + me, 0, 50);
+  const done = GmailApp.getUserLabelByName(REPLY_LABEL);
+  threads.forEach(t => t.getMessages().forEach(m => {
+    if (out.length >= max) return;
+    const from = String(m.getFrom() || ''), fromAddr = (from.match(/<([^>]+)>/) || [, from])[1].trim().toLowerCase();
+    if (fromAddr === me || m.isDraft()) return;
+    const props = PropertiesService.getScriptProperties(), key = 'A:' + m.getId();
+    if (props.getProperty(key)) return; // acknowledged already (thread label covers older messages too)
+    if (!/\[HR-\d{4}-\d{3,}\]/.test(m.getSubject())) return;
+    out.push({ id: m.getId(), threadId: t.getId(), from: from, to: m.getTo(), cc: m.getCc(), date: m.getDate().toISOString(), subject: m.getSubject(),
+      plain: String(m.getPlainBody() || '').slice(0, 20000), html: String(m.getBody() || '').slice(0, 60000),
+      auth: [m.getHeader('Authentication-Results'), m.getHeader('ARC-Authentication-Results')].filter(Boolean).join('\n').slice(0, 3000),
+      autoSubmitted: /auto-(replied|generated)/i.test(m.getHeader('Auto-Submitted') || '') || /bulk|auto_reply|junk/i.test(m.getHeader('Precedence') || ''),
+      attachments: m.getAttachments().map(a => a.getName()).slice(0, 10) });
+  }));
+  return { ok: true, messages: out.sort((a, b) => a.date < b.date ? -1 : 1), label: !!done };
+}
+
+/** The app has handled these messages: remember them and label the thread once all its messages are handled. */
+function ack_(p) {
+  const ids = (p.ids || []).slice(0, 100), props = PropertiesService.getScriptProperties();
+  const label = GmailApp.getUserLabelByName(REPLY_LABEL) || GmailApp.createLabel(REPLY_LABEL);
+  ids.forEach(id => {
+    try { props.setProperty('A:' + id, String(Date.now()));
+      const m = GmailApp.getMessageById(id), t = m.getThread(), me = Session.getEffectiveUser().getEmail().toLowerCase();
+      if (t.getMessages().every(x => props.getProperty('A:' + x.getId()) || (x.getFrom() || '').toLowerCase().indexOf(me) >= 0)) t.addLabel(label);
+    } catch (e) { console.error('ack ' + id + ': ' + e); }
+  });
+  // forget acknowledgements older than 30 days
+  const cut = Date.now() - 30 * 864e5, all = props.getProperties();
+  Object.keys(all).filter(k => /^A:/.test(k) && Number(all[k]) < cut).forEach(k => props.deleteProperty(k));
+  return { ok: true, acked: ids.length };
 }
 
 /** Ask Google who owns this OAuth access token (cached for 10 minutes). */
@@ -50,4 +94,4 @@ function doGet() { return out_({ ok: true, service: 'crux-hr-mail-relay', accoun
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 /** Run once from the editor to grant Gmail permission. */
-function authorize() { GmailApp.getAliases(); UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo', { muteHttpExceptions: true }); console.log('Authorised for ' + Session.getEffectiveUser().getEmail()); }
+function authorize() { GmailApp.getAliases(); GmailApp.search('subject:"[HR-"', 0, 1); UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo', { muteHttpExceptions: true }); console.log('Authorised for ' + Session.getEffectiveUser().getEmail()); }

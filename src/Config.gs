@@ -207,6 +207,10 @@ var DEFAULT_SETTINGS = [
   ['STAT_ESIC_PCT', '3.25', 'Employer ESIC %'],
   ['STAT_ESIC_LIMIT', '21000', 'ESIC applicable up to this gross'],
   ['STAT_GRATUITY_PCT', '4.81', 'Gratuity provision % of basic'],
+  ['MAIL_REPLIES_ENABLED', 'TRUE', 'TRUE = the app reads replies to its emails (from the hr@ mailbox through the mail relay) and adds them to the requisition'],
+  ['MAIL_REPLY_ACTIONS', 'TRUE', 'TRUE = a clear "Approved / Send back / Reject" reply from the person whose approval is pending is recorded as their decision (email saved as evidence). FALSE = replies only go into the conversation'],
+  ['MAIL_IN_MINUTES', '5', 'How often (minutes) the app checks for replies'],
+  ['MAIL_IN_MIN_CONFIDENCE', '0.75', 'How sure the reply reader must be (0–1) before recording a decision from an email'],
   ['HOD_SELF_BYPASS', 'TRUE', 'TRUE = when a Department Head raises a request for a department they head, Department Head approval is not needed and it moves straight to the next step'],
   ['BA_HIRING_FEE_ENABLED', 'FALSE', 'TRUE = Business Associates are charged a hiring-assistance fee (charge control, MIS, invoice statements). FALSE (current policy) = no hiring charge; only salary of BA hires on Crux payroll is adjusted in BA claims'],
   ['UND_TEMPLATE_SALARY_RECOVERY_VERSION', '1', 'Auto-incremented on edit'],
@@ -250,6 +254,9 @@ var EMAIL_EVENTS = {
   DOC_DECISION: { to: 'APPROVER', subject: 'HR document {{decision}} – {{docTitle}}', action: 'Your document "{{docTitle}}" ({{docId}}) is now: {{decision}}.\n{{comments}}' },
   ONB_EXCEPTION: { to: 'APPROVER', subject: 'Onboarding exception for approval – {{subject}}', action: 'HR has requested an exception on onboarding {{onbId}} ({{subject}}) for the item "{{item}}".\nReason: {{comments}}\nPlease approve or reject it in the app.' },
   CHARGE_CHANGE: { to: 'APPROVER', subject: 'BA hiring charges {{chargeState}} with effect from {{wef}}', action: 'Business Associate hiring charges are {{chargeState}} with effect from {{wef}}.\n{{comments}}\nThe Accounts MIS and invoice-ready statements use this setting automatically.' },
+  EMAIL_ACTION_DONE: { to: 'APPROVER', subject: '[{{reqId}}] Recorded from your email reply: {{decision}} – {{designation}}', action: 'We read your reply and recorded your {{stage}}: {{decision}}.\nYour note: {{comments}}\nYour email is saved with the requisition as evidence. If this is not what you meant, reply to this email straight away or open the requisition.' },
+  EMAIL_REPLY_UNCLEAR: { to: 'APPROVER', subject: '[{{reqId}}] We could not read your reply as a decision – {{designation}}', action: 'Thank you for your reply. We could not tell whether you approve, want it sent back, or reject it, so nothing has been changed. Your message has been added to the requisition.\nPlease reply with "Approved", "Send back" or "Reject" (add any note below it), or open the requisition to decide.' },
+  EMAIL_REPLY_HR: { to: 'APPROVER', subject: '[{{reqId}}] Email reply needs HR attention – {{sender}}', action: '{{reason}}\nFrom: {{sender}}\nWhat they wrote:\n{{comments}}' },
   TEST: { to: 'SELF', subject: 'Test email – Crux Hiring Requisition System', action: 'Email delivery is working.' }
 };
 

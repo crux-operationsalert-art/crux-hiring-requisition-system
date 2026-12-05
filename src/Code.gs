@@ -31,6 +31,7 @@ const API_ = {
   'rate.multipliers': { fn: (ctx, a) => multipliersSave_(ctx, a || {}) },
   'admin.routing': { fn: ctx => routingList_(ctx) },
   'admin.routingSave': { fn: (ctx, a) => routingSave_(ctx, a) },
+  'admin.mailIn': { fn: (ctx, a) => mailInStatus_(ctx, !!(a && a.run)) },
   'admin.routingAssign': { w: true, fn: (ctx, a) => routingAssign_(ctx, a) },
   'admin.invite': { fn: (ctx, a) => inviteApi_(ctx, a) },
   'auth.signIn': { pub: true, fn: a => authSignIn_(a.idToken) },
@@ -287,7 +288,9 @@ function sendTestEmail() {
 function runQueue(e) {
   const fromTrigger = e && e.triggerUid && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === String(e.triggerUid));
   if (!fromTrigger) assertOwner_();
-  if (!props_().getProperty('JOBS')) return { jobs: 0 };
+  let mail = null;
+  try { mail = mailInTick_(); } catch (e) { console.error('mail-in tick', e); } finally { finish_(); }
+  if (!props_().getProperty('JOBS')) return { jobs: 0, mail: mail };
   try { return queueJobs_(); } finally { finish_(); }
 }
 

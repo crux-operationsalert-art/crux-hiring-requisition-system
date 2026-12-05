@@ -1,7 +1,7 @@
 /**
  * EmailService.gs — notifications, templates, Email_Log, retry, reminders.
- * Mail is sent from the deploying account (or a verified send-as alias). Approvals happen in-app only;
- * emails carry a link to the authenticated screen, never an approve button.
+ * Mail is sent from hr@ (relay) or the deploying account. Approvals happen in the app, or by replying to the email
+ * (MailInService.gs reads replies, checks the sender and saves the email as evidence). Buttons open a ready reply.
  */
 function emailCfg_(event) {
   const base = EMAIL_EVENTS[event];
@@ -44,10 +44,13 @@ function notify_(event, r, extra) {
     if (extra.excludeEmail) { const i = to.indexOf(extra.excludeEmail); if (i >= 0) to.splice(i, 1); }
     const cc = emails_(c.cc + ',' + setting_('EMAIL_GLOBAL_CC')).filter(e => to.indexOf(e) < 0);
     if (!to.length) return logEmail_(event, r.req_id, [], cc, subject, 'SKIPPED', 'No valid recipient', null);
-    const rows = r.req_id ? [['Requisition', m.reqId + (m.designation ? ' – ' + m.designation : '')], ['Raised by', m.requester], ['Current status', m.status]] : [];
-    if (m.comments && action.indexOf(m.comments) < 0) rows.push(['Comments', m.comments]);
-    const html = emailHtml_(action, rows, link, extra.cta || (r.req_id ? 'Open requisition' : 'Open the app'), signer_());
-    const plain = action + '\n\n' + rows.map(x => x[0] + ': ' + x[1]).join('\n') + '\n\nOpen: ' + link + '\n\n' + signaturePlain_(signer_());
+    const external = to.concat(cc).some(e => !mailInternal_(e));
+    const rows = r.req_id ? mailDetails_(event, r, m, external) : [];
+    if (m.comments && action.indexOf(m.comments) < 0 && !rows.some(x => x[1] === m.comments)) rows.push(['Comments', m.comments]);
+    const buttons = r.req_id && !external ? mailButtons_(event, r, subject, extra) : [];
+    const html = emailHtml_(action, rows, link, extra.cta || (r.req_id ? 'Open requisition' : 'Open the app'), signer_(), buttons);
+    const plain = action + '\n\n' + rows.map(x => x[0] + ': ' + x[1]).join('\n') + '\n\nOpen: ' + link +
+      (buttons.length ? '\n\nYou can also reply to this email with "Approved", "Send back" or "Reject" and add your note – the app reads replies and records them.' : '') + '\n\n' + signaturePlain_(signer_());
     const payload = { to: to, cc: cc, subject: subject, html: html, plain: plain };
     if (!c.enabled) return logEmail_(event, r.req_id, to, cc, subject, 'DISABLED_TYPE', 'Notification type disabled', payload);
     if (!(settingBool_('EMAIL_ENABLED') && settingBool_('HR_EMAIL_CONFIRMED')))
@@ -83,13 +86,87 @@ function signaturePlain_(sg) {
   return 'Thank you,\nRegards,\n' + sg.name + '\n' + sg.designation + '\nMobile: ' + setting_('SIGNATURE_MOBILE') + '\nEmail: ' + setting_('HR_EMAIL') + '\n' +
     (co.website || '') + '\n' + setting_('COMPANY_LEGAL_NAME', co.name) + '\n' + (co.address || '');
 }
-function emailHtml_(action, rows, link, cta, sg) {
+/** Company mailbox (internal) or not (BA / outside) – outside recipients never get cost figures or reply buttons. */
+function mailInternal_(e) {
+  const dom = String(e || '').split('@')[1] || '', home = (emails_(setting_('HR_EMAIL'))[0] || '').split('@')[1] || '';
+  const staff = String(setting_('STAFF_DOMAINS')).toLowerCase().split(/[,;\s]+/).filter(Boolean);
+  return !!dom && (dom === home || staff.indexOf(dom) >= 0);
+}
+
+/** The details table of each email: only what that email's reader needs to act or stay informed. */
+function mailDetails_(event, r, m, external) {
+  const rows = [], add = (k, v) => { if (v !== undefined && v !== null && String(v).trim() !== '' && String(v).trim() !== '–') rows.push([k, String(v)]); };
+  const amt = v => num_(v) ? inr_(num_(v)) : '';
+  const money = (a, b) => a || b ? (num_(a) && num_(b) && num_(a) !== num_(b) ? inr_(num_(a)) + ' – ' + inr_(num_(b)) : inr_(num_(b) || num_(a))) : '';
+  const isCo = r.track === TRACKS.COMPANY, pos = Math.max(1, num_(r.positions)), when = v => v ? d_(v).slice(0, 11) : '';
+  const short = (v, n) => { v = String(v || '').replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v; };
+  const ba = J_(r.ba_details, {});
+  add('Requisition', m.reqId + (m.designation ? ' – ' + m.designation : ''));
+  add('Department / location', [r.department, [r.location, r.zone].filter(Boolean).join(', ')].filter(Boolean).join(' · '));
+  add('Positions', pos + (num_(r.positions_filled) ? ' (' + num_(r.positions_filled) + ' filled)' : ''));
+  add('Type', [TRACK_LABEL[r.track], r.request_type, r.reason].filter(Boolean).join(' · ') + (r.incumbent_name ? ' (replacing ' + r.incumbent_name + ')' : ''));
+  if (!isCo && (ba.ba_firm || r.ba_firm)) add('Business Associate', ba.ba_firm || r.ba_firm);
+  add('Raised by', m.requester);
+  add('Priority', [r.priority, r.required_by ? 'needed by ' + when(r.required_by) : ''].filter(Boolean).join(' · '));
+  const role = () => add('Role', [r.employment_type, r.work_arrangement, r.shift, r.experience_years !== '' && r.experience_years !== undefined ? r.experience_years + ' yrs experience' : '', r.education].filter(Boolean).join(' · '));
+  const why = () => add('Why needed', short(r.justification, 420));
+  const pay = () => add('Monthly gross per person', money(r.sal_min, r.sal_max));
+  const costs = () => { if (external || !isCo) return; add('Yearly CTC per person', money(r.ctc_min, r.ctc_max)); add('Total yearly cost (' + pos + ' position' + (pos > 1 ? 's' : '') + ')', amt(r.total_annual_cost)); };
+  const due = () => { if (r.stage_due_at && OPEN_PRE_APPROVAL.concat([ST.APPROVED, ST.SOURCING]).indexOf(r.status) >= 0) add('Action due by', d_(r.stage_due_at) + ' IST'); };
+  const status = () => add('Current status', m.status + (r.pending_with ? ' – with ' + r.pending_with : ''));
+  const dh = () => add('Department Head approval', r.dept_head_decision ? r.dept_head_decision + ' – ' + r.dept_head_by + (r.dept_head_at ? ' on ' + when(r.dept_head_at) : '') : '');
+  const fin = () => { if (external || !isCo || !r.fin_decision) return; add('Finance approval', r.fin_decision + ' – ' + r.fin_by + (r.fin_at ? ' on ' + when(r.fin_at) : ''));
+    if (r.fin_decision === 'APPROVED') { add('Approved CTC per person (yearly)', money(r.fin_ctc_min, r.fin_ctc_max)); add('Approved yearly budget', amt(r.fin_budget_annual)); add('Cost centre', r.fin_cost_centre); add('Finance conditions', r.fin_conditions); } };
+  switch (event) {
+    case 'SUBMITTED': role(); pay(); costs(); status(); add('Next step', r.status === ST.PENDING_DEPT_HEAD ? 'Department Head approval by ' + r.dept_head_email + (r.dept_head_route_note ? ' (' + r.dept_head_route_note + ')' : '') : r.dept_head_route_note || ''); due(); break;
+    case 'DH_PENDING': why(); role(); pay(); costs(); add('Routing note', r.dept_head_route_note); due(); break;
+    case 'FIN_PENDING': why(); role(); pay(); if (!external) { add('Yearly CTC per person', money(r.ctc_min, r.ctc_max)); add('Employer PF / ESIC etc. per person (yearly, included in CTC)', amt(r.employer_stat_annual));
+      add('Recruitment cost', amt(r.recruit_cost)); add('Total yearly cost (' + pos + ' position' + (pos > 1 ? 's' : '') + ')', amt(r.total_annual_cost)); add('Proposed cost centre', r.cost_centre); add('Budget period', r.budget_period); }
+      dh(); due(); break;
+    case 'DH_DECISION': dh(); status(); add('Next step', m.nextStep); break;
+    case 'FIN_DECISION': dh(); fin(); status(); add('Next step', m.nextStep); break;
+    case 'BA_UND_REQUIRED': pay(); status(); break;
+    case 'BA_UND_ACCEPTED': status(); add('Next step', 'HR starts recruitment'); break;
+    case 'HR_READY': case 'HR_VERIFIED': role(); pay(); dh(); fin(); add('Fill target', r.fill_target_at ? when(r.fill_target_at) : ''); add('Recruiter', r.recruiter_email || 'not assigned yet'); status(); break;
+    case 'CLARIFICATION': add('Sent back by', [r.fin_decision === 'RETURNED' ? r.fin_by : '', r.dept_head_decision === 'RETURNED' ? r.dept_head_by : ''].filter(Boolean).join(', ') || 'HR'); status(); break;
+    case 'RECRUITER_ASSIGNED': add('Recruiter', r.recruiter_email); add('HR target date', r.hr_target_date ? when(r.hr_target_date) : ''); add('Fill target', r.fill_target_at ? when(r.fill_target_at) : ''); status(); break;
+    case 'STATUS_CHANGED': status(); add('Recruiter', r.recruiter_email); add('Candidate', r.candidate_name); break;
+    case 'OFFER_RELEASED': add('Candidate', r.candidate_name); add('Offer date', when(r.offer_date)); add('Expected joining', when(r.joining_date)); status(); break;
+    case 'FILLED': add('Candidate', r.candidate_name); add('Joining date', when(r.joining_date)); status(); break;
+    case 'CANCELLED_HOLD': status(); add('Reason / outcome', r.closure_outcome || m.comments); break;
+    case 'REMINDER': case 'TAT_DUE_SOON': case 'TAT_BREACH': why(); pay(); costs(); status(); add('Waiting since', d_(r.status_since)); due(); break;
+    case 'POSITIONS_CHANGED': role(); pay(); costs(); status(); break;
+    case 'ON_BEHALF': case 'EMAIL_ACTION_DONE': status(); add('Next step', r.status === ST.PENDING_FINANCE ? 'Finance budget approval' : r.status === ST.PENDING_BA_UNDERTAKING ? 'BA undertaking' : r.status === ST.APPROVED ? 'HR starts recruitment' : ''); break;
+    case 'EMAIL_REPLY_HR': case 'EMAIL_REPLY_UNCLEAR': status(); break;
+    default: status();
+  }
+  return rows;
+}
+
+/** Reply buttons (open a ready reply to HR) for the person whose approval is pending. Approval also works in the app. */
+function mailButtons_(event, r, subject, extra) {
+  const pend = (event === 'DH_PENDING' && r.status === ST.PENDING_DEPT_HEAD) || (event === 'FIN_PENDING' && r.status === ST.PENDING_FINANCE) ||
+    (['REMINDER', 'TAT_DUE_SOON', 'TAT_BREACH'].indexOf(event) >= 0 && [ST.PENDING_DEPT_HEAD, ST.PENDING_FINANCE].indexOf(r.status) >= 0);
+  if (!pend || !bool_(setting_('MAIL_REPLIES_ENABLED', 'TRUE')) || !bool_(setting_('MAIL_REPLY_ACTIONS', 'TRUE'))) return [];
+  const to = emails_(setting_('HR_EMAIL'))[0]; if (!to) return [];
+  const subj = 'Re: ' + subject.replace(/^Re:\s*/i, ''), fin = r.status === ST.PENDING_FINANCE;
+  const mk = (label, first, hint, color) => ({ label: label, color: color,
+    href: 'mailto:' + to + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(first + '\n\n' + hint + '\n\n') });
+  return [mk('Approve', 'Approved', fin ? 'Note (optional – you may write the approved CTC range, yearly budget or cost centre if different):' : 'Note (optional):', '#0a7a3b'),
+    mk('Send back', 'Send back', 'What should the requester change or explain?', '#b26a00'),
+    mk('Reject', 'Rejected', 'Reason:', '#b3261e')];
+}
+
+function emailHtml_(action, rows, link, cta, sg, buttons) {
   return '<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f1f3d;max-width:640px">' +
     '<p style="margin:0 0 12px">Hello,</p><p style="font-size:15px;margin:0 0 14px;white-space:pre-wrap">' + linkify_(action) + '</p>' +
     (rows.length ? '<table style="border-collapse:collapse;width:100%;margin:0 0 16px">' + rows.map(x => '<tr><td style="padding:7px 10px;background:#f1f5fb;border:1px solid #dfe6f1;width:32%;color:#5b6b85">' + esc_(x[0]) +
       '</td><td style="padding:7px 10px;border:1px solid #dfe6f1;white-space:pre-wrap">' + linkify_(x[1]) + '</td></tr>').join('') + '</table>' : '') +
+    (buttons && buttons.length ? '<p style="margin:0 0 4px;font-weight:bold">Decide by email:</p><p style="margin:0 0 6px">' + buttons.map(b => '<a href="' + esc_(b.href) + '" style="background:' + b.color +
+      ';color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold;margin:0 8px 6px 0">' + esc_(b.label) + '</a>').join('') + '</p>' +
+      '<p style="color:#5b6b85;font-size:12px;margin:0 0 14px">Each button opens a reply to HR – add a note if you like and send. You can also simply reply with "Approved", "Send back" or "Reject". Replies are read within a few minutes, recorded with the email saved as evidence, and you get a confirmation.</p>' : '') +
     (link ? '<p style="margin:0 0 6px"><a href="' + esc_(link) + '" style="background:#05247a;color:#fff;padding:11px 18px;text-decoration:none;border-radius:6px;display:inline-block;font-weight:bold">' + esc_(cta) + '</a></p>' : '') +
-    '<p style="color:#8a94a6;font-size:12px;margin:8px 0 0">Sign in with your Google account to act. Just reply to this email to reach HR.</p>' +
+    '<p style="color:#8a94a6;font-size:12px;margin:8px 0 0">' + (buttons && buttons.length ? 'Or open the requisition and sign in with your Google account. ' : 'Sign in with your Google account to act. ') + 'Replies to this email reach HR and are added to the requisition.</p>' +
     signatureHtml_(sg) + '</div>';
 }
 

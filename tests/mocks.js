@@ -131,6 +131,10 @@ const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
   if (/upload\/drive\/v3\/files/.test(url)) { if (state.driveConvertFail) return resp(500, Buffer.from('err')); const id = nid('GDOC'); state.converted = (state.converted || []).concat([{ id: id, bytes: opt.payload.length }]); mkFile({ id: id, type: 'file', name: 'tmp', parents: [] }); state.drive[id] = Object.assign(state.drive[id] || {}, { id: id, type: 'file', trashed: false, parents: [], name: 'tmp' }); return resp(200, Buffer.from(JSON.stringify({ id: id }))); }
   if (/drive\/v3\/files\/[^/]+\/export/.test(url)) return resp(200, Buffer.from('%PDF-1.4 converted'), 'application/pdf');
   if (/docs\.google\.com\/spreadsheets\/d\/.*export\?format=xlsx/.test(url)) return resp(200, Buffer.from('PK-xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  if (/mail-relay/.test(url) && /"action":"(inbox|ack)"/.test(opt.payload)) { const b = JSON.parse(opt.payload); state.acked = state.acked || [];
+    if (state.relayOld) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: false, error: 'Missing recipient or subject' }) };
+    if (b.action === 'ack') { state.acked = state.acked.concat(b.ids); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true }) }; }
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, messages: (state.inbox || []).filter(m => state.acked.indexOf(m.id) < 0) }) }; }
   if (/mail-relay/.test(url)) { const b = JSON.parse(opt.payload); state.relay = (state.relay || []).concat([{ url, auth: (opt.headers || {}).Authorization, body: b }]);
     state.mails.push({ to: b.to, subject: b.subject, body: b.plain, opts: { htmlBody: b.html, name: b.name, from: 'hr@cruxindia.co.in' }, relay: true });
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, id: 'R1' }) }; }

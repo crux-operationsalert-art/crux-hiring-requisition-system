@@ -423,7 +423,9 @@ function uploadAttachment_(ctx, id, file, label) {
 
 function downloadFile_(ctx, id, fileId) {
   const r = getReq_(ctx, id), u = r.und_id ? findById_('BA_Undertakings', r.und_id) : null;
-  const allowed = J_(r.attachments, []).map(a => a.fileId).concat([r.pdf_file_id, r.jd_file_id, u && u.doc_file_id, u && u.signed_file_id]).filter(Boolean);
+  const seeEvidence = isStaff_(ctx) || has_(ctx, 'FINANCE') || isOwner_(ctx, r) || String(r.dept_head_email).toLowerCase() === ctx.email;
+  const evidence = seeEvidence ? readAll_('Approvals').filter(a => a.req_id === r.req_id).map(a => J_(a.data, {}).evidence_file_id) : [];
+  const allowed = J_(r.attachments, []).map(a => a.fileId).concat([r.pdf_file_id, r.jd_file_id, u && u.doc_file_id, u && u.signed_file_id]).concat(evidence).filter(Boolean);
   if (allowed.indexOf(fileId) < 0) throw new Error('File not linked to this requisition.');
   return streamFile_(fileId);
 }

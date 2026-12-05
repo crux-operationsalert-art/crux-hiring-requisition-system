@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
-  'EmailService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -516,6 +516,67 @@ const nm = login('new.joiner@cruxindia.co.in', 'New Joiner'); call(nm, 'me.saveP
 const rm = rows('Users').find(u => u.email === 'rahul.mehta@cruxindia.co.in');
 ok('H7. A reporting manager given at signup gets a profile with their name and appears in the people list for everyone at Crux', rm && rm.name === 'Rahul Mehta' && !rm.user_id &&
   call(sx, 'me.get').lookups.PEOPLE.some(p => p.value === 'rahul.mehta@cruxindia.co.in' && /Rahul Mehta/.test(p.label)) && call(ba, 'me.get').lookups.PEOPLE.length === 0);
+
+/* ---------- R-series: detailed emails and replies by email (05-Dec-2026) ---------- */
+call(admin, 'admin.settingSave', { key: 'MAIL_RELAY_URL', value: 'https://script.google.com/macros/s/mail-relay/exec' });
+const rq = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Case volume in Pune has grown 40% since October and TAT is slipping' }) }).req_id });
+const dhMail = S.mails.filter(m => m.subject.indexOf('[' + rq.req_id + '] Department Head approval required') === 0).pop();
+const dhHtml = dhMail && dhMail.opts.htmlBody || '';
+ok('E1. Approval email carries the details needed to decide (why, role, pay, yearly cost, due by) and Approve / Send back / Reject reply buttons',
+  /Why needed/.test(dhHtml) && /Case volume in Pune/.test(dhHtml) && /Monthly gross per person/.test(dhHtml) && /Total yearly cost/.test(dhHtml) && /Action due by/.test(dhHtml) &&
+  /mailto:hr@cruxindia\.co\.in\?subject=Re%3A%20%5B/.test(dhHtml) && />Approve<\/a>/.test(dhHtml) && />Send back<\/a>/.test(dhHtml) && />Reject<\/a>/.test(dhHtml) && /reply to this email with "Approved"/.test(dhMail.body));
+const auth = (who) => 'mx.google.com; dkim=pass header.i=@cruxindia.co.in header.s=google; spf=pass (google.com: domain of ' + who + ' designates x as permitted sender) smtp.mailfrom=' + who + '; dmarc=pass (p=NONE) header.from=cruxindia.co.in';
+const msg = (id, from, req, text, extra) => Object.assign({ id: id, threadId: 'T' + id, from: from, to: 'hr@cruxindia.co.in', cc: '', date: new Date().toISOString(), subject: 'Re: [' + req + '] Department Head approval required – Operations Executive',
+  plain: text + '\n\nOn Sat, 5 Dec 2026 at 17:00, Crux India HR Requisitions <hr@cruxindia.co.in> wrote:\n> Please review and approve', html: '<div>' + text + '</div>', auth: auth(from.replace(/.*</, '').replace('>', '')) }, extra || {});
+call(admin, 'admin.settingSave', { key: 'AI_ENABLED', value: 'FALSE' });
+// someone who is not the approver says "Approved" → not a decision
+S.inbox = [msg('M1', 'Pune BM <branch.pune@cruxindia.co.in>', rq.req_id, 'Approved')];
+let mi = call(hr, 'admin.mailIn', { run: true });
+ok('E2. "Approved" from someone who is not the pending approver is only added to the conversation; HR is told', rows('Requests').find(r => r.req_id === rq.req_id).status === 'PENDING_DEPT_HEAD' &&
+  rows('Conversation').some(c => c.req_id === rq.req_id && /\[Email reply\] Approved/.test(c.text)) && S.mails.some(m => /Email reply needs HR attention/.test(m.subject)) && S.acked.indexOf('M1') >= 0);
+// spoofed: fails the sender checks
+S.inbox = [msg('M2', 'Approver <' + rq.dept_head_email + '>', rq.req_id, 'Approved', { auth: 'mx.google.com; dkim=fail; spf=fail smtp.mailfrom=dh.ops@cruxindia.co.in; dmarc=fail' })];
+call(hr, 'admin.mailIn', { run: true });
+ok('E3. A reply that fails Google sender checks is never treated as an approval', rows('Requests').find(r => r.req_id === rq.req_id).status === 'PENDING_DEPT_HEAD' &&
+  rows('Activity_Log').some(l => l.action === 'EMAIL_REPLY' && l.field === 'NEEDS_HR' && /sender checks/.test(l.details)));
+// the real approver replies "Approved – please close by month end"
+S.inbox = [msg('M3', 'Approver <' + rq.dept_head_email + '>', rq.req_id, 'Approved\nPlease close this by month end.')];
+mi = call(hr, 'admin.mailIn', { run: true });
+const rqA = rows('Requests').find(r => r.req_id === rq.req_id), apA = rows('Approvals').filter(a => a.req_id === rq.req_id && a.stage === 'DEPT_HEAD').pop();
+ok('E4. The pending approver\'s "Approved" reply is recorded as their decision, the request moves to Finance, the email is saved as a PDF in the request folder, and they get a confirmation',
+  rqA.status === 'PENDING_FINANCE' && /by email reply/.test(rqA.dept_head_by) && apA && apA.approver_email === rq.dept_head_email && /Decided by replying to the email/.test(apA.comments) && /close this by month end/.test(apA.comments) &&
+  !!JSON.parse(apA.data).evidence_file_id && Object.values(S.drive).some(f => /_Email_reply_/.test(f.name || '')) &&
+  S.mails.some(m => m.subject.indexOf('[' + rq.req_id + '] Recorded from your email reply: Approved') === 0 && m.to.indexOf(rq.dept_head_email) >= 0) && S.mails.some(m => m.subject.indexOf('[' + rq.req_id + '] Finance budget approval required') === 0));
+const finMail = S.mails.filter(m => m.subject.indexOf('[' + rq.req_id + '] Finance budget approval required') === 0).pop().opts.htmlBody;
+if (process.env.DUMP) { require('fs').writeFileSync('/tmp/mail_dh.html', dhHtml); require('fs').writeFileSync('/tmp/mail_fin.html', finMail); }
+ok('E5. Finance email shows CTC, employer cost, total yearly cost, cost centre and who approved', /Yearly CTC per person/.test(finMail) && /Total yearly cost/.test(finMail) && /Department Head approval/.test(finMail) && /by email reply/.test(finMail) && />Approve<\/a>/.test(finMail));
+// Finance replies with figures through AI
+call(admin, 'admin.settingSave', { key: 'AI_ENABLED', value: 'TRUE' });
+S.aiNext = { intent: 'APPROVE_WITH_CHANGES', confidence: 0.92, comments: 'Approved at max 3.2 lakh, cost centre OPS-PUNE', summary: 'Approves with a lower cap', finance: { ctc_min: 250000, ctc_max: 320000, budget_annual: null, cost_centre: 'OPS-PUNE' }, changes: [] };
+S.inbox = [Object.assign(msg('M4', 'Finance <finance@cruxindia.co.in>', rq.req_id, 'Ok approved but cap it at 3.2 lakh per year, book to OPS-PUNE'), { subject: 'Re: [' + rq.req_id + '] Finance budget approval required – Operations Executive', auth: auth('finance@cruxindia.co.in') })];
+call(hr, 'admin.mailIn', { run: true });
+const rqF = rows('Requests').find(r => r.req_id === rq.req_id);
+ok('E6. Finance approves by email with figures: AI reads the approved CTC and cost centre, request is Approved', rqF.status === 'APPROVED' && Number(rqF.fin_ctc_max) === 320000 && rqF.fin_cost_centre === 'OPS-PUNE' && /by email reply/.test(rqF.fin_by) && /Recorded by|Decided by replying/.test(rows('Approvals').filter(a => a.req_id === rq.req_id && a.stage === 'FINANCE').pop().comments));
+// unclear reply from the approver of another request
+const rq2 = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Second request to test unclear email replies' }) }).req_id });
+S.aiNext = { intent: 'QUESTION', confidence: 0.9, comments: 'Is this budgeted?', summary: 'Asks a question', finance: {}, changes: [] };
+S.inbox = [msg('M5', 'Approver <' + rq.dept_head_email + '>', rq2.req_id, 'Is this budgeted in the annual plan?')];
+call(hr, 'admin.mailIn', { run: true });
+ok('E7. A question by email is added to the conversation and sent to the participants; nothing is decided', rows('Requests').find(r => r.req_id === rq2.req_id).status === 'PENDING_DEPT_HEAD' &&
+  rows('Conversation').some(c => c.req_id === rq2.req_id && /budgeted in the annual plan/.test(c.text)) && S.mails.some(m => m.subject.indexOf('[' + rq2.req_id + '] New message from ') === 0));
+S.inbox = [msg('M6', 'Approver <' + rq.dept_head_email + '>', rq2.req_id, 'Send back\nAdd the Q4 case volume numbers to the justification.')];
+call(admin, 'admin.settingSave', { key: 'AI_ENABLED', value: 'FALSE' });
+call(hr, 'admin.mailIn', { run: true });
+ok('E8. "Send back" by email returns it to the requester with the note', rows('Requests').find(r => r.req_id === rq2.req_id).status === 'RETURNED' &&
+  S.mails.some(m => m.subject.indexOf('[' + rq2.req_id + '] Clarification requested') === 0 && /Q4 case volume/.test(m.body)));
+S.inbox = [msg('M7', 'Approver <' + rq.dept_head_email + '>', rq2.req_id, 'Approved'), msg('M8', 'Auto <dh.ops@cruxindia.co.in>', rq2.req_id, 'I am on leave', { from: 'Approver <' + rq.dept_head_email + '>', subject: 'Automatic reply: [' + rq2.req_id + '] x' })];
+const logN = rows('Activity_Log').filter(l => l.action === 'EMAIL_REPLY').length; call(hr, 'admin.mailIn', { run: true }); call(hr, 'admin.mailIn', { run: true });
+ok('E9. Each reply is read once; out-of-office replies are ignored; a late "Approved" after it was sent back changes nothing', rows('Activity_Log').filter(l => l.action === 'EMAIL_REPLY').length === logN + 2 &&
+  rows('Requests').find(r => r.req_id === rq2.req_id).status === 'RETURNED' && rows('Activity_Log').some(l => l.action === 'EMAIL_REPLY' && /Automatic reply/.test(l.details)));
+S.relayOld = true; mi = call(admin, 'admin.mailIn', { run: true }); S.relayOld = false;
+ok('E10. If the hr@ relay is still the old version, Admin sees a clear message; only Admin/HR can see reply status', /old version/.test(mi.status) && /permission/i.test(err(bm, 'admin.mailIn', {})));
+const baMail = S.mails.filter(m => /ba\.partner@gmail\.com/.test(m.to)).pop();
+ok('E11. Emails that go outside Crux (BA) carry no cost figures or reply buttons', !baMail || (!/Total yearly cost|Yearly CTC/.test(baMail.opts.htmlBody || '') && !/Decide by email/.test(baMail.opts.htmlBody || '') && /Monthly gross per person/.test(baMail.opts.htmlBody || '')));
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });

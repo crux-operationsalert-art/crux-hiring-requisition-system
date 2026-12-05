@@ -65,6 +65,11 @@
     "file": "EmailService.gs"
   },
   {
+    "name": "MailInService",
+    "type": "SERVER_JS",
+    "file": "MailInService.gs"
+  },
+  {
     "name": "AdminService",
     "type": "SERVER_JS",
     "file": "AdminService.gs"

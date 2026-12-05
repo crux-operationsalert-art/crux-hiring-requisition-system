@@ -6,14 +6,19 @@ const DECISIONS_ = { APPROVE: 'APPROVED', REJECT: 'REJECTED', RETURN: 'RETURNED'
 
 function recordApproval_(ctx, r, stage, decision, comments, data, proxy) {
   if (proxy) { data = Object.assign({}, data || {}, { recorded_by: ctx.email, recorded_by_name: ctx.user.name, channel: proxy.channel, evidence_file_id: proxy.file_id || '' });
-    comments = 'Recorded by HR (' + ctx.user.name + ') on behalf of ' + proxy.email + ' – approved via ' + proxy.channel + (proxy.note ? ': ' + proxy.note : '') + (comments ? '\n' + comments : ''); }
+    comments = proxy.byEmail ? 'Decided by replying to the email (' + proxy.note + '). The email is saved as evidence.' + (comments ? '\n' + comments : '')
+      : 'Recorded by HR (' + ctx.user.name + ') on behalf of ' + proxy.email + ' – approved via ' + proxy.channel + (proxy.note ? ': ' + proxy.note : '') + (comments ? '\n' + comments : ''); }
   append_('Approvals', { appr_id: uid_('A'), req_id: r.req_id, cycle: r.cycle, stage: stage, decision: decision,
-    approver_email: proxy ? proxy.email : ctx.email, approver_sub: proxy ? '' : ctx.sub, approver_name: proxy ? proxy.email + ' (via HR ' + ctx.user.name + ')' : ctx.user.name, comments: comments, data: data || {}, at: now_() });
+    approver_email: proxy ? proxy.email : ctx.email, approver_sub: proxy ? '' : ctx.sub, approver_name: proxy ? (proxy.byEmail ? (proxy.name || proxy.email) + ' (by email reply)' : proxy.email + ' (via HR ' + ctx.user.name + ')') : ctx.user.name, comments: comments, data: data || {}, at: now_() });
   audit_(ctx, 'APPROVAL', 'Approvals', r.req_id, r.req_id, stage, '', decision, comments);
   convAdd_(ctx, r, 'DECISION', ({ DEPT_HEAD: 'Department Head', FINANCE: 'Finance', HR_REVIEW: 'HR review', BA_UNDERTAKING: 'BA undertaking' }[stage] || stage) +
     ': ' + decision + (comments ? '\n' + comments : ''), 'ALL');
 }
 
+function proxyBy_(ctx, proxy) {
+  if (!proxy) return '';
+  return proxy.byEmail ? (proxy.name || proxy.email) + ' <' + proxy.email + '> (by email reply)' : proxy.email + ' (recorded by HR ' + ctx.user.name + ', via ' + proxy.channel + ')';
+}
 function setStatus_(ctx, r, to, patch, note) { return transition_(ctx, r, to, patch, note); }
 
 /** After Department Head approval (or HOD bypass): Company → Finance; BA tracks → BA undertaking. Call inside the lock. */
@@ -59,10 +64,11 @@ function deptDecide_(ctx, id, decision, comments, proxy) {
     if (!r0) throw new Error('Requisition not found.');
     if (r0.status !== ST.PENDING_DEPT_HEAD) throw new Error('This requisition is not awaiting Department Head approval.');
     if (!proxy && String(r0.dept_head_email).toLowerCase() !== ctx.email) throw new Error('You are not the routed approver for this requisition.');
+    if (proxy && proxy.byEmail && String(r0.dept_head_email).toLowerCase() !== proxy.email) throw new Error(proxy.email + ' is not the routed approver for this requisition.');
     if (String(r0.requester_sub) === ctx.sub || String(r0.requester_email).toLowerCase() === ctx.email) throw new Error('Self-approval is not allowed.');
     if (proxy && proxy.email === String(r0.requester_email).toLowerCase()) throw new Error('The requester cannot be the approver.');
     recordApproval_(ctx, r0, 'DEPT_HEAD', d, comments, null, proxy);
-    const patch = { dept_head_decision: d, dept_head_by: proxy ? proxy.email + ' (recorded by HR ' + ctx.user.name + ', via ' + proxy.channel + ')' : ctx.user.name + ' <' + ctx.email + '>', dept_head_at: now_() };
+    const patch = { dept_head_decision: d, dept_head_by: proxyBy_(ctx, proxy) || ctx.user.name + ' <' + ctx.email + '>', dept_head_at: now_() };
     if (proxy) patch.dept_head_email = proxy.email;
     if (d === 'REJECTED') return setStatus_(ctx, r0, ST.REJECTED, Object.assign(patch, { closed_at: now_(), closure_outcome: 'Rejected by Department Head' }));
     if (d === 'RETURNED') return setStatus_(ctx, r0, ST.RETURNED, patch, 'Returned by Department Head');
@@ -82,6 +88,7 @@ function deptDecide_(ctx, id, decision, comments, proxy) {
 
 function finDecide_(ctx, id, decision, data, proxy) {
   if (!proxy) requireRole_(ctx, ['FINANCE']);
+  if (proxy && proxy.byEmail && emails_(setting_('FINANCE_EMAILS')).indexOf(proxy.email) < 0) throw new Error(proxy.email + ' is not a Finance approver.');
   data = data || {};
   const d = DECISIONS_[decision], comments = str_(data.comments, 2000);
   if (!d) throw new Error('Invalid decision.');
@@ -92,7 +99,7 @@ function finDecide_(ctx, id, decision, data, proxy) {
     if (r0.track !== TRACKS.COMPANY) throw new Error('Finance approval does not apply to BA requests.');
     if (r0.status !== ST.PENDING_FINANCE) throw new Error('This requisition is not awaiting Finance approval.');
     if (String(r0.requester_sub) === ctx.sub) throw new Error('Self-approval is not allowed.');
-    const patch = { fin_decision: d, fin_by: proxy ? proxy.email + ' (recorded by HR ' + ctx.user.name + ', via ' + proxy.channel + ')' : ctx.user.name + ' <' + ctx.email + '>', fin_at: now_(), fin_conditions: comments };
+    const patch = { fin_decision: d, fin_by: proxyBy_(ctx, proxy) || ctx.user.name + ' <' + ctx.email + '>', fin_at: now_(), fin_conditions: comments };
     if (d === 'APPROVED') {
       ['fin_ctc_min', 'fin_ctc_max', 'fin_budget_monthly', 'fin_budget_annual', 'fin_recruit_cost'].forEach(k => patch[k] = num_(data[k]));
       patch.fin_cost_centre = str_(data.fin_cost_centre, 200) || str_(r0.cost_centre, 200) || (r0.department + ' budget');
