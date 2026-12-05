@@ -225,11 +225,12 @@ function routingSave_(ctx, a) {
 }
 
 /** Register an email (bound on first Google sign-in) and email an invitation if they are not using the tool yet. */
-function userInvite_(ctx, email, name, why) {
+function userInvite_(ctx, email, name, why, force) {
   email = String(email || '').trim().toLowerCase();
   if (!isEmail_(email)) throw new Error('Invalid email: ' + email);
   const existing = readAll_('Users').find(u => String(u.email).toLowerCase() === email);
   if (existing && existing.user_id) return 'ACTIVE'; // already uses the tool
+  if (existing && !force && existing.invited_at && (Date.now() - new Date(existing.invited_at).getTime()) < 24 * 3600 * 1000) return 'INVITED'; // one invite a day is enough
   if (!existing) withLock_(() => {
     if (readAll_('Users').some(u => String(u.email).toLowerCase() === email)) return;
     append_('Users', { user_id: '', email: email, name: str_(name, 120) || email.split('@')[0], roles: 'REQUESTER', status: 'ACTIVE', user_type: staffEligible_(email, email.split('@')[1]) ? USER_TYPES.CRUX : '',
@@ -240,7 +241,7 @@ function userInvite_(ctx, email, name, why) {
   notify_('INVITE', {}, { to: email, inviter: ctx ? ctx.name || ctx.email : 'Crux HR', inviteRole: why || 'a user', cta: 'Sign in to Crux Hiring' });
   return 'INVITED';
 }
-function inviteApi_(ctx, a) { requireRole_(ctx, ['ADMIN', 'HR']); return { state: userInvite_(ctx, a.email, a.name, a.why || 'a user of the hiring requisition system') }; }
+function inviteApi_(ctx, a) { requireRole_(ctx, ['ADMIN', 'HR']); return { state: userInvite_(ctx, a.email, a.name, a.why || 'a user of the hiring requisition system', true) }; }
 
 
 /**

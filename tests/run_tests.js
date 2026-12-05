@@ -153,7 +153,7 @@ const stranger = login('someone@gmail.com', 'Stranger');
 call(stranger, 'me.saveProfile', { profile: { user_type: 'CRUX_BM', reporting_manager_email: 'mgr.s@cruxindia.co.in', name: 'S', mobile: '9811111111', city: 'X', state: 'Delhi', employee_code: 'E9', designation: 'Executive', department: 'Sales', location: 'Delhi NCR', zone: 'North' } });
 ok('22. Unauthorised user cannot open another request', /access denied/i.test(callErr(stranger, 'req.get', { id: companyId }) || ''));
 ok('    …or download its files / PDF', /access denied/i.test(callErr(stranger, 'req.pdf', { id: companyId }) || ''));
-ok('    Finance can view BA request (info) but has no approval action', (() => { const v = call(fin, 'req.get', { id: deployId }); return !v.can.finDecide; })());
+ok('    Finance cannot open a BA request that has no claim adjustment (not Finance\'s business)', /access denied/i.test(callErr(fin, 'req.get', { id: deployId }) || ''));
 ok('    Requester cannot change settings / roles', /Only Admin|permission/i.test(callErr(bm, 'admin.settingSave', { key: 'ADMIN_EMAILS', value: 'branch.pune@cruxindia.co.in' }) || '') && /permission/i.test(callErr(bm, 'admin.userUpdate', { key: 'x', patch: { roles: ['ADMIN'] } }) || ''));
 ok('    Admin role cannot go to non-staff domain', /can only be given/.test(callErr(admin, 'admin.userUpdate', { key: 'someone@gmail.com', patch: { roles: ['ADMIN'] } }) || ''));
 ok('    No session → rejected', /sign in/i.test(callErr('', 'req.listMine') || '') && /sign in|expired/i.test(callErr('forged-token', 'req.listMine') || ''));

@@ -164,7 +164,7 @@ async function refreshMe() {
   const d = await call('me.get');
   S.me = d.me; S.L = d.lookups; S.queue = d.queue; S.meta = { tracks: d.tracks, statuses: d.statuses, reports: d.reports, warnings: d.warnings, emailEvents: d.emailEvents };
 }
-function signOut() { quiet(call('auth.signOut')); signOutLocal(); loginView(); }
+function signOut() { const done = () => { signOutLocal(); try { location.reload(); } catch (e) { loginView(); } }; call('auth.signOut').then(done, done); } // reload so nothing of this user stays on screen
 
 /* ============ shell & routing ============ */
 function navItems() {
@@ -578,6 +578,9 @@ VIEWS.detail = async p => {
   const sec = (t, ...k) => h('div', { class: 'card' }, h('h2', {}, t), k);
   return h('div', {}, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, r.req_id + ' · ' + (r.designation || '')), h('div', { class: 'muted' }, r.positions + ' position(s) · ' + r.department + ' · ' + r.location + ' · ' + r.track_label)),
     badge(r.status, r.status_label)),
+    r.approver_not_active ? h('div', { class: 'alert warn', style: 'margin:8px 0' }, h('b', {}, r.approver_not_active + ' has not signed in to the tool yet'), ' – the approval cannot happen until they do. ',
+      h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.invite', { email: r.approver_not_active, why: 'Department Head approver for ' + r.department }), 'Invite re-sent') }, 'Re-send invite'),
+      ' or use "Record approval on behalf" if they approved by email / WhatsApp / phone.') : null,
     r.pending_with && ['FILLED', 'CLOSED_UNFILLED', 'REJECTED', 'CANCELLED', 'DRAFT'].indexOf(r.status) < 0 ? h('div', { class: 'waiting' }, icon('clock'), h('span', {}, 'Now with: ', h('b', {}, r.pending_with)), r.stage_due_at ? h('span', { class: 'muted' }, ' · due ' + fmtDT(r.stage_due_at)) : null, tatBadge(r)) : null,
     flowChips(r), r.status === 'ON_HOLD' ? h('div', { class: 'alert' }, 'On hold (was: ' + (S.meta.statuses[(r.hr_checks || {}).hold_from] || '') + ')') : null,
     actionPanels(r),

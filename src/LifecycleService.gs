@@ -143,7 +143,7 @@ function convAdd_(ctx, r, kind, text, visibility, ref) {
 function convSystem_(ctx, r, text) { convAdd_(ctx, r, 'SYSTEM', text, 'ALL'); }
 
 function convList_(ctx, r) {
-  const internalOk = isStaff_(ctx) || has_(ctx, 'FINANCE');
+  const internalOk = isStaff_(ctx) || (has_(ctx, 'FINANCE') && financeInvolved_(r));
   const ids = [r.req_id].concat(readAll_('Activity_Log').filter(l => l.action === 'ID_ASSIGNED' && l.new_value === r.req_id).map(l => l.old_value));
   return readAll_('Conversation').filter(m => ids.indexOf(m.req_id) >= 0 && (m.visibility !== 'INTERNAL' || internalOk))
     .map(m => ({ at: m.at, author: m.author_name, email: m.author_email, role: m.author_role, kind: m.kind, internal: m.visibility === 'INTERNAL', text: m.text }));
@@ -152,7 +152,7 @@ function convList_(ctx, r) {
 function participants_(r, internalOnly) {
   const list = [r.dept_head_email, r.recruiter_email, setting_('HR_EMAIL')];
   if (!internalOnly) list.push(r.requester_email);
-  if (r.track === TRACKS.COMPANY || internalOnly || readAll_('BA_Receivables').some(x => x.req_id === r.req_id)) list.push(setting_('FINANCE_EMAILS'));
+  if (financeInvolved_(r)) list.push(setting_('FINANCE_EMAILS')); // Finance only once the request concerns Finance
   return emails_(list.join(','));
 }
 

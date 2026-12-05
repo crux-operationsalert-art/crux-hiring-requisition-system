@@ -441,6 +441,25 @@ ok('U5. Every email now appears once in Users; merge is audited and safe to re-r
 fresh(); X.withLock_(() => X.append_('Users', { user_id: '', email: 'hr@cruxindia.co.in', name: 'HR dup', roles: 'REQUESTER', status: 'ACTIVE', created_at: X.now_() })); X.finish_();
 fresh(); X.setup();
 ok('U6. setup() also merges duplicates', rows('Users').filter(u => String(u.email).toLowerCase() === 'hr@cruxindia.co.in').length === 1);
+
+/* ---------- V-series: who can see what (05-Dec-2026 privacy review) ---------- */
+const vReq = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Privacy test request for Pune' }) }).req_id }).req_id;
+call(hr, 'conv.post', { id: vReq, text: 'Please confirm the budget line' });
+const lastConvMail = S.mails.filter(m => m.subject.indexOf('[' + vReq + ']') === 0).pop();
+ok('V1. While with the Department Head, Finance cannot open the request and is not emailed about it', /access denied/i.test(err(fin, 'req.get', { id: vReq })) &&
+  !call(fin, 'req.list', {}).some(x => x.req_id === vReq) && lastConvMail && !/finance@/.test(lastConvMail.to));
+ok('V2. Another user cannot open or list it', /access denied/i.test(err(ba, 'req.get', { id: vReq })) && !call(ba, 'req.list', {}).some(x => x.req_id === vReq));
+call(hr, 'hr.update', { id: vReq, patch: { hr_remarks: 'Internal: candidate pipeline weak' } });
+ok('V3. HR-internal remarks are not sent to the requester or approver; HR sees them', call(bm, 'req.get', { id: vReq }).hr_remarks === '' && call(dh, 'req.get', { id: vReq }).hr_remarks === '' &&
+  call(hr, 'req.get', { id: vReq }).hr_remarks === 'Internal: candidate pipeline weak');
+call(dh, 'appr.dept', { id: vReq, decision: 'APPROVE' });
+ok('V4. Once it reaches Finance, Finance can open it; the Department Head who approved keeps access', !!call(fin, 'req.get', { id: vReq }).req_id && !!call(dh, 'req.get', { id: vReq }).req_id);
+fresh(); X.withLock_(() => X.append_('Users', { user_id: '', email: 'not.yet@cruxindia.co.in', name: 'Not Yet', roles: 'REQUESTER', status: 'ACTIVE', created_at: X.now_() })); X.finish_();
+const routeBefore = S.mails.filter(m => /not\.yet@/.test(m.to)).length;
+call(admin, 'admin.routingSave', { department: 'Legal', head: 'not.yet@cruxindia.co.in' }); call(admin, 'admin.routingSave', { department: 'Compliance', head: 'not.yet@cruxindia.co.in' });
+ok('V5. Saving several departments for the same person sends at most one invite a day', S.mails.filter(m => /not\.yet@/.test(m.to)).length - routeBefore <= 1);
+const vReq2 = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'Legal', justification: 'Legal team needs one more person' }) }).req_id }).req_id;
+ok('V6. HR is warned when the approver has never signed in', call(hr, 'req.get', { id: vReq2 }).approver_not_active === 'not.yet@cruxindia.co.in' && !call(bm, 'req.get', { id: vReq2 }).approver_not_active);
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });

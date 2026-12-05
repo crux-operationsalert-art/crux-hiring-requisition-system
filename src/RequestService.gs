@@ -38,14 +38,27 @@ function calcCost_(d) {
 
 // ---------- visibility ----------
 function isOwner_(ctx, r) { return String(r.requester_sub) === ctx.sub; }
+/** Finance sees a requisition only once it concerns Finance: a company request at / after the budget stage, or a BA request with a claim adjustment. */
+function financeInvolved_(r) {
+  if (r.track === TRACKS.COMPANY) return r.status === ST.PENDING_FINANCE || !!r.fin_decision;
+  return readAll_('BA_Receivables').some(x => x.req_id === r.req_id && x.status !== 'CANCELLED');
+}
+/** Approvers keep access to what they approved / were asked to approve – nobody else outside HR/Admin. */
+function wasApprover_(ctx, r) {
+  return readAll_('Approvals').some(a => a.req_id === r.req_id && String(a.approver_email).toLowerCase() === ctx.email);
+}
 function canView_(ctx, r) {
   if (isOwner_(ctx, r)) return true;
   if (r.status === ST.DRAFT) return false;
   if (isStaff_(ctx)) return true;
-  if (has_(ctx, 'FINANCE')) return true; // BA requests are visible to Finance for information (receivables) – never for approval
   if (String(r.dept_head_email).toLowerCase() === ctx.email) return true;
-  return false;
+  if (has_(ctx, 'FINANCE') && financeInvolved_(r)) return true;
+  if (String(J_(r.ba_details, {}).ba_signatory_email).toLowerCase() === ctx.email && r.status !== ST.DRAFT) return true;
+  return wasApprover_(ctx, r);
 }
+/** HR-internal fields are removed for everyone outside HR / Admin; budget detail only for Finance, the requester and the approver. */
+const HR_INTERNAL_FIELDS_ = ['hr_remarks', 'hr_checks', 'sourcing_plan', 'hr_target_date'];
+const FIN_DETAIL_FIELDS_ = ['fin_ctc_min', 'fin_ctc_max', 'fin_budget_monthly', 'fin_budget_annual', 'fin_cost_centre', 'fin_recruit_cost', 'fin_conditions'];
 function getReq_(ctx, id) {
   const r = findById_('Requests', id);
   if (!r || !canView_(ctx, r)) throw new Error('Requisition not found or access denied.');
@@ -66,8 +79,15 @@ function fullView_(ctx, r) {
   SCHEMA.Requests.forEach(k => v[k] = r[k]);
   ['jd_snapshot', 'ba_details', 'hr_checks', 'interview_log', 'attachments', 'checklist'].forEach(k => v[k] = J_(r[k], k === 'interview_log' || k === 'attachments' ? [] : {}));
   v.status_label = ST_LABEL[r.status]; v.track_label = TRACK_LABEL[r.track];
+  if (!isStaff_(ctx)) HR_INTERNAL_FIELDS_.forEach(k => { if (k in v) v[k] = k === 'hr_checks' ? {} : ''; });
+  if (!isStaff_(ctx) && !isOwner_(ctx, r) && String(r.dept_head_email).toLowerCase() !== ctx.email) v.interview_log = [];
+  if (!isStaff_(ctx) && !has_(ctx, 'FINANCE') && !isOwner_(ctx, r) && String(r.dept_head_email).toLowerCase() !== ctx.email) FIN_DETAIL_FIELDS_.forEach(k => { if (k in v) v[k] = ''; });
+  if (isStaff_(ctx)) { const ap = r.status === ST.PENDING_DEPT_HEAD ? String(r.dept_head_email).toLowerCase() : '';
+    const au = ap ? readAll_('Users').find(u => String(u.email).toLowerCase() === ap) : null;
+    v.approver_not_active = !!ap && (!au || !au.user_id) ? ap : ''; }
+  const seeFin = isStaff_(ctx) || has_(ctx, 'FINANCE') || isOwner_(ctx, r) || String(r.dept_head_email).toLowerCase() === ctx.email;
   v.approvals = readAll_('Approvals').filter(a => a.req_id === r.req_id).map(a => ({ stage: a.stage, decision: a.decision, cycle: a.cycle,
-    approver_name: a.approver_name, approver_email: a.approver_email, comments: a.comments, at: a.at, data: J_(a.data, {}) }));
+    approver_name: a.approver_name, approver_email: a.approver_email, comments: a.comments, at: a.at, data: seeFin ? J_(a.data, {}) : {} }));
   const u = r.und_id ? findById_('BA_Undertakings', r.und_id) : null;
   v.undertaking = u ? { und_id: u.und_id, type: u.type, status: u.status, ba_email: u.ba_email, ba_name: u.ba_name, terms_text: u.terms_text,
     accepted_by_email: u.accepted_by_email, accepted_by_name: u.accepted_by_name, accepted_at: u.accepted_at, fee: u.fee,
