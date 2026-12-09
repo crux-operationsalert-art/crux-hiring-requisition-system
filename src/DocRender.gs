@@ -53,7 +53,7 @@ function runs_(text) {
 }
 
 /* ---------------- HTML (preview + print) ---------------- */
-function inlineHtml_(text) { return runs_(text).map(r => r.b ? '<b>' + esc_(r.text) + '</b>' : esc_(r.text)).join('').replace(/\n/g, '<br>'); }
+function inlineHtml_(text) { return runs_(String(text).replace(/\s*¶\s*/g, '\n')).map(r => r.b ? '<b>' + esc_(r.text) + '</b>' : esc_(r.text)).join('').replace(/\n/g, '<br>'); }
 function signHtml_(parties, sigs, ack) {
   sigs = sigs || {};
   return '<table class="sig"><tr>' + parties.map(p => {
@@ -122,7 +122,7 @@ function wPara_(text, o) {
 function wTable_(rows, head) {
   if (head === undefined) head = true;
   const cols = Math.max.apply(null, rows.map(r => r.length)), bd = '<w:top w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:left w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:bottom w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:right w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideH w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideV w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/>';
-  const want = []; for (let c = 0; c < cols; c++) want.push(Math.min(36, Math.max(13, Math.max.apply(null, rows.map(r => String(r[c] || '').replace(/\*\*/g, '').length)))));
+  const want = []; for (let c = 0; c < cols; c++) want.push(Math.max(9, Math.pow(Math.min(160, Math.max(6, Math.max.apply(null, rows.map(r => String(r[c] || '').replace(/\*\*/g, '').split('¶').reduce((m, x) => Math.max(m, x.length), 0))))), 0.7)));
   const sum = want.reduce((s, v) => s + v, 0), ws = want.map(v => Math.floor(9360 * v / sum)); ws[cols - 1] += 9360 - ws.reduce((s, v) => s + v, 0);
   let x = '<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>' + bd + '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' +
     ws.map(v => '<w:gridCol w:w="' + v + '"/>').join('') + '</w:tblGrid>';
@@ -132,7 +132,7 @@ function wTable_(rows, head) {
     for (let c = 0; c < cols; c++) {
       const key = !head && c === 0;
       x += '<w:tc><w:tcPr><w:tcW w:w="' + ws[c] + '" w:type="dxa"/>' + (hd ? '<w:shd w:val="clear" w:color="auto" w:fill="' + DOC_BRAND_.navy + '"/>' : key ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5FB"/>' : '') + '</w:tcPr>' +
-        wPara_(r[c] || '', { after: 40, run: hd ? { b: true, color: 'FFFFFF', sz: 19 } : key ? { b: true, sz: 20 } : { sz: 20 } }) + '</w:tc>';
+        wPara_(String(r[c] || '').replace(/\s*¶\s*/g, '\n'), { after: 40, run: hd ? { b: true, color: 'FFFFFF', sz: 19 } : key ? { b: true, sz: 20 } : { sz: 20 } }) + '</w:tc>';
     }
     x += '</w:tr>';
   });

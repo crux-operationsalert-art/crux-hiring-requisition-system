@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_ };';
+  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state;
@@ -175,6 +175,12 @@ ok('G9e. Data fix: a PF/TDS choice left in a draft structure by the old dialog r
   rows('Salary_Structures').find(x => x.sal_id === apA.sal_id).status === 'SUPERSEDED' && /0 structure/.test(X.withLock_(() => X.govApplyPendingOptions_({ email: 'system', user: { name: 'System' } }))));
 
 if (process.env.DUMP_DOCX) { const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }
+const cB = X.govScorecard_(X.onbRow_(B.onb_id)), cA = X.govScorecard_(X.onbRow_(A.onb_id)), allIn = c => c.items.reduce((n, i) => n + i.comps.length, 0) === c.kpi_count;
+console.log('SCORECARD B', cB.items.map(i => i.name + ' ' + Math.round(i.w * 10) / 10 + '% (' + i.comps.length + ')').join(' | '));
+console.log('SCORECARD A', cA.items.map(i => i.name + ' ' + Math.round(i.w * 10) / 10 + '% (' + i.comps.length + ')').join(' | '));
+ok('G9f. Scorecard: 3–7 KPIs for a senior role, each at least 10%, total 100%; every original KPI kept as a measured part (merged, never dropped)',
+  cB.ok && cA.ok && cB.items.length >= 3 && cB.items.length <= 7 && cA.items.length <= 7 && allIn(cB) && allIn(cA) && cB.kpi_count === 15 && cA.kpi_count === 13 &&
+  Math.abs(cB.items.reduce((s, i) => s + i.w, 0) - 100) < 0.01 && cB.items.every(i => i.w >= 10 - 0.05));
 /* ---------- G10: statutory engine ---------- */
 const before15 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-09-01' }), after25 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-12-01' });
 call(fin, 'stat.save', { code: 'LWF', jurisdiction: 'KA', label: 'LWF KA test revision', value: { ee: 60, er: 120, per_year: 1 }, effective_from: '2027-01-01', source_title: 'Test notification', source_url: 'https://example.gov.in/test' });

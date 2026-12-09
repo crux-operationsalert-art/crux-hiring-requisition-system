@@ -84,6 +84,51 @@ function govSetSplit_(ctx, o, p, ev) {
     writeRow_('Role_Assignments', r, { time_share: JSON.stringify(ts), time_share_status: 'VALIDATED' }); });
 }
 
+/* ---------------- KPI scorecard: 3–7 KPIs, each at least 10% – KPIs are merged, never dropped ---------------- */
+var GOV_DEFAULT_TARGET_ = 'As notified in writing by the reporting authority for the review cycle';
+/**
+ * Builds the employee's single scorecard. Every KPI from every approved charter is kept as a measured part ("component").
+ * 1. If the KPIs already fit (count within the limit and each at least 10%), they are used as they are.
+ * 2. Otherwise KPIs of the same KRA are combined into one KPI.
+ * 3. While a KPI is under 10% or there are too many, the smallest is combined with the most related one
+ *    (shared words in the name, then the same portfolio, then the neighbour, then the smaller weight).
+ * Limits: managers / senior roles up to 7 KPIs, individual contributors up to 5.
+ */
+function govScorecard_(o) {
+  const asg = asgFor_(o.onb_id), prim = asg.find(a => a.asg_type === 'PRIMARY'), extra = asg.filter(a => a.asg_type !== 'PRIMARY'), parts = (prim ? [prim] : []).concat(extra), split = govSplit_(o);
+  const pc = prim && prim.charter_id ? findById_('Position_Charters', prim.charter_id) : null;
+  const senior = /manager|head|lead|avp|\bvp\b|vice president|director|chief|senior management|\bzm\b/i.test(((pc && pc.level) || '') + ' ' + (o.designation || '')), max = senior ? 7 : 5;
+  const comps = [];
+  parts.forEach((a, pi) => {
+    const c = a.charter_id ? findById_('Position_Charters', a.charter_id) : null, d = c ? J_(c.content, {}) : {}, k = (d.annexures || []).filter(x => x.kpis).reduce((acc, x) => acc.concat(x.kpis), []);
+    if (!k.length) return;
+    const share = parts.length > 1 ? (split.pct[a.asg_id] || 0) : 100, title = a.title.replace(/\s*\(additional responsibility\)/i, '');
+    let w = k.map(x => num_(x.weight_proposed || x.weight)), tot = w.reduce((s, v) => s + v, 0); if (!tot) { w = k.map(() => 100 / k.length); tot = 100; }
+    k.forEach((x, j) => comps.push({ part: pi, kra: a === prim ? x.kra : title, kpi: x.kpi, how: x.formula, src: gm_(x.source) + ' · ' + gm_(x.frequency), w: w[j] / tot * share, target: kpiTarget_(x, a.title) }));
+  });
+  const fits = list => list.length <= max && list.every(i => i.w >= 9.95);
+  let items = comps.map(c => ({ part: c.part, name: c.kpi, kra: c.kra, comps: [c], w: c.w }));
+  if (!fits(items)) {
+    items = [];
+    comps.forEach(c => { let it = items.find(i => i.part === c.part && i.kra === c.kra); if (!it) items.push(it = { part: c.part, name: c.kra, kra: c.kra, comps: [], w: 0 }); it.comps.push(c); it.w += c.w; });
+    const words = t => String(t).toLowerCase().split(/[^a-z]+/).filter(x => x.length > 3 && ['and', 'with', 'support', 'management'].indexOf(x) < 0);
+    const rel = (a, b) => words(a.name).filter(x => words(b.name).indexOf(x) >= 0).length;
+    let guard = 50;
+    while (items.length > 1 && !fits(items) && guard--) {
+      let si = 0; items.forEach((it, i) => { if (it.w < items[si].w) si = i; });
+      const s = items[si];
+      let best = -1, bestKey = null;
+      const better = (x, y) => { for (let n = 0; n < x.length; n++) if (x[n] !== y[n]) return x[n] > y[n]; return false; };
+      items.forEach((t, i) => { if (i === si) return; const key = [rel(s, t), t.part === s.part ? 1 : 0, -Math.abs(i - si) + (i < si ? 0.1 : 0), -t.w];
+        if (!bestKey || better(key, bestKey)) { best = i; bestKey = key; } });
+      const t = items[best], first = best < si ? t : s, second = best < si ? s : t;
+      const merged = { part: t.part, name: first.name + ' and ' + second.name.charAt(0).toLowerCase() + second.name.slice(1), kra: t.kra, comps: first.comps.concat(second.comps), w: s.w + t.w };
+      items.splice(Math.max(si, best), 1); items.splice(Math.min(si, best), 1, merged);
+    }
+  }
+  return { items: items, max: max, senior: senior, kpi_count: comps.length, ok: items.length >= Math.min(3, comps.length) && items.length <= max && items.every(i => i.w >= 9.95) };
+}
+
 /* ---------------- the employee document ---------------- */
 var GOV_SECTIONS_ = [['7', 'Purpose of the role'], ['8', 'Key responsibilities'], ['9', 'Limits of the role'], ['10', 'Decision rights'], ['11', 'Working relationships'], ['14', 'Reporting and review'], ['19', 'Escalation']];
 var GOV_BANDS_TEXT_ = 'Each KPI is scored from 1 to 5 against its target: 5 – Outstanding (110% of target or more); 4 – Exceeds (100–109%); 3 – Meets (90–99%); 2 – Needs improvement (75–89%); 1 – Unsatisfactory (below 75%). ' +
@@ -221,20 +266,22 @@ function govAppointmentMarkup_(o, final, ver) {
     (d.annexures || []).filter(x => x.behavioural).forEach(x => { L.push('### Behavioural standards', '| Standard | Measure | Evidence |', '|---|---|---|'); x.behavioural.forEach(b => L.push('| ' + b.map(gm_).join(' | ') + ' |')); L.push(''); });
   });
   if (!prim) L.push(final ? '' : '[PENDING: designation]');
-  const sc = [];
-  parts.forEach(a => { const k = kpisOf(a).k; if (!k.length) return; const share = parts.length > 1 ? (split.pct[a.asg_id] || 0) : 100;
-    let w = k.map(x => num_(x.weight_proposed || x.weight)), tot = w.reduce((s, v) => s + v, 0); if (!tot) { w = k.map(() => 100 / k.length); tot = 100; }
-    k.forEach((x, j) => sc.push({ area: a === prim ? x.kra : a.title.replace(/\s*\(additional responsibility\)/i, ''), kpi: x.kpi, how: x.formula, src: gm_(x.source) + ' · ' + gm_(x.frequency), w: w[j] / tot * share, target: kpiTarget_(x, a.title) })); });
-  if (sc.length) {
-    const deflt = 'As notified in writing by the reporting authority for the review cycle', anyT = sc.filter(x => x.target !== deflt).length * 3 > sc.length, fw = v => String(Math.round(v * 10) / 10);
-    if (!anyT) sc.forEach(x => { if (x.target !== deflt && String(x.how).toLowerCase().indexOf(String(x.target).toLowerCase()) < 0) x.how = gm_(x.how) + ' (target: ' + gm_(x.target) + ')'; });
+  const card = govScorecard_(o);
+  if (card.items.length) {
+    const fw = v => String(Math.round(v * 10) / 10), letters = 'abcdefghij';
     L.push('[[PAGEBREAK]]', '## ' + (extra.length ? 'Part ' + (extra.length + 2) + ' – ' : '') + 'Performance scorecard');
-    if (extra.length) L.push('All your KPIs are scored together. The weights reflect the share of your working time: ' + parts.map(a => gm_(a.title.replace(/\s*\(additional responsibility\)/i, '')) + ' ' + (split.pct[a.asg_id] || '—') + '%').join(', ') + '.' +
-      (extra.some(a => !kpisOf(a).k.some(x => num_(x.weight_proposed || x.weight))) ? ' Within the additional responsibility the KPIs carry equal weight.' : ''), '');
-    L.push('| Area – KPI | How it is measured | Source · frequency | Weight' + (anyT ? ' | Target' : '') + ' |', '|---|---|---|---' + (anyT ? '|---' : '') + '|');
-    sc.forEach(x => L.push('| ' + ['**' + gm_(x.area) + '** – ' + gm_(x.kpi), gm_(x.how), x.src, fw(x.w) + '%'].concat(anyT ? [gm_(x.target)] : []).join(' | ') + ' |'));
-    L.push('| **Total** | | | **' + fw(sc.reduce((s, x) => s + x.w, 0)) + '%**' + (anyT ? ' | ' : '') + ' |', '');
-    if (!anyT) L.push('Targets for each KPI are set in writing by your reporting authority at the start of each review cycle.', '');
+    L.push('Your performance is reviewed on ' + card.items.length + ' KPIs, each carrying at least 10% of the overall score.' + (extra.length ? ' The weights reflect the share of your working time: ' +
+      parts.map(a => gm_(a.title.replace(/\s*\(additional responsibility\)/i, '')) + ' ' + (split.pct[a.asg_id] || '—') + '%').join(', ') + '.' : '') +
+      (card.items.some(i => i.comps.length > 1) ? ' Where a KPI has several parts, each part is scored on its own and the scores are combined using the percentages in brackets.' : ''), '');
+    L.push('| KPI | How it is measured | Source · frequency | Weight |', '|---|---|---|---|');
+    card.items.forEach(it => {
+      const multi = it.comps.length > 1, tgt = c => c.target && c.target !== GOV_DEFAULT_TARGET_ && String(c.how).toLowerCase().indexOf(String(c.target).toLowerCase()) < 0 ? ' (target: ' + gm_(c.target) + ')' : '';
+      const how = multi ? it.comps.map((c, i) => '(' + letters[i] + ') ' + gm_(c.kpi) + ': ' + gm_(c.how) + tgt(c) + ' [' + fw(c.w / it.w * 100) + '%]').join(' ¶ ') : gm_(it.comps[0].how) + tgt(it.comps[0]);
+      const src = it.comps.map(c => c.src).filter((v, i, a2) => a2.indexOf(v) === i).join('; ');
+      L.push('| **' + gm_(it.name) + '**' + (multi ? '' : (it.name === it.comps[0].kpi ? '' : ' – ' + gm_(it.comps[0].kpi))) + ' | ' + how + ' | ' + src + ' | ' + fw(it.w) + '% |');
+    });
+    L.push('| **Total** | | | **' + fw(card.items.reduce((s2, x) => s2 + x.w, 0)) + '%** |', '');
+    L.push('Targets for each KPI are set in writing by your reporting authority at the start of each review cycle, unless stated above.', '');
     L.push(GOV_BANDS_TEXT_, '');
   }
 
