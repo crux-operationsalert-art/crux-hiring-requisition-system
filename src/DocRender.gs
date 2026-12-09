@@ -109,12 +109,12 @@ function xe_(s) { return String(s === undefined || s === null ? '' : s).replace(
 function wRun_(text, o) {
   o = o || {};
   const pr = (o.b ? '<w:b/>' : '') + (o.i ? '<w:i/>' : '') + (o.color ? '<w:color w:val="' + o.color + '"/>' : '') + (o.sz ? '<w:sz w:val="' + o.sz + '"/><w:szCs w:val="' + o.sz + '"/>' : '') + (o.caps ? '<w:caps/>' : '');
-  return '<w:r>' + (pr ? '<w:rPr>' + pr + '</w:rPr>' : '') + '<w:t xml:space="preserve">' + xe_(text) + '</w:t></w:r>';
+  return '<w:r>' + (pr ? '<w:rPr>' + pr + '</w:rPr>' : '') + String(text).split('\t').map(t => '<w:t xml:space="preserve">' + xe_(t) + '</w:t>').join('<w:tab/>') + '</w:r>';
 }
 function wPara_(text, o) {
   o = o || {};
   const ppr = (o.style ? '<w:pStyle w:val="' + o.style + '"/>' : '') + (o.keepNext ? '<w:keepNext/>' : '') + (o.pageBreakBefore ? '<w:pageBreakBefore/>' : '') +
-    (o.numId ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="' + o.numId + '"/></w:numPr>' : '') + (o.after !== undefined ? '<w:spacing w:after="' + o.after + '"/>' : '') +
+    (o.numId ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="' + o.numId + '"/></w:numPr>' : '') + (o.hang ? '<w:tabs><w:tab w:val="left" w:pos="' + o.ind + '"/></w:tabs>' : '') + (o.after !== undefined ? '<w:spacing w:after="' + o.after + '"/>' : '') +
     (o.ind ? '<w:ind w:left="' + o.ind + '" w:hanging="' + (o.hang || 0) + '"/>' : '') + (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '');
   const content = o.raw !== undefined ? o.raw : runs_(text).map(r => String(r.text).split('\n').map(seg => wRun_(seg, Object.assign({}, o.run || {}, { b: r.b || (o.run || {}).b }))).join('<w:r><w:br/></w:r>')).join('');
   return '<w:p>' + (ppr ? '<w:pPr>' + ppr + '</w:pPr>' : '') + content + '</w:p>';

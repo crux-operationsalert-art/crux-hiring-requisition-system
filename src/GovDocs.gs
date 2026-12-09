@@ -103,7 +103,9 @@ function govScorecard_(o) {
   parts.forEach((a, pi) => {
     const c = a.charter_id ? findById_('Position_Charters', a.charter_id) : null, d = c ? J_(c.content, {}) : {}, k = (d.annexures || []).filter(x => x.kpis).reduce((acc, x) => acc.concat(x.kpis), []);
     if (!k.length) return;
-    const share = parts.length > 1 ? (split.pct[a.asg_id] || 0) : 100, title = a.title.replace(/\s*\(additional responsibility\)/i, '');
+    // until HR sets the working-time split, the draft uses a provisional 70% / 30% so every KPI still shows a weight
+    const prov = a.asg_type === 'PRIMARY' ? 70 : 30 / Math.max(1, parts.length - 1);
+    const share = parts.length > 1 ? (split.ok ? (split.pct[a.asg_id] || 0) : prov) : 100, title = a.title.replace(/\s*\(additional responsibility\)/i, '');
     let w = k.map(x => num_(x.weight_proposed || x.weight)), tot = w.reduce((s, v) => s + v, 0); if (!tot) { w = k.map(() => 100 / k.length); tot = 100; }
     k.forEach((x, j) => comps.push({ part: pi, kra: a === prim ? x.kra : title, kpi: x.kpi, how: x.formula, src: gm_(x.source) + ' · ' + gm_(x.frequency), w: w[j] / tot * share, target: kpiTarget_(x, a.title) }));
   });
@@ -269,10 +271,11 @@ function govAppointmentMarkup_(o, final, ver) {
   if (!prim) L.push(final ? '' : '[PENDING: designation]');
   const card = govScorecard_(o);
   if (card.items.length) {
-    const fw = v => String(Math.round(v * 10) / 10), letters = 'abcdefghij';
+    const fw = v => String(Math.round(v * 10) / 10), letters = 'abcdefghijklmnopqrstuvwxyz';
     L.push('[[PAGEBREAK]]', '## ' + (extra.length ? 'Part ' + (extra.length + 2) + ' – ' : '') + 'Performance scorecard');
     L.push('Your performance is reviewed on ' + card.items.length + ' KPIs, each carrying at least 10% of the overall score.' + (extra.length ? ' The weights reflect the share of your working time: ' +
-      parts.map(a => gm_(a.title.replace(/\s*\(additional responsibility\)/i, '')) + ' ' + (split.pct[a.asg_id] || '—') + '%').join(', ') + '.' : '') +
+      parts.map(a => gm_(a.title.replace(/\s*\(additional responsibility\)/i, '')) + ' ' + Math.round(card.items.filter(i => i.part === parts.indexOf(a)).reduce((t, i) => t + i.w, 0) * 10) / 10 + '%').join(', ') + '.' +
+      (split.ok ? '' : ' ' + pend_('', 'working-time split (the weights shown use a provisional 70% / 30%)', final)) : '') +
       (card.items.some(i => i.comps.length > 1) ? ' Where a KPI has several parts, each part is scored on its own and the scores are combined using the percentages in brackets.' : ''), '');
     L.push('| KPI | How it is measured | Source · frequency | Weight |', '|---|---|---|---|');
     card.items.forEach(it => {

@@ -107,6 +107,9 @@ ok('G6a. Access: resolving needs evidence; Finance can preview salaries but not 
   !!call(fin, 'sal.preview', { input: { basis: 'GROSS', amount: 600000, state: 'KA' } }).reconciliation && /restricted to HR/.test(err(fin, 'gov.employee', { id: B.onb_id })) && /restricted to HR/.test(err(bm, 'gov.employee', { id: B.onb_id })));
 const pf2 = call(hr, 'gov.finalise', { id: B.onb_id, evidence: 'TEST decision', decisions: [{ key: 'JOINING_DATE_CONFLICT', value: '2026-11-12' }, { key: 'COMP_BASIS_CONFLICT', value: 'GROSS', amount: 1100000 },
   { key: 'PERSONAL_EMAIL_MISSING', value: 'avp.test@cruxindia.co.in' }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+const cNoSplit = X.govScorecard_(X.onbRow_(B.onb_id));
+ok('G6a1. Before the working-time split is set, the draft scorecard still has several KPIs with real weights (provisional 70/30), never one merged KPI with no weight',
+  cNoSplit.items.length >= 3 && cNoSplit.items.every(i => i.w >= 9.95 && isFinite(i.w)) && Math.abs(cNoSplit.items.reduce((t, i) => t + i.w, 0) - 100) < 0.01, cNoSplit.items.map(i => i.name + ' ' + i.w).join(' | '));
 const pfAsk = pf2.status;
 const pf2b = call(hr, 'gov.finalise', { id: B.onb_id, evidence: 'TEST decision', decisions: [{ key: 'PARTICULARS', value: { dob: '1991-04-15', aadhaar_last4: '4321', uan_na: true, mobile: '+91 90000 00000' } }, { key: 'TIME_SPLIT', value: 70 }] });
 const d2 = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num(b.version) - num(a.version))[0], salB = rows('Salary_Structures').filter(s => s.onb_id === B.onb_id && s.status === 'APPROVED');
