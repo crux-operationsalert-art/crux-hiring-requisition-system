@@ -22,15 +22,25 @@ function ss_() {
 function ssKey_() { if (!DB_.ssId) { try { DB_.ssId = DB_.ss ? DB_.ss.getId() : (props_().getProperty('ACTIVE_SS_ID') || ''); } catch (e) { DB_.ssId = ''; } } return String(DB_.ssId).slice(-8); }
 
 function sheet_(name) {
-  const sh = ss_().getSheetByName(name);
+  let sh = ss_().getSheetByName(name);
+  if (!sh && SELF_HEAL_TABS_.indexOf(name) >= 0 && SCHEMA[name]) { // governance tabs create themselves on first use
+    sh = ss_().insertSheet(name); sh.getRange(1, 1, 1, SCHEMA[name].length).setValues([SCHEMA[name]]); sh.setFrozenRows(1);
+  }
   if (!sh) throw new Error('Missing sheet tab: ' + name + '. Run setup() again.');
   return sh;
 }
+/** Tabs that may be created, and columns that may be appended, without running setup() (added in v3; data already there is untouched). */
+var SELF_HEAL_TABS_ = ['Position_Charters', 'Role_Assignments', 'Statutory_Rules', 'Salary_Structures', 'Doc_Packages', 'Policy_Library', 'Business_Metrics', 'Onboarding', 'HR_Documents'];
 
 function headers_(name) {
   if (DB_.head[name] && DB_.head[name].length) return DB_.head[name];
   const sh = sheet_(name);
-  return (DB_.head[name] = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String));
+  let head = sh.getLastColumn() ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String) : [];
+  if (SELF_HEAL_TABS_.indexOf(name) >= 0 && SCHEMA[name]) {
+    const add = SCHEMA[name].filter(h => head.indexOf(h) < 0);
+    if (add.length) { sh.getRange(1, head.length + 1, 1, add.length).setValues([add]); head = head.concat(add); }
+  }
+  return (DB_.head[name] = head);
 }
 
 function readSheet_(name) {

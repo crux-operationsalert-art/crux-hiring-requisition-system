@@ -47,7 +47,20 @@ function notify_(event, r, extra) {
     const external = to.concat(cc).some(e => !mailInternal_(e));
     const rows = r.req_id ? mailDetails_(event, r, m, external) : [];
     if (m.comments && action.indexOf(m.comments) < 0 && !rows.some(x => x[1] === m.comments)) rows.push(['Comments', m.comments]);
-    const buttons = r.req_id && !external ? mailButtons_(event, r, subject, extra) : [];
+    let buttons = r.req_id && !external ? mailButtons_(event, r, subject, extra) : [];
+    // Decision buttons go ONLY to the people who can decide; everyone else (requester, copies) gets an information copy.
+    if (buttons.length) {
+      const deciders = mailDeciders_(r, extra), dTo = to.filter(e => deciders.indexOf(e) >= 0), others = to.filter(e => deciders.indexOf(e) < 0).concat(cc);
+      if (!dTo.length) buttons = [];
+      else if (others.length) {
+        const pendingWith = dTo.join(', '), infoAction = 'For your information: ' + (r.req_id ? 'requisition ' + r.req_id + ' is waiting for a decision from ' + pendingWith + '. ' : '') + 'No action is needed from you.';
+        const iHtml = emailHtml_(infoAction, rows, link, extra.cta || 'Open requisition', signer_(), []);
+        const iPayload = { to: others.filter(e => cc.indexOf(e) < 0), cc: others.filter(e => cc.indexOf(e) >= 0), subject: subject, html: iHtml, plain: infoAction + '\n\n' + rows.map(x => x[0] + ': ' + x[1]).join('\n') + '\n\nOpen: ' + link + '\n\n' + signaturePlain_(signer_()) };
+        if (!iPayload.to.length) { iPayload.to = iPayload.cc; iPayload.cc = []; }
+        if (c.enabled && settingBool_('EMAIL_ENABLED') && settingBool_('HR_EMAIL_CONFIRMED')) { logEmail_(event + '_INFO', r.req_id, iPayload.to, iPayload.cc, subject, 'QUEUED', '', iPayload); enqueue_('MAIL', ''); }
+        to.splice(0, to.length); dTo.forEach(e => to.push(e)); cc.splice(0, cc.length);
+      }
+    }
     const html = emailHtml_(action, rows, link, extra.cta || (r.req_id ? 'Open requisition' : 'Open the app'), signer_(), buttons);
     const plain = action + '\n\n' + rows.map(x => x[0] + ': ' + x[1]).join('\n') + '\n\nOpen: ' + link +
       (buttons.length ? '\n\nYou can also reply to this email with "Approved", "Send back" or "Reject" and add your note – the app reads replies and records them.' : '') + '\n\n' + signaturePlain_(signer_());
@@ -145,6 +158,14 @@ function mailDetails_(event, r, m, external) {
 }
 
 /** Reply buttons (open a ready reply to HR) for the person whose approval is pending. Approval also works in the app. */
+/** Who may decide the pending stage (they alone receive decision buttons). */
+function mailDeciders_(r, extra) {
+  const out = [];
+  if (r.status === ST.PENDING_DEPT_HEAD) recipients_('DEPT_HEAD', r, extra || {}).forEach(e => out.push(e));
+  if (r.status === ST.PENDING_FINANCE) recipients_('FINANCE', r, extra || {}).forEach(e => out.push(e));
+  emails_(setting_('ESCALATION_APPROVER')).forEach(e => { if ((extra || {}).escalate && out.indexOf(e) < 0) out.push(e); });
+  return out.filter(Boolean);
+}
 function mailButtons_(event, r, subject, extra) {
   const pend = (event === 'DH_PENDING' && r.status === ST.PENDING_DEPT_HEAD) || (event === 'FIN_PENDING' && r.status === ST.PENDING_FINANCE) ||
     ((['REMINDER', 'TAT_DUE_SOON', 'TAT_BREACH'].indexOf(event) >= 0 || (event === 'NUDGE' && extra.kind === 'REMIND')) && [ST.PENDING_DEPT_HEAD, ST.PENDING_FINANCE].indexOf(r.status) >= 0);

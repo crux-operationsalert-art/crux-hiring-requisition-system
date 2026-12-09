@@ -3,7 +3,7 @@
  */
 const BOOL_KEYS_ = ['HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE', 'EMAIL_ALWAYS_REQUESTER', 'AI_ENABLED', 'TAT_EXCLUDE_SUNDAY'];
 const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_APPROVER', 'EMAIL_GLOBAL_CC', 'EMAIL_FROM_ALIAS', 'DOC_APPROVERS'];
-const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'DOC_AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
+const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'AI_RETRIES', 'DOC_AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
   'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT', 'WORK_START', 'WORK_END', 'BA_FEE_PCT'];
 const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_EMAIL', 'SIGNATURE_NAME', 'SIGNATURE_DESIGNATION', 'SIGNATURE_MOBILE'];
 const HIDDEN_KEYS_ = /^(EMAIL_TPL_|UND_TEMPLATE_)/;
@@ -274,7 +274,8 @@ function inviteApi_(ctx, a) { requireRole_(ctx, ['ADMIN', 'HR']); return { state
  * Runs from setup() and from Administration → Users ("Merge duplicate users"). Safe to run any time.
  */
 function usersDedupe_(ctx) {
-  ctx = ctx || { email: 'system', sub: '', user: { name: 'System' } };
+  if (!ctx) { let who = ''; try { who = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail(); } catch (e) { /* no user */ }
+    ctx = { email: 'system', sub: '', user: { name: 'System' }, trigger: who ? { email: who, sub: '', user: { name: 'Apps Script editor (setup) – ' + who } } : null }; }
   return withLock_(() => {
     const all = readAll_('Users'), groups = {};
     all.forEach(u => { const e = String(u.email || '').trim().toLowerCase(); if (e) (groups[e] = groups[e] || []).push(u); });
@@ -357,7 +358,9 @@ const DATA_FIXES_ = [
     DATA_FIX_AFTER_.push(() => { const hr = Object.assign({}, ctx, { email: 'system', sub: 'system', user: { name: 'Crux India HR' }, roles: ['HR'], active: true });
       const res = remindAll_(hr); console.log('Reminders sent: ' + res.count); });
     return 'reminders queued for every requisition with a pending action';
-  } }
+  } },
+  { id: '2026-12-09-e', note: 'HR governance v3: statutory rules master, Position Charter Library drafts, the first two MD-directed direct requirements (from the private seed file), Company Policy, CIN and the approvals instructed on 09-Dec-2026',
+    run: ctx => govFirstCases_(ctx) }
 ];
 var DATA_FIX_AFTER_ = [];
 /** Set the Head of a department (all zones row), keeping its back-up approver. Call inside the lock. Returns true if it changed. */
@@ -376,7 +379,8 @@ function routeSet_(ctx, dept, head, alt) {
   audit_(ctx, 'ROUTING_CHANGE', 'Lookup_Master', 'ROUTING:' + dept, '', 'approver', '', head + ' / ' + fixedAlt); return true;
 }
 function runDataFixes_(ctx) {
-  ctx = ctx || { email: 'system', sub: '', user: { name: 'System' } };
+  if (!ctx) { let who = ''; try { who = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail(); } catch (e) { /* no user */ }
+    ctx = { email: 'system', sub: '', user: { name: 'System' }, trigger: who ? { email: who, sub: '', user: { name: 'Apps Script editor (setup) – ' + who } } : null }; }
   const done = String(props_().getProperty('DATA_FIXES_DONE') || '').split(',').filter(Boolean), log = [];
   DATA_FIXES_.filter(f => done.indexOf(f.id) < 0).forEach(f => {
     const res = withLock_(() => f.run(ctx));

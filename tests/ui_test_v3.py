@@ -1,0 +1,61 @@
+"""v3 HR governance UI checks + screenshots.  Usage: node tests/ui_server.js 8767 --gov &  then  python3 tests/ui_test_v3.py [shots_dir]"""
+import sys, os
+from playwright.sync_api import sync_playwright
+BASE = 'http://localhost:8767'
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp/ui_shots_v3'
+os.makedirs(SHOTS, exist_ok=True)
+errors, results = [], []
+def ok(name, cond): results.append(('PASS ' if cond else 'FAIL ') + name)
+def idle(page):
+    page.wait_for_timeout(300)
+    page.wait_for_function("!document.querySelector('.boot') && !Array.from(document.querySelectorAll('button')).some(b => b.disabled && b.textContent === 'Please wait…')", timeout=30000)
+    page.wait_for_timeout(400)
+def open_as(page, who, view=None, params=None):
+    page.goto(f'{BASE}/?as={who}'); idle(page)
+    if view: page.evaluate('([v, p]) => go(v, p)', [view, params or {}]); idle(page)
+def text(page): return page.inner_text('#main')
+with sync_playwright() as p:
+    b = p.chromium.launch(); ctx = b.new_context(viewport={'width': 1366, 'height': 900}); page = ctx.new_page()
+    page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None); page.on('pageerror', lambda e: errors.append(str(e)))
+    open_as(page, 'hr')
+    ok('U1. HR sees "HR Governance" in the menu', 'HR Governance' in page.inner_text('#side'))
+    open_as(page, 'hr', 'gov', {'tab': 'home'}); t = text(page); page.screenshot(path=f'{SHOTS}/01_dashboard.png', full_page=True)
+    ok('U2. Dashboard shows both MD-directed employees with stages', 'Test Branch Manager' in t and 'Test Avp Lead' in t and 'MD-directed' in t and 'Recruitment closed' in t)
+    page.get_by_text('Test Avp Lead').first.click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/02_avp_profile.png', full_page=True)
+    ok('U3. AVP profile shows the open conflicts as blocking, the override record, both roles and the audit score', 'JOINING_DATE_CONFLICT' in t and 'COMP_BASIS_CONFLICT' in t and 'Blocking' in t and 'Virendra Pal' in t and 'Executive Assistant' in t and 'ADDITIONAL' in t and 'Document audit' in t)
+    ok('U3b. Seven bypassed stages listed', t.count('Bypassed — MD-directed direct onboarding.') >= 7)
+    page.get_by_role('button', name='Select joining date').click(); idle(page)
+    dlg = page.inner_text('.modal'); ok('U4. Joining-date dialog offers both evidenced dates and requires evidence', '11 Nov 2026' in dlg and '12 Nov 2026' in dlg and 'Evidence' in dlg)
+    page.locator('.modal button', has_text='Save').click(); page.wait_for_timeout(800)
+    ok('U4b. Saving without evidence is refused', 'evidence' in page.inner_text('#toast-root').lower()); page.locator('.modal button', has_text='Cancel').click()
+    page.get_by_role('button', name='GENERATE, FINALISE & SEND ONBOARDING DOCUMENTS').click(); idle(page)
+    dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03_send_preflight_blocked.png', full_page=True)
+    ok('U5. One click builds the documents and opens the issue dialog with the decisions and their options; no Send button yet; internal file never emailed',
+       'decisions are needed' in dlg and '11 November 2026' in dlg and '12 November 2026' in dlg and 'annual gross' in dlg and 'Provident Fund' in dlg and 'never emailed' in dlg and page.locator('.modal button', has_text='Send now').count() == 0)
+    m = page.locator('.modal')
+    m.locator('label', has_text='12 November 2026').locator('input').check(); m.locator('label', has_text='annual gross').locator('input').check()
+    m.locator('label', has_text='Use the official email').locator('input').check(); m.locator('input[placeholder^="Basis of these decisions"]').fill('TEST decisions')
+    m.locator('button', has_text='Apply decisions and regenerate').click(); idle(page); page.wait_for_timeout(600)
+    dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03b_send_ready.png', full_page=True)
+    ok('U5b. After applying: audit 10/10, ready, sender choice shown truthfully', 'Audit 10/10' in dlg and 'Ready to send' in dlg and 'App account' in dlg and 'Send now' in page.inner_text('.modal'))
+    page.locator('.modal button', has_text='Send now').click(); idle(page); page.wait_for_timeout(500); t = text(page)
+    ok('U5c. Sent: register shows the issued appointment letter with PDF and Word, and the internal file', 'Appointment Letter with Annexures' in t and 'ISSUED' in t.upper() and 'Word' in t and 'Internal HR File' in t)
+    open_as(page, 'hr', 'gov', {'tab': 'charters'}); t = text(page); page.screenshot(path=f'{SHOTS}/04_charter_library.png', full_page=True)
+    ok('U6. Charter library lists Branch Manager, AVP CC&S and the EA schedule', 'Branch Manager' in t and 'AVP' in t and 'Additional responsibility schedule' in t)
+    page.get_by_text('Branch Manager').first.click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/05_bm_charter.png', full_page=True)
+    ok('U7. Branch Manager charter is approved, shows 23 sections, the resolved ₹10,000 authority and the KPI matrix', '23. ' in t and 'BM_DOA_10000' in t and '10,000' in t and 'KPI' in t and 'APPROVED' in t.upper())
+    open_as(page, 'hr', 'gov', {'tab': 'salary'})
+    page.locator('#main input[type=number]').first.fill('612000'); page.get_by_role('button', name='Calculate').click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/06_salary.png', full_page=True)
+    ok('U8. Salary calculator: ₹6,12,000 CTC (KA) reconciles with all checks ticked and shows sources', '6,12,000' in t and '✓ CTC = gross + employer' in t and 'Rules applied' in t)
+    open_as(page, 'hr', 'gov', {'tab': 'rules'}); t = text(page); page.screenshot(path=f'{SHOTS}/07_rules.png', full_page=True)
+    ok('U9. Statutory rules show the PF ceiling versions with sources', 'PF_WAGE_CEILING' in t and '5109' in t)
+    open_as(page, 'hr', 'gov', {'tab': 'md'}); t = text(page); page.screenshot(path=f'{SHOTS}/08_md_form.png', full_page=True)
+    ok('U10. MD-directed hire form explains what is and is not bypassed', 'NOT bypassed' in t)
+    open_as(page, 'bm'); ok('U11. Branch user does not see HR Governance', 'HR Governance' not in page.inner_text('#side'))
+    page.evaluate("go('gov', {tab:'home'})"); idle(page); ok('U11b. ... and is refused if they open it directly', 'restricted' in (page.inner_text('#main') + page.inner_text('#toast-root')).lower())
+    open_as(page, 'hr', 'gov', {'tab': 'home'}); page.set_viewport_size({'width': 390, 'height': 800}); idle(page); page.screenshot(path=f'{SHOTS}/09_mobile.png', full_page=True)
+    ok('U12. Mobile width renders the dashboard', 'Test Avp Lead' in text(page))
+    b.close()
+real = [e for e in errors if 'restricted' not in e.lower() and 'favicon' not in e.lower() and 'evidence' not in e.lower()]
+ok('U13. No JavaScript errors', not real)
+print('\n'.join(results)); print('JS errors:', real[:5]); print(f"\n{sum(r.startswith('PASS') for r in results)} passed, {sum(r.startswith('FAIL') for r in results)} failed")

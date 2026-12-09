@@ -28,6 +28,7 @@ function fileInput(onFile, label) {
 /* ---------- navigation & dashboard ---------- */
 function hrNavItems() {
   const out = [], q = S.hrq || {};
+  if (staff() || has('DOC_APPROVER')) out.push(['gov', 'HR Governance', 'shield']);
   if (staff()) out.push(['docs', 'HR Document Centre', 'book', q.docs || 0]);
   if (docApprover() && !staff()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);
   if (staff() && docApprover()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);

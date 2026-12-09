@@ -1,0 +1,321 @@
+<script>
+'use strict';
+/* ================= v3 HR Governance: MD-directed hires, employee governance record, Position Charter Library, salary engine, statutory rules, packages ================= */
+const GSTAGE = { DONE: 'ok', PARTIAL: 'warn', PENDING: '' };
+const gStage = s => h('span', { class: 'badge ' + (GSTAGE[s.status] || ''), title: s.note || '' }, (s.status === 'DONE' ? '✓ ' : s.status === 'PARTIAL' ? '◐ ' : '○ ') + s.label + (s.note ? ' · ' + s.note : ''));
+const govTabs = (cur) => h('div', { class: 'tabs' }, [['home', 'Dashboard'], ['emps', 'Employees'], ['charters', 'Position Charter Library'], ['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['policies', 'Policy library'], ['md', 'New MD-directed hire']]
+  .map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => go('gov', { tab: t[0] }) }, t[1])));
+const money = n => '₹ ' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const kvTable = rows => h('div', { class: 'tbl' }, h('table', {}, h('tbody', {}, rows.map(r => h('tr', {}, h('th', { style: 'width:38%;text-align:left' }, r[0]), h('td', {}, r[1] === '' || r[1] == null ? '—' : r[1]))))));
+
+VIEWS.gov = async p => {
+  const tab = p.tab || 'home', wrap = h('div', {}, h('h1', {}, 'HR Governance'), h('div', { class: 'muted small', style: 'margin:-6px 0 10px' },
+    'One record per employee: recruitment closure, versioned documents, standard Position Charters, statutory salary structure and acceptance – with a permanent audit trail.'), govTabs(tab));
+  const body = await ({ home: govHome, emps: govEmps, charters: govCharters, salary: govSalary, rules: govRules, policies: govPolicies, md: govMdForm }[tab] || govHome)(p);
+  wrap.appendChild(body); return wrap;
+};
+
+async function govHome() {
+  const d = await readCall('gov.dashboard');
+  const tile = (n, l, f) => h('div', { class: 'stat', style: 'cursor:' + (f ? 'pointer' : 'default'), onclick: f || null }, h('div', {}, h('b', {}, String(n)), h('span', {}, l)));
+  return h('div', {},
+    h('div', { class: 'stats' }, tile(d.open_requisitions, 'Open requisitions'), tile(d.pending_approvals, 'Pending approvals'), tile(d.md_direct, 'MD-directed hires', () => go('gov', { tab: 'emps' })),
+      tile(d.recruitment_closed, 'Recruitment closed'), tile(d.docs_pending, 'Documents not yet issued'), tile(d.docs_issued, 'Documents issued'), tile(d.acceptance_pending, 'Acceptance pending'),
+      tile(d.onboarding_completed, 'Onboarding completed'), tile(d.incomplete_records, 'Records incomplete / open issues')),
+    h('h2', {}, 'Employees'), govEmpTable(d.employees));
+}
+function govEmpTable(list) {
+  return table([{ l: 'Employee', f: e => [h('b', {}, e.name), h('div', { class: 'small muted' }, e.designation + ' · ' + e.location)] },
+    { l: 'Source', f: e => e.hiring_source === 'MD_DIRECT' ? h('span', { class: 'badge warn' }, 'MD-directed') : 'Requisition' },
+    { l: 'Joining', f: e => e.joining_date ? fmtD(e.joining_date) : h('span', { class: 'badge bad' }, 'To confirm') },
+    { l: 'Open issues', f: e => e.blocking ? h('span', { class: 'badge bad' }, e.blocking + ' blocking') : e.open_issues ? h('span', { class: 'badge warn' }, e.open_issues) : h('span', { class: 'badge ok' }, 'None') },
+    { l: 'Stages', f: e => h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap' }, e.stages.map(gStage)) }], list, e => go('govemp', { id: e.onb_id }), 'No employee records yet.');
+}
+async function govEmps() { return govEmpTable(await readCall('gov.employees')); }
+
+/* ---------- Employee governance profile ---------- */
+VIEWS.govemp = async p => {
+  const d = await readCall('gov.employee', { id: p.id }), o = d.record, rd = d.readiness;
+  const refresh = () => go('govemp', { id: p.id }, true);
+  const open = o.discrepancies.filter(x => !x.resolved), done = o.discrepancies.filter(x => x.resolved);
+  const ov = d.requisition && d.requisition.override;
+  const resolveBtn = (key, label, extra) => h('button', { class: 'sm', onclick: e => govResolveDlg(o, key, label, extra, refresh) }, label);
+  const pkE = d.packages.find(x => x.audience === 'EMPLOYEE'), pkI = d.packages.find(x => x.audience === 'INTERNAL');
+  return h('div', {},
+    h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('gov', { tab: 'emps' }) }, '← Employees'), h('h1', { class: 'grow' }, o.subject_name),
+      o.hiring_source === 'MD_DIRECT' ? h('span', { class: 'badge warn' }, 'MD-directed direct requirement') : null),
+    h('div', { class: 'muted' }, o.designation + ' · ' + o.department + ' · ' + o.location + ' · ' + o.onb_id + (o.req_id ? ' · ' + o.req_id : '')),
+    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:10px 0' }, d.stages.map(gStage)),
+    open.length ? h('div', { class: 'card', style: 'border-left:4px solid #c0392b' }, h('h2', {}, 'Open issues (' + open.length + ')'),
+      h('div', { class: 'small muted' }, 'Blocking items keep documents in DRAFT and stop the email. Every resolution needs evidence and is audited.'),
+      open.map(x => h('div', { style: 'padding:8px 0;border-bottom:1px solid #eee' }, h('div', {}, h('span', { class: 'badge ' + (x.blocking ? 'bad' : 'warn') }, x.blocking ? 'Blocking' : 'Note'), ' ', h('b', {}, x.key)),
+        h('div', { style: 'margin:4px 0' }, x.text), (x.evidence || []).length ? h('ul', { class: 'small' }, x.evidence.map(e => h('li', {}, e))) : null,
+        (x.options || []).length ? h('ul', { class: 'small' }, x.options.map(e => h('li', {}, typeof e === 'string' ? e : JSON.stringify(e)))) : null,
+        govResolveFor(o, x, resolveBtn)))) : h('div', { class: 'alert info' }, 'No open issues.'),
+    h('div', { class: 'grid2' },
+      h('div', { class: 'card' }, h('h2', {}, 'Employment record'), kvTable([['Effective joining date', o.joining_date ? fmtD(o.joining_date) + ' (' + o.joining_date_status + ')' : 'Not confirmed – ' + (o.joining_date_evidence || []).map(x => fmtD(x.date)).join(' vs ')],
+        ['Compensation', o.comp_basis === 'CONFLICT' ? 'Basis to confirm: ₹' + Number(o.comp_amount).toLocaleString('en-IN') + ' gross or CTC?' : (o.comp_basis + ' ' + inr(o.comp_amount) + ' · ' + o.comp_status)],
+        ['Reporting authority', o.reporting_to], ['Personal email (documents go here)', o.personal_email], ['Official email', o.official_email], ['Work state (statutory rules)', o.work_state], ['Gender (PT slab)', o.gender],
+        ['PF member before (UAN)', o.pf_prior_member], ['Employee code', o.employee_code], ['Terms', o.terms && o.terms.confirmed_by ? 'Confirmed – ' + o.terms.confirmed_by : 'Proposed – HR to confirm']]),
+        h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:8px' }, resolveBtn('JOINING_DATE', 'Set joining date'), resolveBtn('COMP_BASIS', 'Confirm comp basis'), resolveBtn('PERSONAL_EMAIL', 'Personal email'),
+          resolveBtn('REPORTING_TO', 'Reporting authority'), resolveBtn('GENDER', 'Gender'), resolveBtn('PF_PRIOR', 'PF history'), resolveBtn('TERMS', 'Confirm terms'), resolveBtn('RECORDS_DONE', 'Mark statutory/HR records complete'))),
+      h('div', { class: 'card' }, h('h2', {}, 'Recruitment'), ov ? kvTable([['Requesting authority', ov.requesting_authority], ['Initiated in system by', ov.initiated_by], ['Recorded at', fmtDT(ov.initiated_at)],
+        ['Reason', ov.reason], ['Instruction reference', ov.instruction_ref]]) : h('div', { class: 'muted' }, 'Normal requisition.'),
+        table([{ l: 'Stage', k: 'stage' }, { l: 'Decision', f: a => badge(a.decision) }, { l: 'Note', f: a => h('span', { class: 'small' }, a.comments) }], d.approvals, null, 'No approval rows.'),
+        d.requisition ? h('div', { class: 'small muted', style: 'margin-top:6px' }, d.requisition.closure_outcome) : null)),
+    h('div', { class: 'card' }, h('h2', {}, 'Roles and responsibilities'), h('div', { class: 'small muted' }, 'One primary designation from the standard charter. Additional responsibilities are schedules – they never create a second designation.'),
+      table([{ l: 'Type', f: a => h('span', { class: 'badge ' + (a.asg_type === 'PRIMARY' ? 'ok' : 'warn') }, a.asg_type) }, { l: 'Title', k: 'title' }, { l: 'Reports to', k: 'reports_to' },
+        { l: 'Charter', f: a => a.charter_id ? h('a', { onclick: () => go('govcharter', { id: a.charter_id }) }, a.charter_id + ' v' + a.charter_version) : h('span', { class: 'badge bad' }, 'None') },
+        { l: 'Time share', f: a => a.time_share && a.time_share.proposal ? h('span', { class: 'small' }, a.time_share.proposal + (a.time_share_status ? ' (' + a.time_share_status + ')' : '')) : '' },
+        { l: 'Status', f: a => [badge(a.status), a.approved_by ? h('div', { class: 'small muted' }, a.approved_by) : null] },
+        { l: '', f: a => a.status !== 'APPROVED' ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); govAsgApprove(a, refresh); } }, 'Record validation') : '' }], d.assignments),
+      d.assignments.length > 1 ? h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => act(e.target, async () => govAiAnalysis(await call('asg.analyse', { id: o.onb_id }))) }, 'AI: analyse overlaps and propose time split (MD validates)') : null),
+    h('div', { class: 'card' }, h('h2', {}, 'Salary structure'), govSalVersions(d.salary_versions, refresh)),
+    h('div', { class: 'card' }, h('h2', {}, 'Appointment letter and issue'),
+      h('div', { class: 'row', style: 'gap:8px;align-items:center;margin-bottom:8px' }, h('span', { class: 'badge ' + (rd.audit.score === 10 ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, 'Document audit ' + rd.audit.score + '/10'),
+        h('span', { class: 'small muted' }, rd.audit.score === 10 ? 'Ready to be issued as FINAL.' : 'Generates as DRAFT until every check passes.')),
+      h('details', {}, h('summary', {}, 'The 10 checks'), h('ol', { class: 'small' }, rd.audit.checks.map(c => h('li', { style: 'color:' + (c.ok ? '#0a7a3b' : '#b3261e') }, (c.ok ? '✓ ' : '✗ ') + c.label + (c.note ? ' – ' + c.note : ''))))),
+      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:8px' },
+        h('button', { class: 'primary', onclick: e => govSendFlow(e, o, refresh) }, 'GENERATE, FINALISE & SEND ONBOARDING DOCUMENTS'),
+        h('button', { onclick: e => act(e.target, () => call('gov.build', { id: o.onb_id, audience: 'EMPLOYEE' }).then(refresh), 'Appointment letter generated') }, 'Generate appointment letter only'),
+        h('button', { onclick: e => act(e.target, () => call('gov.build', { id: o.onb_id, audience: 'INTERNAL' }).then(refresh), 'Internal HR file generated') }, 'Generate internal HR file'),
+        pkE ? h('button', { class: 'sm', onclick: e => dlFile(e, () => call('gov.download', { pkg_id: pkE.pkg_id })) }, 'Employee ZIP v' + pkE.version) : null,
+        pkI ? h('button', { class: 'sm', onclick: e => dlFile(e, () => call('gov.download', { pkg_id: pkI.pkg_id })) }, 'Internal ZIP v' + pkI.version) : null),
+      h('div', { class: 'small muted', style: 'margin-top:6px' }, 'The employee receives ONE document – the Appointment Letter with Annexures A–F (PDF) – and the Company Policy. The editable Word version and the Internal HR File stay with HR.'),
+      h('h3', {}, 'Packages'), table([{ l: 'Package', f: x => x.audience + ' v' + x.version }, { l: 'Status', f: x => badge(x.status) }, { l: 'Email', f: x => [badge(x.email_status), x.email_error ? h('div', { class: 'small', style: 'color:#c0392b' }, x.email_error) : null] },
+        { l: 'Sent', f: x => x.sent_at ? fmtDT(x.sent_at) + ' → ' + x.email_to : '' }, { l: 'From', k: 'email_from' }, { l: 'Built', f: x => fmtDT(x.created_at) + ' · ' + x.created_by }], d.packages, null, 'No packages yet.'),
+      h('h3', {}, 'Document register (every version kept)'),
+      table([{ l: 'Document', f: x => [h('b', {}, x.title), h('div', { class: 'small muted' }, x.type + (x.audit ? ' · audit ' + x.audit : ''))] }, { l: 'Ver', k: 'version' }, { l: 'For', f: x => x.audience === 'INTERNAL' ? h('span', { class: 'badge grey' }, 'Internal') : 'Employee' },
+        { l: 'Status', f: x => [badge(x.superseded_by ? 'SUPERSEDED' : x.status), x.superseded_by ? h('div', { class: 'small muted' }, '→ ' + x.superseded_by) : null] }, { l: 'Effective', f: x => fmtD(x.effective_date) },
+        { l: 'Issued', f: x => fmtDT(x.issued_at) }, { l: 'Accepted', f: x => x.accepted_at ? fmtD(x.accepted_at) + ' · ' + x.acceptance_method : (x.issued_at && x.audience === 'EMPLOYEE' ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); govAcceptDlg(x, refresh); } }, 'Record acceptance') : '') },
+        { l: '', f: x => h('div', { class: 'row', style: 'gap:4px' }, h('button', { class: 'sm ghost', onclick: e => { e.stopPropagation(); dlFile(e, () => call('gov.download', { doc_id: x.doc_id })); } }, 'PDF'),
+          x.docx_file_id ? h('button', { class: 'sm ghost', onclick: e => { e.stopPropagation(); dlFile(e, () => call('gov.download', { doc_id: x.doc_id, format: 'DOCX' })); } }, 'Word') : null) }],
+        d.documents.slice().sort((a, b) => (a.audience + a.type + (100 - a.version)).localeCompare(b.audience + b.type + (100 - b.version))), null, 'No documents generated yet.')),
+    done.length ? h('div', { class: 'card' }, h('h2', {}, 'Resolved issues'), table([{ l: 'Issue', k: 'key' }, { l: 'Resolution', k: 'resolution' }, { l: 'By', f: x => x.resolved_by + ' · ' + fmtDT(x.resolved_at) }], done)) : null,
+    h('div', { class: 'card' }, h('h2', {}, 'Audit trail'), table([{ l: 'When', f: l => fmtDT(l.at) }, { l: 'Who', k: 'by' }, { l: 'Action', k: 'action' }, { l: 'Change', f: l => h('span', { class: 'small' }, (l.field || '') + (l.from || l.to ? ': ' + (l.from || '') + ' → ' + (l.to || '') : '')) },
+      { l: 'Details', f: l => h('span', { class: 'small' }, l.details) }], d.audit)));
+};
+function govResolveFor(o, x, btn) {
+  const map = { JOINING_DATE_CONFLICT: ['JOINING_DATE', 'Select joining date'], COMP_BASIS_CONFLICT: ['COMP_BASIS', 'Confirm basis'], PERSONAL_EMAIL_MISSING: ['PERSONAL_EMAIL', 'Record personal email'],
+    REPORTING_TO: ['REPORTING_TO', 'Record reporting authority'], TERMS: ['TERMS', 'Confirm terms'], PF_PRIOR: ['PF_PRIOR', 'Record PF history'] };
+  const m = map[x.key];
+  return h('div', { class: 'row', style: 'gap:6px' }, m ? btn(m[0], m[1], x) : null, h('button', { class: 'sm ghost', onclick: () => govResolveDlg(o, x.key, 'Close: ' + x.key, x, () => go('govemp', { id: o.onb_id }, true)) }, 'Close with evidence'));
+}
+function govResolveDlg(o, key, label, x, done) {
+  const v = h('input', { placeholder: key === 'JOINING_DATE' ? 'YYYY-MM-DD' : key === 'COMP_BASIS' ? 'CTC / GROSS / NET' : key === 'PF_PRIOR' ? 'Yes / No' : '' }), amt = h('input', { type: 'number', placeholder: 'Amount (₹ per year)', value: o.comp_amount || '' });
+  const em = h('input', { placeholder: 'Email of the reporting authority (optional)' }), ev = h('textarea', { placeholder: 'Evidence / authority: who confirmed it, how and when (e.g. "MD email to HR, 10-Dec-2026")' });
+  const needsV = ['JOINING_DATE', 'COMP_BASIS', 'PERSONAL_EMAIL', 'REPORTING_TO', 'GENDER', 'PF_PRIOR'].indexOf(key) >= 0;
+  const opts = key === 'JOINING_DATE' && (o.joining_date_evidence || []).length ? h('div', { class: 'row', style: 'gap:6px' }, o.joining_date_evidence.map(e => h('button', { class: 'sm', title: e.source, onclick: () => { v.value = e.date; } }, fmtD(e.date)))) : null;
+  modal(label, h('div', {}, x && x.text ? h('div', { class: 'alert info' }, x.text) : null, opts, needsV ? [h('label', { class: 'f' }, 'Value'), v] : null, key === 'COMP_BASIS' ? amt : null, key === 'REPORTING_TO' ? em : null,
+    key === 'TERMS' ? h('pre', { class: 'small', style: 'white-space:pre-wrap' }, Object.keys(o.terms || {}).map(k => k + ': ' + o.terms[k]).join('\n')) : null, h('label', { class: 'f' }, 'Evidence (required)'), ev),
+    [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('gov.resolve', { id: o.onb_id, key: key, value: needsV ? v.value.trim() : undefined, amount: Number(amt.value) || undefined, email: em.value.trim(), evidence: ev.value.trim() }); c(); done(); }, 'Saved') }]);
+}
+function govAsgApprove(a, done) {
+  const by = h('input', { placeholder: 'Validated by (e.g. Mr. Virendra Pal, MD)' }), ev = h('textarea', { placeholder: 'Evidence (email date, meeting note)' }), ts = h('input', { placeholder: 'Validated time split (e.g. CC&S 70% / EA 30%) – optional', value: a.time_share && a.time_share.validated || '' });
+  modal('Record validation – ' + a.title, h('div', {}, h('label', { class: 'f' }, 'Validated by'), by, a.asg_type !== 'PRIMARY' ? [h('label', { class: 'f' }, 'Time split'), ts] : null, h('label', { class: 'f' }, 'Evidence'), ev),
+    [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('asg.approve', { id: a.asg_id, validated_by: by.value.trim(), evidence: ev.value.trim(), time_split: ts.value.trim() }); c(); done(); }, 'Recorded') }]);
+}
+function govAiAnalysis(r) {
+  const li = a => h('ul', {}, (a || []).map(x => h('li', {}, typeof x === 'string' ? x : JSON.stringify(x))));
+  modal('AI analysis – proposal only (MD validates)', h('div', {}, h('div', { class: 'alert info' }, 'Nothing has been changed. Record the MD-validated split with "Record validation".'),
+    h('h3', {}, 'Proposed time split'), table([{ l: 'Portfolio', k: 'portfolio' }, { l: '%', k: 'percent' }, { l: 'Rationale', k: 'rationale' }], r.time_split || []),
+    h('h3', {}, 'Overlaps'), li(r.overlaps), h('h3', {}, 'Conflicts'), li(r.conflicts), h('h3', {}, 'Workload risks'), li(r.workload_risks), r.priority_rule ? [h('h3', {}, 'Priority rule'), h('p', {}, r.priority_rule)] : null), [{ label: 'Close', fn: (e, c) => c() }]);
+}
+function govAcceptDlg(x, done) {
+  const m = h('select', {}, [['SIGNED_COPY', 'Signed copy received'], ['EMAIL_CONFIRMATION', 'Email confirmation'], ['IN_PERSON', 'Signed in person'], ['E_SIGN', 'E-signature']].map(o => h('option', { value: o[0] }, o[1])));
+  const ref = h('input', { placeholder: 'Evidence (file name, email date, witness)' }), dt = h('input', { type: 'date', value: today() });
+  modal('Record acceptance – ' + x.type + ' v' + x.version, h('div', {}, h('label', { class: 'f' }, 'How'), m, h('label', { class: 'f' }, 'Date'), dt, h('label', { class: 'f' }, 'Evidence'), ref),
+    [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('gov.accept', { doc_id: x.doc_id, method: m.value, ref: ref.value.trim(), date: dt.value }); c(); done(); }, 'Acceptance recorded') }]);
+}
+async function govSendFlow(e, o, done) {
+  await act(e.target, async () => {
+    await call('gov.build', { id: o.onb_id, audience: 'EMPLOYEE' }); await call('gov.build', { id: o.onb_id, audience: 'INTERNAL' });
+    govSendDialog(o, await call('gov.preflight', { id: o.onb_id }), done);
+  });
+}
+/** The issue dialog: decisions still needed (with their options), the 10-point audit, sender choice and the send button – all on one screen. */
+function govSendDialog(o, pf, done) {
+  const ans = {}, ev = h('input', { placeholder: 'Basis of these decisions – who confirmed and how (e.g. "MD by phone, 09-Dec-2026")' });
+  const radio = (name, opts, cur, on) => h('div', {}, opts.map(op => h('label', { class: 'row', style: 'gap:6px;align-items:flex-start;margin:3px 0' },
+    h('input', { type: 'radio', name: name, checked: cur === op.value || null, disabled: op.disabled || null, onchange: () => on(op.value) }), h('span', {}, h('b', {}, op.label), op.note ? h('div', { class: 'small muted' }, op.note) : null))));
+  const decisionUi = d => {
+    const box = h('div', { style: 'border:1px solid #e3e8f2;border-radius:8px;padding:10px;margin:8px 0' }, h('div', { class: 'small', style: 'margin-bottom:6px' }, d.text));
+    if (d.type === 'date' || d.type === 'basis') box.appendChild(radio(d.key, d.options || [], null, v => { ans[d.key] = { key: d.key, value: v }; }));
+    else if (d.type === 'email') { const inp = h('input', { placeholder: 'or type another email', oninput: x => { ans[d.key] = { key: d.key, value: x.target.value.trim() }; } });
+      box.appendChild(radio(d.key, d.options || [], null, v => { ans[d.key] = { key: d.key, value: v }; inp.value = ''; })); box.appendChild(inp); }
+    else if (d.type === 'person') { const nm = h('input', { placeholder: 'Name and designation (e.g. Mr. A. Kumar, Zonal Manager – South)' }), em = h('input', { placeholder: 'Their email' });
+      const upd = () => { ans[d.key] = { key: d.key, value: nm.value.trim(), email: em.value.trim() }; }; nm.oninput = upd; em.oninput = upd; box.appendChild(nm); box.appendChild(em); }
+    else if (d.type === 'confirm') { box.appendChild(h('pre', { class: 'small', style: 'white-space:pre-wrap;margin:0 0 6px' }, Object.keys(d.terms || {}).filter(k => k !== 'confirmed_by' && k !== 'confirmed_at').map(k => k + ': ' + d.terms[k]).join('\n')));
+      box.appendChild(h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', onchange: x => { if (x.target.checked) ans[d.key] = { key: 'TERMS' }; else delete ans[d.key]; } }), 'Confirm these terms')); }
+    else if (d.type === 'sal_options') { ans.pf = d.pf; ans.tds = d.tds;
+      box.appendChild(h('div', { class: 'grid2' }, h('div', {}, h('b', {}, 'Provident Fund'), radio('pf', [{ value: 'YES', label: 'Yes' }, { value: 'NO', label: 'No', disabled: d.pf_mandatory, note: d.pf_mandatory ? 'Not allowed – PF is mandatory for this employee' : '' }], d.pf, v => { ans.pf = v; })),
+        h('div', {}, h('b', {}, 'TDS (income tax at source)'), radio('tds', [{ value: 'YES', label: 'Yes' }, { value: 'NO', label: 'No', note: 'Only if declarations bring tax to nil' }], d.tds, v => { ans.tds = v; })))); }
+    else if (d.type === 'sal_approve') { ans.approve = true; box.appendChild(h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: true, onchange: x => { ans.approve = x.target.checked; } }), 'Approve the salary structure (as Payroll/HR)')); }
+    else box.appendChild(h('textarea', { placeholder: 'Your answer / decision', oninput: x => { ans[d.key] = { key: d.key, value: x.target.value.trim(), close: d.key }; } }));
+    return h('div', {}, h('b', {}, d.key.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())), box);
+  };
+  const senderSel = { v: pf.relay_ready ? 'RELAY' : 'APP' }, reason = h('input', { placeholder: 'Reason for sending again (required)' });
+  const body = h('div', {},
+    h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'badge ' + (pf.audit.score === 10 ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, 'Audit ' + pf.audit.score + '/10'),
+      h('b', {}, pf.status === 'READY' ? 'Ready to send.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.')),
+    pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi), h('label', { class: 'f' }, 'Basis of these decisions'), ev] : null,
+    !pf.decisions.length && pf.missing.length ? [h('h3', {}, 'Still blocking'), h('ul', { class: 'small', style: 'color:#b3261e' }, pf.missing.map(x => h('li', {}, x)))] : null,
+    h('h3', {}, 'Email'), kvTable([['To', pf.recipient || '—'], ['Copy', pf.cc.join(', ')], ['Attached', pf.attached.join(' · ')], ['Never emailed', pf.excluded.join(' · ')]]),
+    pf.status !== 'BLOCKED' ? [h('h3', {}, 'Send from'), radio('sender', [{ value: 'RELAY', label: 'HR mailbox ' + (pf.sender || 'hr@'), disabled: !pf.relay_ready, note: pf.relay_ready ? pf.sent_via : 'Not available yet: ' + (pf.relay_note || 'update the HR relay on hr@') },
+      { value: 'APP', label: 'App account ' + pf.app_sender.from + ' as "' + pf.app_sender.name + '"', note: 'Replies go to ' + pf.app_sender.reply_to + '. The record shows the real sender.' }], senderSel.v, v => { senderSel.v = v; })] : null,
+    pf.status === 'ALREADY_SENT' ? reason : null, (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null);
+  const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
+  if (pf.decisions.length) buttons.push({ label: 'Apply decisions and regenerate', cls: 'primary', fn: (x, c) => act(x.target, async () => {
+    const decisions = Object.keys(ans).filter(k => ans[k] && typeof ans[k] === 'object' && ans[k].key).map(k => ans[k]);
+    const next = await call('gov.finalise', { id: o.onb_id, decisions: decisions, pf_applicable: ans.pf, tds_deduct: ans.tds, approve_salary: !!ans.approve, evidence: ev.value.trim() });
+    c(); govSendDialog(o, next, done); }, 'Decisions recorded – documents regenerated') });
+  if (pf.status === 'READY' || pf.status === 'ALREADY_SENT') buttons.push({ label: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send now', cls: 'primary', fn: (x, c) => act(x.target, async () => {
+    await call('gov.send', { id: o.onb_id, sender: senderSel.v, resend_reason: reason.value.trim() || undefined }); c(); done(); }, 'Sent to ' + pf.recipient) });
+  modal('Issue onboarding documents – ' + pf.employee, body, buttons);
+}
+function govSalVersions(list, done) {
+  if (!list.length) return h('div', { class: 'muted' }, 'No salary structure yet – use the Salary calculator tab and save it to this employee.');
+  return h('div', {}, list.sort((a, b) => b.version - a.version).map(s => { const r = s.result, rc = r.reconciliation || {};
+    return h('details', { open: s === list[0] || null, style: 'margin-bottom:8px' }, h('summary', {}, h('b', {}, 'v' + s.version + ' · ' + s.basis + ' ' + inr(s.amount)), ' ', badge(s.status), (s.inputs && s.inputs.scenario ? ' · ' + s.inputs.scenario : '')),
+      govSalResult(r), s.status === 'DRAFT' && (has('FINANCE') || has('HR') || has('ADMIN')) ? h('button', { class: 'sm primary', onclick: e => act(e.target, async () => {
+        const unver = (r.rules_used || []).filter(x => x.status !== 'VERIFIED'); let note;
+        if (unver.length) { note = await ask('Approve with unverified rules?', unver.map(x => x.code + ' (' + x.jurisdiction + ')').join(', ') + ' are not verified. Record why it is safe to approve:'); if (!note) return; }
+        await call('sal.approve', { id: s.sal_id, note: note }); done(); }, 'Approved') }, 'Approve this structure (Payroll/HR)') : null); }));
+}
+function govSalResult(r) {
+  if (!r || !r.earnings) return h('div', { class: 'muted' }, 'No result.');
+  const rc = r.reconciliation, row = x => ({ head: x.head, m: money(x.monthly), a: money(x.annual) }), cols = [{ l: 'Component', k: 'head' }, { l: 'Monthly', k: 'm' }, { l: 'Annual', k: 'a' }];
+  return h('div', {}, h('div', { class: 'salgrid' },
+    h('div', {}, h('h3', {}, 'Earnings'), table(cols, r.earnings.map(row).concat([{ head: h('b', {}, 'Gross'), m: money(r.gross_monthly), a: money(r.gross_annual) }]))),
+    h('div', {}, h('h3', {}, 'Employee deductions'), table(cols, r.deductions.map(row))), h('div', {}, h('h3', {}, 'Employer contributions'), table(cols, r.employer.map(row)))),
+    kvTable([['Total CTC', money(rc.ctc_annual) + ' / yr · ' + money(rc.ctc_monthly) + ' / month'], ['Estimated take-home', money(rc.take_home_monthly) + ' / month'],
+      ['Statutory wages (Code on Wages)', money(r.statutory_wages.annual) + ' / yr' + (r.statutory_wages.added_back ? ' (incl. ' + money(r.statutory_wages.added_back) + ' added back – 50% rule)' : '')],
+      ['Checks', (rc.check_ctc ? '✓' : '✗') + ' CTC = gross + employer   ' + (rc.check_net ? '✓' : '✗') + ' take-home = gross − deductions   ' + (rc.check_components ? '✓' : '✗') + ' components = gross']]),
+    (r.warnings || []).length ? h('div', { class: 'alert' }, h('b', {}, 'Warnings'), h('ul', {}, r.warnings.map(w => h('li', {}, w)))) : null,
+    (r.assumptions || []).length ? h('details', {}, h('summary', {}, 'Assumptions (company policy – to confirm)'), h('ul', { class: 'small' }, r.assumptions.map(w => h('li', {}, w)))) : null,
+    h('details', {}, h('summary', {}, 'Rules applied and sources'), table([{ l: 'Rule', k: 'code' }, { l: 'Where', k: 'jurisdiction' }, { l: 'Value', f: x => h('span', { class: 'small' }, JSON.stringify(x.value)) }, { l: 'From', k: 'from' },
+      { l: 'Status', f: x => badge(x.status === 'VERIFIED' ? 'APPROVED' : 'PENDING', x.status) }, { l: 'Source', f: x => x.url ? h('a', { href: x.url, target: '_blank' }, x.source) : x.source }], r.rules_used || [])));
+}
+
+/* ---------- Salary calculator ---------- */
+async function govSalary(p) {
+  const m = { basis: 'CTC', amount: '', state: 'KA', gender: '', effective_from: today(), basic_pct: 50, hra_pct: 40, gratuity_in_ctc: true, pf_for_excluded: true, pf_prior_member: '' };
+  const out = h('div', {}), emps = await quiet(readCall('gov.employees')) || [];
+  const inp = (k, a) => h('input', Object.assign({ value: m[k], oninput: e => { m[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; } }, a || {}));
+  const sel = (k, opts) => h('select', { onchange: e => { m[k] = e.target.value; } }, opts.map(o => h('option', { value: o[0], selected: m[k] === o[0] || null }, o[1])));
+  const input = () => ({ basis: m.basis, amount: Number(m.amount), state: m.state, gender: m.gender, effective_from: m.effective_from, basic_pct: Number(m.basic_pct) / 100, hra_pct: Number(m.hra_pct) / 100,
+    gratuity_in_ctc: !!m.gratuity_in_ctc, pf_for_excluded: !!m.pf_for_excluded, pf_prior_member: m.pf_prior_member });
+  const empSel = h('select', {}, h('option', { value: '' }, '— save to employee —'), emps.map(e => h('option', { value: e.onb_id }, e.name + ' · ' + e.designation)));
+  return h('div', {}, h('div', { class: 'card' }, h('div', { class: 'grid3g' },
+    h('div', {}, h('label', { class: 'f' }, 'Amount is'), sel('basis', [['CTC', 'Annual CTC'], ['GROSS', 'Annual gross salary'], ['NET', 'Annual take-home']])), h('div', {}, h('label', { class: 'f' }, 'Amount (₹ per year)'), inp('amount', { type: 'number' })),
+    h('div', {}, h('label', { class: 'f' }, 'Work state'), sel('state', [['KA', 'Karnataka'], ['MH', 'Maharashtra']])), h('div', {}, h('label', { class: 'f' }, 'Gender (PT slab)'), sel('gender', [['', 'Not given'], ['M', 'Male'], ['F', 'Female']])),
+    h('div', {}, h('label', { class: 'f' }, 'Effective from'), inp('effective_from', { type: 'date' })), h('div', {}, h('label', { class: 'f' }, 'Basic % of gross'), inp('basic_pct', { type: 'number' })),
+    h('div', {}, h('label', { class: 'f' }, 'HRA % of basic'), inp('hra_pct', { type: 'number' })), h('div', {}, h('label', { class: 'f' }, 'PF member before (UAN)?'), sel('pf_prior_member', [['', 'Unknown'], ['YES', 'Yes'], ['NO', 'No']])),
+    h('div', {}, h('label', { class: 'row' }, inp('gratuity_in_ctc', { type: 'checkbox', checked: m.gratuity_in_ctc }), ' Gratuity provision inside CTC'), h('label', { class: 'row' }, inp('pf_for_excluded', { type: 'checkbox', checked: m.pf_for_excluded }), ' Deduct PF even above the ceiling'))),
+    h('div', { class: 'row', style: 'gap:6px;margin-top:10px' }, h('button', { class: 'primary', onclick: e => act(e.target, async () => { out.innerHTML = ''; out.appendChild(govSalResult(await call('sal.preview', { input: input() }))); }) }, 'Calculate'),
+      empSel, h('button', { onclick: e => act(e.target, async () => { if (!empSel.value) throw new Error('Choose the employee.'); await call('sal.save', { onb_id: empSel.value, input: input() }); go('govemp', { id: empSel.value }); }, 'Saved as a new DRAFT version') }, 'Save to employee (draft)'))),
+    out, h('div', { class: 'small muted' }, 'Rates come from the Statutory rules master (effective-dated, with sources). The employee sees only the final approved breakup; the full calculation goes to the internal payroll sheet.'));
+}
+
+/* ---------- Statutory rules ---------- */
+async function govRules() {
+  const rows = await readCall('stat.list');
+  return h('div', {}, h('div', { class: 'alert info' }, 'Each rule is effective-dated with its official source. A change is added as a new version from a date (the old one is end-dated, history kept). Rules marked TO_VERIFY must be checked before a salary using them is approved.'),
+    h('button', { class: 'sm', onclick: () => govRuleDlg({}) }, 'Add a new rule version'),
+    table([{ l: 'Rule', f: r => [h('b', {}, r.code), h('div', { class: 'small muted' }, r.label)] }, { l: 'Where', k: 'jurisdiction' }, { l: 'Value', f: r => h('span', { class: 'small' }, JSON.stringify(r.value)) },
+      { l: 'Effective', f: r => fmtD(r.effective_from) + (r.effective_to ? ' → ' + fmtD(r.effective_to) : ' →') }, { l: 'Status', f: r => [badge(r.status === 'VERIFIED' ? 'APPROVED' : 'PENDING', r.status), r.verified_on ? h('div', { class: 'small muted' }, fmtD(r.verified_on)) : null] },
+      { l: 'Source', f: r => r.source_url ? h('a', { href: r.source_url, target: '_blank' }, r.source_title) : r.source_title },
+      { l: '', f: r => h('div', { class: 'row', style: 'gap:4px' }, r.status !== 'VERIFIED' ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); act(e.target, async () => { const n = await ask('Mark verified', 'What did you check (notification no., page)?'); if (n) { await call('stat.verify', { id: r.rule_id, note: n }); go('gov', { tab: 'rules' }, true); } }); } }, 'Verify') : null,
+        h('button', { class: 'sm ghost', onclick: e => { e.stopPropagation(); govRuleDlg(r); } }, 'New version')) }],
+      rows.sort((a, b) => (a.code + a.jurisdiction + a.effective_from).localeCompare(b.code + b.jurisdiction + b.effective_from))));
+}
+function govRuleDlg(r) {
+  const f = { code: h('input', { value: r.code || '' }), jurisdiction: h('input', { value: r.jurisdiction || 'IN' }), label: h('input', { value: r.label || '' }), value: h('textarea', { value: r.value !== undefined ? JSON.stringify(r.value) : '' }),
+    effective_from: h('input', { type: 'date' }), source_title: h('input', { value: '' }), source_url: h('input', { value: '' }), notes: h('input', { value: '' }) };
+  modal(r.code ? 'New version – ' + r.code : 'New rule', h('div', {}, Object.keys(f).map(k => [h('label', { class: 'f' }, k.replace(/_/g, ' ')), f[k]])), [{ label: 'Cancel', fn: (e, c) => c() },
+    { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => { let v = f.value.value.trim(); try { v = JSON.parse(v); } catch (x) { /* plain text value */ }
+      await call('stat.save', { code: f.code.value, jurisdiction: f.jurisdiction.value, label: f.label.value, value: v, effective_from: f.effective_from.value, source_title: f.source_title.value, source_url: f.source_url.value, notes: f.notes.value }); c(); go('gov', { tab: 'rules' }, true); }, 'Saved') }]);
+}
+
+/* ---------- Policy library ---------- */
+async function govPolicies() {
+  const d = await readCall('gov.policies'), name = h('input', { placeholder: 'Policy name', value: 'Crux Company Policy' }), ver = h('input', { placeholder: 'Version e.g. June 2026' }), eff = h('input', { type: 'date' }), owner = h('input', { placeholder: 'Owner', value: 'HR' });
+  const out = h('div', {});
+  return h('div', {}, h('div', { class: 'alert info' }, 'The approved Company Policy is attached to every appointment email and acknowledged in Annexure D. Uploading a new version makes it the one used from its effective date; earlier versions stay on record.'),
+    table([{ l: 'Policy', k: 'name' }, { l: 'Version', k: 'version' }, { l: 'Effective', f: p => fmtD(p.effective_date) }, { l: 'Status', f: p => badge(p.status) }, { l: 'Covers', f: p => h('span', { class: 'small' }, p.covers || '') }, { l: 'Added', f: p => p.created_by + ' · ' + fmtD(p.created_at) }], d.policies, null, 'No policy uploaded yet.'),
+    h('div', { class: 'card' }, h('h3', {}, 'Add a new approved policy version'), h('div', { class: 'grid3g' }, name, ver, eff, owner),
+      fileInput(async f => { await call('gov.policySave', { name: name.value, version: ver.value, effective_date: eff.value, owner: owner.value, file: f }); toast('Policy added'); go('gov', { tab: 'policies' }, true); }, 'Upload PDF and add')),
+    has('ADMIN') ? h('div', { class: 'card' }, h('h3', {}, 'Document library audit'), h('div', { class: 'small muted' }, 'Checks every Document Centre template and clause still awaiting approval (10 checks each) and approves those that pass every check. Failures are listed for correction.'),
+      h('div', { class: 'row', style: 'gap:6px;margin-top:6px' }, h('button', { onclick: e => act(e.target, async () => govLibShow(out, await call('gov.libraryAudit', { approve: false }))) }, 'Run audit (no changes)'),
+        h('button', { class: 'primary', onclick: e => act(e.target, async () => govLibShow(out, await call('gov.libraryAudit', { approve: true, note: 'Approved after the library audit by ' + (S.me.name || '') })), 'Passing items approved') }, 'Audit and approve passing items')), out) : null);
+}
+function govLibShow(out, r) {
+  out.innerHTML = '';
+  out.appendChild(h('div', {}, h('h3', {}, 'Templates'), table([{ l: 'Template', k: 'doc_type' }, { l: 'Score', k: 'score' }, { l: 'Approved', f: t => t.approved ? '✓' : '' }, { l: 'Failed checks', f: t => h('span', { class: 'small' }, t.failed.join('; ')) }], r.templates, null, 'Nothing pending.'),
+    h('h3', {}, 'Clauses'), table([{ l: 'Clause', k: 'key' }, { l: 'Score', k: 'score' }, { l: 'Approved', f: t => t.approved ? '✓' : '' }, { l: 'Failed checks', f: t => h('span', { class: 'small' }, t.failed.join('; ')) }], r.clauses, null, 'Nothing pending.')));
+}
+
+/* ---------- Position Charter Library ---------- */
+async function govCharters() {
+  const list = await readCall('charter.list');
+  return h('div', {}, h('div', { class: 'alert info' }, 'One standard, approved charter per designation (23 sections + annexures). Employees are linked to a charter; additional duties are separate schedules. Editing an approved charter creates the next version – the approved one stays in force until the new one is approved.'),
+    table([{ l: 'Designation', f: c => [h('b', {}, c.designation), h('div', { class: 'small muted' }, c.kind === 'ADDITIONAL_RESPONSIBILITY' ? 'Additional responsibility schedule' : (c.department || ''))] },
+      { l: 'In force', f: c => c.status === 'APPROVED' ? 'v' + c.version + ' from ' + fmtD(c.effective_date) : h('span', { class: 'badge warn' }, 'None approved') },
+      { l: 'Latest', f: c => 'v' + c.latest_version + ' ' + c.latest_status }, { l: 'Sections', f: c => c.sections_drafted + '/' + c.sections_total },
+      { l: 'Open points', f: c => { const n = c.open_points.filter(o => !o.resolved).length; return n ? h('span', { class: 'badge warn' }, n) : '0'; } }, { l: 'Employees', k: 'assigned' }],
+      list, c => go('govcharter', { id: c.versions[0].id }), 'No charters.'));
+}
+VIEWS.govcharter = async p => {
+  const c = await readCall('charter.get', { id: p.id }), d = c.content || {}, editing = {}, refresh = id => go('govcharter', { id: id || p.id }, true);
+  const canApprove = has('ADMIN') || has('DOC_APPROVER');
+  return h('div', {},
+    h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('gov', { tab: 'charters' }) }, '← Library'), h('h1', { class: 'grow' }, c.designation + ' – v' + c.version), badge(c.status)),
+    h('div', { class: 'muted' }, (c.department || '') + (c.effective_date ? ' · effective ' + fmtD(c.effective_date) : '') + (c.approved_by ? ' · approved by ' + c.approved_by : '')),
+    h('div', { class: 'row', style: 'gap:6px;margin:10px 0;flex-wrap:wrap' },
+      h('button', { class: 'sm', onclick: e => dlFile(e, () => call('charter.pdf', { id: c.charter_id })) }, 'PDF'),
+      c.status !== 'APPROVED' ? h('button', { class: 'sm', onclick: e => act(e.target, async () => { const r = await call('charter.ai', { id: c.charter_id }); refresh(r.charter_id); }, 'AI drafts added – review them') }, 'AI: draft empty sections') : null,
+      c.status !== 'APPROVED' && canApprove ? h('button', { class: 'sm primary', onclick: e => act(e.target, async () => {
+        const eff = await ask('Approve charter', 'Effective date (YYYY-MM-DD)', { input: true, value: today() }); if (!eff) return;
+        const openN = (c.open_points || []).filter(o => !o.resolved).length; let carry;
+        if (openN) { carry = await ask('Open points', openN + ' open point(s). Give the reason to carry them into the approved version:'); if (!carry) return; }
+        await call('charter.approve', { id: c.charter_id, effective_date: eff, carry_reason: carry }); refresh(); }, 'Approved') }, 'Approve') : null),
+    (c.open_points || []).length ? h('div', { class: 'card' }, h('h2', {}, 'Open points'), (c.open_points || []).map((o, i) => h('div', { style: 'padding:6px 0;border-bottom:1px solid #eee' },
+      h('span', { class: 'badge ' + (o.resolved ? 'ok' : 'warn') }, o.resolved ? 'Resolved' : 'Open'), ' ', h('b', {}, o.key), h('div', {}, o.text), o.resolution ? h('div', { class: 'small muted' }, o.resolution) : null,
+      !o.resolved ? h('button', { class: 'sm', onclick: e => act(e.target, async () => { const r = await ask('Resolve ' + o.key, 'Resolution and evidence:'); if (!r) return;
+        const ops = c.open_points.map((x, j) => j === i ? Object.assign({}, x, { resolved: true, resolution: r }) : x); const n = await call('charter.save', { id: c.charter_id, open_points: ops, note: 'Resolved ' + o.key }); refresh(n.charter_id); }) }, 'Resolve') : null))) : null,
+    h('div', { class: 'card' }, h('h2', {}, 'Sections'), (d.sections || []).map(s => h('details', { open: !s.body || null, style: 'border-bottom:1px solid #eee;padding:6px 0' },
+      h('summary', {}, h('b', {}, s.no + '. ' + s.title), ' ', s.body ? (/^\[AI draft/.test(s.body) ? h('span', { class: 'badge warn' }, 'AI draft – review') : '') : h('span', { class: 'badge bad' }, 'Empty')),
+      h('textarea', { style: 'width:100%;min-height:90px', value: s.body || '', oninput: e => { editing[s.no] = e.target.value; } })))),
+    h('button', { class: 'primary', onclick: e => act(e.target, async () => { const secs = Object.keys(editing).map(k => ({ no: k, body: editing[k] })); if (!secs.length) throw new Error('No changes.');
+      const n = await call('charter.save', { id: c.charter_id, sections: secs, note: 'Edited in library' }); refresh(n.charter_id); }, c.status === 'APPROVED' ? 'Saved as a new draft version' : 'Saved') }, c.status === 'APPROVED' ? 'Save as new version' : 'Save changes'),
+    (d.annexures || []).filter(a => a.kpis).map(a => h('div', { class: 'card' }, h('h2', {}, a.title), table([{ l: 'KRA', k: 'kra' }, { l: 'KPI', k: 'kpi' }, { l: 'Formula', k: 'formula' }, { l: 'Source', k: 'source' }, { l: 'Frequency', k: 'frequency' },
+      { l: 'Target', f: k => k.target || h('span', { class: 'badge warn' }, 'To set') }, { l: 'Weight (proposed)', k: 'weight_proposed' }], a.kpis))),
+    h('div', { class: 'card' }, h('h2', {}, 'Versions and history'), table([{ l: 'When', f: x => fmtDT(x.at) }, { l: 'By', k: 'by' }, { l: 'Action', k: 'action' }, { l: 'Note', k: 'note' }], c.history || [])));
+};
+
+/* ---------- New MD-directed hire ---------- */
+async function govMdForm() {
+  const m = { requesting_authority: 'Mr. Virendra Pal, Managing Director', requesting_authority_email: '', override_reason: 'Management-directed recruitment exception: direct requirement initiated by the Managing Director.', instruction_ref: '',
+    name: '', designation: '', department: '', location: '', state: 'KA', gender: '', joining_date: '', comp_basis: 'CTC', comp_amount: '', personal_email: '', official_email: '', reporting_to: '', reporting_to_email: '', extra: '' };
+  const lib = await quiet(readCall('charter.list')) || [];
+  const f = (k, l, a) => h('div', {}, h('label', { class: 'f' }, l), h(a && a.ta ? 'textarea' : 'input', Object.assign({ value: m[k], oninput: e => { m[k] = e.target.value; } }, a || {})));
+  const sel = (k, l, opts) => h('div', {}, h('label', { class: 'f' }, l), h('select', { onchange: e => { m[k] = e.target.value; } }, opts.map(o => h('option', { value: o[0], selected: m[k] === o[0] || null }, o[1]))));
+  return h('div', { class: 'card' }, h('div', { class: 'alert info' }, 'Records a management-directed direct requirement: the requisition, department, screening, shortlisting, interview and offer stages are recorded as "Bypassed — MD-directed direct onboarding", hiring is closed, and an employee governance record is opened. Statutory, compensation, consent, identity and acceptance steps are NOT bypassed. Leave unknown fields blank – they are listed as open issues, never guessed.'),
+    h('h3', {}, 'Management override'), h('div', { class: 'grid2' }, f('requesting_authority', 'Requesting authority'), f('requesting_authority_email', 'Their email'), f('override_reason', 'Reason', { ta: true }), f('instruction_ref', 'Instruction reference (email/date/note – leave blank if none)', { ta: true })),
+    h('h3', {}, 'Employee'), h('div', { class: 'grid3g' }, f('name', 'Full name'), h('div', {}, h('label', { class: 'f' }, 'Designation (from the charter library)'), h('input', { list: 'gov-desig', oninput: e => { m.designation = e.target.value; } }),
+      h('datalist', { id: 'gov-desig' }, lib.filter(c => c.kind !== 'ADDITIONAL_RESPONSIBILITY').map(c => h('option', { value: c.designation })))), f('department', 'Department'), f('location', 'Base location'),
+      sel('state', 'Work state', [['KA', 'Karnataka'], ['MH', 'Maharashtra']]), sel('gender', 'Gender (PT slab)', [['', 'Not given'], ['M', 'Male'], ['F', 'Female']]), f('joining_date', 'Effective joining date', { type: 'date' }),
+      sel('comp_basis', 'Compensation basis', [['CTC', 'Annual CTC'], ['GROSS', 'Annual gross'], ['CONFLICT', 'Not confirmed']]), f('comp_amount', 'Amount (₹ per year)', { type: 'number' }), f('personal_email', 'Personal email'), f('official_email', 'Official email'),
+      f('reporting_to', 'Reporting authority'), f('reporting_to_email', 'Reporting authority email'),
+      h('div', {}, h('label', { class: 'f' }, 'Additional responsibility (optional)'), h('select', { onchange: e => { m.extra = e.target.value; } }, h('option', { value: '' }, 'None'), lib.filter(c => c.kind === 'ADDITIONAL_RESPONSIBILITY').map(c => h('option', { value: c.designation }, c.designation))))),
+    h('button', { class: 'primary', style: 'margin-top:12px', onclick: e => act(e.target, async () => {
+      const r = await call('gov.mdDirect', { requesting_authority: m.requesting_authority, requesting_authority_email: m.requesting_authority_email, override_reason: m.override_reason, instruction_ref: m.instruction_ref || 'No written instruction attached at creation.',
+        employee: { name: m.name, designation: m.designation, department: m.department, location: m.location, state: m.state, gender: m.gender, joining_date: m.joining_date, comp_basis: m.comp_basis, comp_amount: Number(m.comp_amount) || 0,
+          personal_email: m.personal_email, official_email: m.official_email, reporting_to: m.reporting_to, reporting_to_email: m.reporting_to_email },
+        additional: m.extra ? [{ charter_designation: m.extra, title: m.extra, reports_to: m.reporting_to }] : [],
+        discrepancies: [].concat(m.joining_date ? [] : [{ key: 'JOINING_DATE_CONFLICT', text: 'Effective joining date not given.' }], m.personal_email ? [] : [{ key: 'PERSONAL_EMAIL_MISSING', text: 'Personal email not recorded.' }],
+          m.reporting_to ? [] : [{ key: 'REPORTING_TO', text: 'Reporting authority not recorded.' }], m.comp_basis === 'CONFLICT' ? [{ key: 'COMP_BASIS_CONFLICT', text: 'Compensation basis not confirmed.' }] : [],
+          [{ key: 'TERMS', text: 'Employment terms (probation, notice, leave, hours) to be confirmed by HR.' }]) });
+      go('govemp', { id: r.record.onb_id }); }, 'MD-directed record created – hiring closed') }, 'Create MD-directed record'));
+}
+</script>

@@ -21,10 +21,17 @@ function gemini_(ctx, prompt, temperature) {
   if (used >= num_(setting_('AI_DAILY_LIMIT', 25)) * 3) throw new Error('Daily AI limit reached. Please type it in, or try tomorrow.');
   cache.put(ck, String(used + 1), 86400);
   const model = setting_('AI_MODEL', 'gemini-flash-latest').replace(/[^\w.\-]/g, '');
-  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key },
-    payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: temperature === undefined ? 0.4 : temperature, responseMimeType: 'application/json' } })
-  });
+  // Retries: up to 2 more attempts with back-off for rate limits (429) and temporary server errors (500/502/503/504); the daily counter counts one call.
+  const req = { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key },
+    payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: temperature === undefined ? 0.4 : temperature, responseMimeType: 'application/json' } }) };
+  let res, attempt = 0;
+  for (;;) {
+    try { res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', req); } catch (e) { res = null; console.error('Gemini fetch', e && e.message); }
+    const code = res ? res.getResponseCode() : 0;
+    if (code === 200 || attempt >= num_(setting_('AI_RETRIES', 2)) || [0, 429, 500, 502, 503, 504].indexOf(code) < 0) break;
+    attempt++; Utilities.sleep(Math.min(8000, 1000 * Math.pow(2, attempt)) + Math.floor(Math.random() * 400));
+  }
+  if (!res) throw new Error('AI service could not be reached. Please try again or type it in.');
   if (res.getResponseCode() !== 200) {
     console.error('Gemini error', res.getResponseCode(), res.getContentText().slice(0, 500));
     throw new Error('AI service did not respond (' + res.getResponseCode() + '). Please try again or type it in.');

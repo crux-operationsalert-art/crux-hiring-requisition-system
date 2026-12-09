@@ -17,7 +17,7 @@ function doGet(e) {
 }
 
 function include(name) {
-  if (['CSS', 'JavaScript', 'JavaScriptHR'].indexOf(name) < 0) return '';
+  if (['CSS', 'JavaScript', 'JavaScriptHR', 'JavaScriptGov'].indexOf(name) < 0) return '';
   return HtmlService.createHtmlOutputFromFile(name).getContent();
 }
 
@@ -31,6 +31,39 @@ const API_ = {
   'rate.multipliers': { fn: (ctx, a) => multipliersSave_(ctx, a || {}) },
   'admin.routing': { fn: ctx => routingList_(ctx) },
   'admin.routingSave': { fn: (ctx, a) => routingSave_(ctx, a) },
+  // ---- HR governance (v3) ----
+  'gov.dashboard': { fn: ctx => govDashboard_(ctx) },
+  'gov.employees': { fn: ctx => govEmployees_(ctx) },
+  'gov.employee': { fn: (ctx, a) => govEmployee_(ctx, a.id) },
+  'gov.resolve': { w: true, fn: (ctx, a) => govResolve_(ctx, a.id, a) },
+  'gov.mdDirect': { w: true, fn: (ctx, a) => { const id = mdDirectCreate_(ctx, a); if (a.employee && a.employee.comp_amount && a.employee.comp_basis && a.employee.comp_basis !== 'CONFLICT')
+    salSave_(ctx, { onb_id: id, input: { basis: a.employee.comp_basis, amount: a.employee.comp_amount, state: a.employee.state, gender: a.employee.gender, effective_from: a.employee.joining_date } }); return govEmployee_(ctx, id); } },
+  'gov.build': { w: true, fn: (ctx, a) => govBuild_(ctx, a.id, a.audience) },
+  'gov.preflight': { fn: (ctx, a) => govPreflight_(ctx, a.id) },
+  'gov.send': { w: true, fn: (ctx, a) => govSend_(ctx, a.id, a) },
+  'gov.finalise': { w: true, fn: (ctx, a) => govFinalise_(ctx, a.id, a) },
+  'gov.libraryAudit': { w: true, fn: (ctx, a) => govLibraryAudit_(ctx, !!a.approve, a.note) },
+  'gov.accept': { w: true, fn: (ctx, a) => govAccept_(ctx, a.doc_id, a) },
+  'gov.download': { fn: (ctx, a) => govDownload_(ctx, a) },
+  'gov.policies': { fn: ctx => policyList_(ctx) },
+  'gov.policySave': { w: true, fn: (ctx, a) => policySave_(ctx, a) },
+  'charter.list': { fn: ctx => charterList_(ctx) },
+  'charter.get': { fn: (ctx, a) => charterGet_(ctx, a.id) },
+  'charter.save': { w: true, fn: (ctx, a) => charterSave_(ctx, a.id, a) },
+  'charter.approve': { w: true, fn: (ctx, a) => charterApprove_(ctx, a.id, a) },
+  'charter.ai': { w: true, fn: (ctx, a) => charterAi_(ctx, a.id, a.section) },
+  'charter.pdf': { fn: (ctx, a) => charterPdf_(ctx, a.id) },
+  'asg.save': { w: true, fn: (ctx, a) => asgSave_(ctx, a) },
+  'asg.approve': { w: true, fn: (ctx, a) => asgApprove_(ctx, a.id, a) },
+  'asg.analyse': { fn: (ctx, a) => asgAnalyse_(ctx, a.id) },
+  'biz.save': { w: true, fn: (ctx, a) => bizMetricsSave_(ctx, a.rows) },
+  'sal.preview': { fn: (ctx, a) => salPreview_(ctx, a.input) },
+  'sal.save': { w: true, fn: (ctx, a) => salSave_(ctx, a) },
+  'sal.approve': { w: true, fn: (ctx, a) => salApprove_(ctx, a.id, a.note) },
+  'sal.list': { fn: (ctx, a) => salList_(ctx, a.id) },
+  'stat.list': { fn: ctx => statList_(ctx) },
+  'stat.save': { w: true, fn: (ctx, a) => statSave_(ctx, a) },
+  'stat.verify': { w: true, fn: (ctx, a) => statVerify_(ctx, a.id, a.note) },
   'req.nudge': { w: true, fn: (ctx, a) => nudge_(ctx, a.id, a.kind, a.note) },
   'admin.remindAll': { w: true, fn: (ctx, a) => remindAll_(ctx, !!(a && a.dryRun)) },
   'admin.mailIn': { fn: (ctx, a) => mailInStatus_(ctx, !!(a && a.run)) },
@@ -183,7 +216,7 @@ function api(token, method, args) {
     else {
       const ctx = requireSession_(token);
       DB_.actor = ctx;
-      try { if (props_().getProperty('DATA_FIXES_DONE') !== DATA_FIXES_.map(f => f.id).join(',')) runDataFixes_({ email: 'system', sub: '', user: { name: 'System' } }); } catch (e) { console.error('data fix: ' + e); }
+      try { if (props_().getProperty('DATA_FIXES_DONE') !== DATA_FIXES_.map(f => f.id).join(',')) runDataFixes_({ email: 'system', sub: '', user: { name: 'System' }, trigger: ctx }); } catch (e) { console.error('data fix: ' + e); }
       if (def.w && settingBool_('MAINTENANCE') && !has_(ctx, 'ADMIN')) throw new Error('The system is in maintenance mode (storage migration). Please try again later.');
       data = def.fn(ctx, args || {});
     }
@@ -241,7 +274,7 @@ function setup() {
     seedDocLibrary_();
     const la = docLibraryAudit_(); if (la) log.push('HR document library audit ' + DOC_LIB_AUDIT_ID + ': approved ' + la.templates + ' templates and ' + la.clauses + ' clauses.');
     const bm = baModelMigrate_(); if (bm) log.push('BA payroll model ' + BA_MODEL_ID + ': ' + bm.checklist + ' checklist rows updated; undertaking wording ' + bm.undertaking + '.');
-    runDataFixes_().forEach(x => log.push('Data correction ' + x));
+    try { runDataFixes_().forEach(x => log.push('Data correction ' + x)); } catch (e) { log.push('Data correction not completed (will retry on the next sign-in): ' + (e.message || e)); console.error('data fix in setup', e); }
     const dd = usersDedupe_(); if (dd.length) log.push('Duplicate users merged: ' + dd.map(x => x.email + ' (' + x.removed + ' extra)').join(', ') + '.');
     emails_(setting_('ADMIN_EMAILS')).forEach(e => {
       if (!readAll_('Users').some(u => String(u.email).toLowerCase() === e))

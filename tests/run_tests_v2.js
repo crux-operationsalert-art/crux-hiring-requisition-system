@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -28,7 +28,10 @@ const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); 
 const TODAY = day(0);
 
 /* ---------- setup ---------- */
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
+{ const putFile = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
+  putFile('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'cases.json', Array.from(fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.json'))), 'application/json');
+  putFile('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'policy.pdf', Array.from(Buffer.from('%PDF policy')), 'application/pdf'); }
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
 X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -128,7 +131,7 @@ ok('A3. No personal data in the AI prompt (no candidate name, email, address or 
 ok('A4. API key is never returned to the browser', !JSON.stringify(call(hr, 'doc.get', { id: kra.doc_id })).includes('TEST-KEY') && !JSON.stringify(call(admin, 'admin.settings')).includes('TEST-KEY'));
 S.aiNext = { text: 'Rewritten {{emp.name}} text that drops the review period placeholder' };
 ok('A5. "Improve language" that changes placeholders/numbers is discarded', /discarded/.test(err(hr, 'doc.improve', { id: kra.doc_id, key: 'ai.kra_kpi' })));
-S.aiNext = { code: 503 };
+S.aiFailSeq = [503, 503, 503]; // persistently unavailable (retries exhausted)
 ok('A6. Gemini unavailable → clear error, document unchanged, HR can still write it', /did not respond.*write this section yourself/.test(err(hr, 'doc.ai', { id: docOf('JD').doc_id, section: 'jd' })));
 call(admin, 'admin.settingSave', { key: 'AI_ENABLED', value: 'FALSE' });
 ok('A7. Admin AI switch is respected', /switched off/.test(err(hr, 'doc.ai', { id: docOf('JD').doc_id, section: 'jd' })));
@@ -489,7 +492,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && /Business Intelligence/.test(X.settings_().DOC_SIGNATORY_DESIGNATION) &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 3 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 4 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&
@@ -587,7 +590,8 @@ ok('F1. Buttons differ by person: requester can remind the approver and ask HR; 
   kinds(vReqr) === 'ASK_HR,REMIND' && /Remind .* to approve/.test(vReqr.nudges.find(o => o.kind === 'REMIND').label) && kinds(vHr) === 'ASK_DETAILS,REMIND' && /ASK_DETAILS/.test(kinds(vAppr)) && !/REMIND/.test(kinds(vAppr)));
 const before = S.mails.length;
 call(bm, 'req.nudge', { id: nq.req_id, kind: 'REMIND', note: 'Joining planned for 1 Jan' });
-const nm1 = S.mails.slice(before).find(m => m.subject.indexOf('[' + nq.req_id + '] Reminder from Pune BM') === 0);
+const nmAll = S.mails.slice(before).filter(m => m.subject.indexOf('[' + nq.req_id + '] Reminder from Pune BM') === 0), nm1 = nmAll.find(m => m.to.indexOf(nq.dept_head_email) >= 0), nmR = nmAll.find(m => m.to.indexOf('branch.pune@cruxindia.co.in') >= 0);
+ok('F2b. Decision buttons go only to the approver – the requester\'s copy has none', !!nmR && !/Decide by email|>Approve<\/a>/.test(nmR.opts.htmlBody) && nm1.to.indexOf('branch.pune@cruxindia.co.in') < 0);
 ok('F2. Requester\'s reminder goes to the approver with the details and Approve / Send back / Reject buttons, and shows in the conversation', !!nm1 && nm1.to.indexOf(nq.dept_head_email) >= 0 &&
   /Joining planned for 1 Jan/.test(nm1.body) && />Approve<\/a>/.test(nm1.opts.htmlBody) && /Why needed/.test(nm1.opts.htmlBody) && rows('Conversation').some(c => c.req_id === nq.req_id && c.kind === 'NUDGE' && /Reminder sent/.test(c.text)));
 ok('F3. A second reminder within 2 hours is held back; a question needs text; an unrelated user gets nothing', /last 2 hours/.test(err(bm, 'req.nudge', { id: nq.req_id, kind: 'REMIND' })) &&

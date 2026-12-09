@@ -15,7 +15,7 @@ function h(tag, a, ...kids) {
   list.forEach(c => { if (c === null || c === undefined || c === false) return; el.appendChild(c instanceof Node ? c : document.createTextNode(String(c))); });
   return el;
 }
-const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats)|charge\.(view|mis|xlsx)|inv\.(list|pdf))$/;
+const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats)|gov\.(dashboard|employees|employee|preflight|policies|download)|charter\.(list|get|pdf)|sal\.(preview|list)|stat\.list|charge\.(view|mis|xlsx)|inv\.(list|pdf))$/;
 const RC = {}; // last result of each screen's read, shown instantly while a fresh copy loads
 function call(method, args) {
   if (!READ_RE.test(method)) Object.keys(RC).forEach(k => delete RC[k]); // any change → screens reload fresh
@@ -190,7 +190,7 @@ function topBar(withMenu) {
     h('button', { class: 'sm ghost', title: 'Sign out', onclick: signOut }, icon('out')));
 }
 function shell(content) {
-  const items = navItems(), main = ['dashboard', 'new', 'mine', 'approvals'], work = ['hr', 'jd', 'recv', 'reports', 'admin'], ops = ['docs', 'docreview', 'onb', 'mydocs', 'charges', 'accounts'];
+  const items = navItems(), main = ['dashboard', 'new', 'mine', 'approvals'], work = ['hr', 'jd', 'recv', 'reports', 'admin'], ops = ['gov', 'docs', 'docreview', 'onb', 'mydocs', 'charges', 'accounts'];
   const link = i => h('a', { class: S.view === i[0] || (i[0] === 'new' && S.view === 'wizard' && !S.params.id) ? 'on' : '', onclick: () => { $('#side').classList.remove('open'); go(i[0]); } }, icon(i[2]), i[1], i[3] ? h('span', { class: 'count' }, i[3]) : null);
   const side = h('nav', { class: 'side', id: 'side' }, h('div', { class: 'sec' }, 'Requisitions'), items.filter(i => main.indexOf(i[0]) >= 0).map(link),
     items.some(i => work.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, 'Workspace') : null, items.filter(i => work.indexOf(i[0]) >= 0).map(link),

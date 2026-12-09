@@ -1,0 +1,178 @@
+/* v3 HR governance acceptance tests: MD-directed hires (synthetic cases), statutory salary engine, Position Charter Library,
+   assignments, document packages with versions, readiness, one-click issue, downloads, access control.  Usage: node tests/run_tests_v3.js */
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const M = require('./mocks');
+const SRC = path.join(__dirname, '..', 'src');
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
+  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_ };';
+const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
+vm.runInContext(code, ctx);
+const X = ctx.__x, S = M.state;
+let pass = 0, failN = 0; const results = [];
+process.on('uncaughtException', e => { console.log(results.join('\n')); console.log('\nABORTED:', e.stack); process.exit(1); });
+function ok(name, cond, info) { (cond ? pass++ : failN++); results.push((cond ? 'PASS ' : 'FAIL ') + name + (cond || !info ? '' : '  → ' + info)); }
+function fresh() { Object.assign(X.DB_, { cache: {}, ss: null, ssId: '', head: {}, pending: {}, dirty: {}, props: null, locked: false, actor: null }); }
+function drain() { fresh(); if (S.props.JOBS) { X.queueJobs_(); X.finish_(); } }
+function call(tok, m, a) { fresh(); const r = JSON.parse(X.api(tok, m, JSON.parse(JSON.stringify(a || {})))); drain(); if (!r.ok) { const e = new Error(r.error); throw e; } return r.data; }
+function err(tok, m, a) { try { call(tok, m, a); return ''; } catch (e) { return e.message; } }
+const rows = t => { fresh(); return X.readAll_(t); };
+const CID = 'test-client.apps.googleusercontent.com'; let subN = 100; const SUBS = {}; // a Google account keeps the same ID (sub) on every sign-in
+function login(email, name) {
+  const nonce = call('', 'auth.start').nonce;
+  const claims = { aud: CID, iss: 'accounts.google.com', exp: Math.floor(Date.now() / 1000) + 3600, email_verified: 'true', sub: SUBS[email.toLowerCase()] || (SUBS[email.toLowerCase()] = String(++subN)), email: email, name: name || email, nonce: nonce };
+  return call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.s' }).token;
+}
+const day = n => { const d = new Date(Date.now() + 330 * 60000 + n * 86400000); return d.toISOString().slice(0, 10); };
+const TODAY = day(0);
+
+
+/* ---------- setup: production-like. The private seed file is replaced by a SYNTHETIC fixture (fictitious names). ---------- */
+const FIX = fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.json'), 'utf8');
+const putFile = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
+putFile('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'crux_gov_first_cases.json', Array.from(Buffer.from(FIX)), 'application/json');
+putFile('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'Crux_Company_Policy_June_2026.pdf', Array.from(Buffer.from('%PDF-1.4 company policy')), 'application/pdf');
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e';
+X.setup(); S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c'; // production: already set up; the fix runs on the first signed-in call
+const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
+const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
+set('DOC_SIGNATORY_NAME', 'Test Signatory'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR (test)');
+set('FINANCE_EMAILS', 'finance@cruxindia.co.in'); set('MAIL_RELAY_URL', 'https://script.google.com/macros/s/mail-relay/exec');
+const hr = login('hr@cruxindia.co.in', 'HR Team'), fin = login('finance@cruxindia.co.in', 'Finance');
+const prof = { name: 'Pune BM', mobile: '9822012345', city: 'Pune', state: 'Maharashtra', employee_code: 'CRX101', designation: 'Branch Manager', department: 'Operations', location: 'Pune – HO', zone: 'West', reporting_manager_email: 'zonal.west@cruxindia.co.in' };
+const bm = login('branch.pune@cruxindia.co.in', 'Pune BM'); call(bm, 'me.saveProfile', { profile: Object.assign({ user_type: 'CRUX_BM' }, prof) });
+function num(v) { return Number(v) || 0; }
+const onbs = rows('Onboarding'), A = onbs.find(o => o.subject_name === 'Test Branch Manager'), B = onbs.find(o => o.subject_name === 'Test Avp Lead');
+const reqOf = o => rows('Requests').find(r => r.req_id === o.req_id);
+
+/* ---------- G1–G3: the two MD-directed cases ---------- */
+ok('G1. Both cases created once from the private seed file as MD-directed requirements; hiring closed; seven stages recorded as bypassed (not approved); override audited with the real initiating user',
+  !!A && !!B && [A, B].every(o => o.hiring_source === 'MD_DIRECT' && reqOf(o).status === 'FILLED' && /Hiring closed/.test(reqOf(o).closure_outcome) && o.stage_recruitment === 'CLOSED') &&
+  rows('Approvals').filter(a => a.req_id === A.req_id && a.decision === 'BYPASSED' && /Bypassed — MD-directed direct onboarding\./.test(a.comments)).length === 7 &&
+  !rows('Approvals').some(a => a.req_id === A.req_id && a.decision === 'APPROVED') && rows('Activity_Log').filter(l => l.action === 'MD_DIRECT_OVERRIDE').length === 2 &&
+  /run on the sign-in of (Ops Admin|operations\.alert@cruxindia\.co\.in)\) <operations.alert@cruxindia.co.in>/.test(rows('Activity_Log').find(l => l.action === 'MD_DIRECT_OVERRIDE').details));
+X.api(admin, 'me.get', {});
+ok('G1b. The one-time setup runs once – no duplicate records', rows('Onboarding').filter(o => o.subject_name === 'Test Avp Lead').length === 1);
+const sA = rows('Salary_Structures').filter(s => s.onb_id === A.onb_id), rA = JSON.parse(sA[0].result);
+ok('G2. Branch Manager: joining date confirmed; Karnataka rules; ₹6,12,000 CTC reconciles to the rupee; PF on the ₹25,000 ceiling; company CTC model (gratuity outside CTC); draft only',
+  A.joining_date === '2026-12-05' && A.work_state === 'KA' && sA.length === 1 && sA[0].status === 'DRAFT' && rA.reconciliation.ctc_annual === 612000 && rA.reconciliation.check_ctc && rA.reconciliation.check_net &&
+  rA.pf.base_monthly === 25000 && !rA.employer.some(e => /Gratuity/.test(e.head)) && rA.gratuity_outside_ctc > 0);
+const dB = JSON.parse(B.discrepancies), sB = rows('Salary_Structures').filter(s => s.onb_id === B.onb_id).map(s => JSON.parse(s.result));
+ok('G3. AVP case: joining-date conflict with evidence; gross-vs-CTC conflict with both scenarios; recipient missing; EA added without changing the designation',
+  B.joining_date_status === 'CONFLICT' && JSON.parse(B.joining_date_evidence).map(x => x.date).join() === '2026-11-11,2026-11-12' && B.comp_status === 'CONFLICT' && sB.length === 2 &&
+  ['JOINING_DATE_CONFLICT', 'COMP_BASIS_CONFLICT', 'PERSONAL_EMAIL_MISSING'].every(k => dB.some(d => d.key === k && d.blocking && !d.resolved)) &&
+  rows('Role_Assignments').filter(a => a.onb_id === B.onb_id).map(a => a.asg_type).sort().join() === 'ADDITIONAL,PRIMARY');
+ok('G3b. Nothing invented: no reporting authority for the BM, no personal email for the AVP; branch-role question left open for HR', A.reporting_to === '' && B.personal_email === '' &&
+  JSON.parse(A.discrepancies).some(d => d.key === 'BRANCH_ROLE' && !d.resolved) && JSON.parse(A.discrepancies).some(d => d.key === 'REPORTING_TO' && !d.resolved));
+
+/* ---------- G4: approvals instructed on 09-Dec-2026 ---------- */
+const lib = call(hr, 'charter.list'), bmC = lib.find(c => c.designation === 'Branch Manager'), avpC = lib.find(c => /AVP/.test(c.designation)), eaC = lib.find(c => /Executive Assistant/.test(c.designation));
+const bmFull = call(hr, 'charter.get', { id: bmC.charter_id });
+ok('G4. All three charters are complete (23/23 sections), open points resolved with recorded reasons, and approved; the confirmed ₹10,000 authority is carried with its source',
+  lib.length === 3 && lib.every(c => c.status === 'APPROVED' && c.sections_drafted === 23) && bmFull.open_points.every(o => o.resolved && o.resolution) &&
+  /₹10,000/.test(JSON.stringify(bmFull.content)) && /instruction of the National Head/.test(JSON.stringify(bmFull.history)));
+ok('G4b. Terms confirmed from the Company Policy; assignments validated; non-contract points closed with their source', [A, B].map(o => X.onbRow_(o.onb_id)).every(o => JSON.parse(o.terms).confirmed_by &&
+  rows('Role_Assignments').filter(a => a.onb_id === o.onb_id).every(a => a.status === 'APPROVED')) && JSON.parse(X.onbRow_(A.onb_id).discrepancies).find(d => d.key === 'DOA_LIMIT').resolved);
+ok('G4c. Company identity and Company Policy set: CIN on the letterhead; policy registered with its 18 sections', X.settings_().COMPANY_CIN === 'U74999MH2015PTC271164' &&
+  rows('Policy_Library').some(p => p.status === 'APPROVED' && p.version === 'June 2026' && /Grievance/.test(p.covers)));
+const tplOk = rows('Doc_Templates').filter(t => t.status === 'APPROVED').length, clOk = rows('Doc_Clauses').filter(c => c.status === 'APPROVED').length;
+ok('G4d. Pending Document Centre templates and clauses audited; those passing every check approved and recorded', tplOk > 0 && clOk > 0 && rows('Activity_Log').filter(l => l.action === 'LIBRARY_AUDIT_APPROVED').length === tplOk + clOk &&
+  /templates/.test(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').pop().details));
+const bmV2 = call(hr, 'charter.save', { id: bmC.charter_id, sections: [{ no: '16', body: 'Approved branch budget; MIS access; HR and Finance support; travel within the zone.' }], note: 'test' });
+ok('G4e. Charter gates still apply: editing creates v2; approval needs an effective date; HR alone cannot approve', bmV2.version === 2 && /effective date/.test(err(admin, 'charter.approve', { id: bmV2.charter_id })) &&
+  /Only Admin or a document approver/.test(err(hr, 'charter.approve', { id: bmV2.charter_id, effective_date: '2026-12-10' })));
+call(admin, 'charter.approve', { id: bmV2.charter_id, effective_date: '2026-12-10' });
+ok('G4f. Approving v2 supersedes v1 (history kept)', rows('Position_Charters').filter(c => c.root_id === bmC.root_id).map(c => c.status).sort().join() === 'APPROVED,SUPERSEDED');
+
+/* ---------- G5: one consolidated document; 10-point audit ---------- */
+const pf1 = call(hr, 'gov.preflight', { id: B.onb_id }), dk = pf1.decisions.map(d => d.key);
+ok('G5. Before decisions: send blocked; the dialog lists the decisions with their options (2 dates, 2 bases, official email, PF/TDS, salary approval); audit below 10',
+  pf1.status === 'BLOCKED' && pf1.audit.score < 10 && ['JOINING_DATE_CONFLICT', 'COMP_BASIS_CONFLICT', 'PERSONAL_EMAIL_MISSING', 'SAL_OPTIONS', 'SAL_APPROVE'].every(k => dk.indexOf(k) >= 0) &&
+  pf1.decisions.find(d => d.key === 'JOINING_DATE_CONFLICT').options.length === 2 && pf1.decisions.find(d => d.key === 'COMP_BASIS_CONFLICT').options.length === 2 &&
+  pf1.decisions.find(d => d.key === 'PERSONAL_EMAIL_MISSING').options[0].value === 'avp.test@cruxindia.co.in');
+const b1 = call(hr, 'gov.build', { id: B.onb_id, audience: 'EMPLOYEE' }), d1 = rows('HR_Documents').find(d => d.doc_id === b1.documents[0].doc_id);
+ok('G5b. ONE employee document: Appointment Letter with Annexures A–F on the letterhead, PDF and Word, DRAFT while open, with OSH particulars and maternity benefit (woman employee)',
+  b1.documents.length === 1 && d1.doc_type === 'APPOINTMENT_PACK' && d1.status === 'DRAFT' && !!d1.pdf_file_id && !!d1.docx_file_id && /\[PENDING/.test(d1.body) &&
+  ['Annexure A', 'Annexure B', 'Annexure C', 'Annexure D', 'Annexure E', 'Annexure F'].every(x => d1.body.indexOf(x) >= 0) && /Category of skill/.test(d1.body) && /Maternity benefit/.test(d1.body) &&
+  /U74999MH2015PTC271164/.test(d1.body) && /<img src="https:\/\/crux-operationsalert-art/.test(d1.body));
+const zipNames = (() => { const z = S.drive[rows('Doc_Packages').find(p => p.pkg_id === b1.package.pkg_id).zip_file_id]; return Buffer.from(z.bytes.map(x => x & 0xff)).toString('latin1'); })();
+ok('G5c. The package ZIP holds the PDF, the editable Word file and the Company Policy', /Appointment_Letter_v1_DRAFT\.pdf/.test(zipNames) && /Appointment_Letter_v1_DRAFT\.docx/.test(zipNames) && /Crux_Company_Policy/.test(zipNames));
+const i1 = call(hr, 'gov.build', { id: B.onb_id, audience: 'INTERNAL' }), di = rows('HR_Documents').find(d => d.doc_id === i1.documents[0].doc_id);
+ok('G5d. ONE internal HR file: override record, both salary scenarios with sources, decisions register and the 10-point audit – never for email', i1.package.email_status === 'NOT_FOR_EMAIL' &&
+  /Virendra Pal/.test(di.body) && /Structure v1 – GROSS/.test(di.body) && /Structure v2 – CTC/.test(di.body) && /5109/.test(di.body) && /JOINING_DATE_CONFLICT/.test(di.body) && /Document audit/.test(di.body));
+
+/* ---------- G6: decide in the dialog, approve, send ---------- */
+ok('G6a. Access: resolving needs evidence; Finance can preview salaries but not open records; branch users neither', /evidence/.test(err(hr, 'gov.resolve', { id: B.onb_id, key: 'JOINING_DATE', value: '2026-11-12' })) &&
+  !!call(fin, 'sal.preview', { input: { basis: 'GROSS', amount: 600000, state: 'KA' } }).reconciliation && /restricted to HR/.test(err(fin, 'gov.employee', { id: B.onb_id })) && /restricted to HR/.test(err(bm, 'gov.employee', { id: B.onb_id })));
+const pf2 = call(hr, 'gov.finalise', { id: B.onb_id, evidence: 'TEST decision', decisions: [{ key: 'JOINING_DATE_CONFLICT', value: '2026-11-12' }, { key: 'COMP_BASIS_CONFLICT', value: 'GROSS', amount: 1100000 },
+  { key: 'PERSONAL_EMAIL_MISSING', value: 'avp.test@cruxindia.co.in' }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+const d2 = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num(b.version) - num(a.version))[0], salB = rows('Salary_Structures').filter(s => s.onb_id === B.onb_id && s.status === 'APPROVED');
+ok('G6b. One click in the dialog applies all decisions, creates and approves the salary version with PF/TDS = Yes, regenerates; audit 10/10; FINAL; READY to send',
+  pf2.status === 'READY' && pf2.audit.score === 10 && d2.status === 'FINAL' && num(d2.version) === 1 && salB.length === 1 && JSON.parse(salB[0].inputs).pf_applicable === 'YES' &&
+  !/\[PENDING/.test(d2.body) && /12 November 2026/.test(d2.body) && /Ms\./.test(d2.body) && /Provident Fund applicable \| Yes|<td>Provident Fund applicable<\/td><td>Yes/.test(d2.body.replace(/\s+/g, ' ')) && pf2.recipient === 'avp.test@cruxindia.co.in');
+S.relayFail = true; const failMsg = err(hr, 'gov.send', { id: B.onb_id }); S.relayFail = false;
+ok('G6c. A Gmail failure marks nothing as issued; retry is safe', /retry safely/.test(failMsg) && rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.issued_at).length === 0);
+const before = (S.relay || []).length; call(hr, 'gov.send', { id: B.onb_id });
+const sent = (S.relay || []).slice(before).find(r => r.body.attachments);
+ok('G6d. Welcome email: one email from the HR mailbox with the appointment letter PDF and the Company Policy; joining details and next steps; no internal file; issued and logged',
+  !!sent && sent.body.to === 'avp.test@cruxindia.co.in' && sent.body.attachments.length === 2 && /Appointment_Letter_v1\.pdf/.test(sent.body.attachments[0].name) && /Company_Policy/.test(sent.body.attachments[1].name) &&
+  /Welcome to/.test(sent.body.subject) && /What to do next/.test(sent.body.html) && /Reporting authority/.test(sent.body.html) && !/Internal/.test(JSON.stringify(sent.body.attachments)) &&
+  rows('HR_Documents').find(d => d.doc_id === d2.doc_id).status === 'ISSUED' && rows('Onboarding').find(o => o.onb_id === B.onb_id).stage_docs_issued === 'ISSUED');
+ok('G6e. Clicking send again is refused without a reason (no duplicate email)', /already sent/.test(err(hr, 'gov.send', { id: B.onb_id })) && (S.relay || []).filter(r => r.body.attachments).length === 1);
+
+/* ---------- G7: permanent audit trail ---------- */
+call(hr, 'gov.resolve', { id: B.onb_id, key: 'REPORTING_TO', value: 'Mr. Virendra Pal, Managing Director', email: 'virendra.pal@cruxindia.co.in', evidence: 'Re-confirmed (test)' });
+const reb = call(hr, 'gov.build', { id: B.onb_id, audience: 'EMPLOYEE' }), vers = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num(a.version) - num(b.version));
+ok('G7. An issued document is never overwritten: rebuild creates v2 linked to v1, which keeps its issue and effective dates', vers.length === 2 && !!vers[0].issued_at && vers[0].superseded_by === vers[1].doc_id && reb.documents[0].version === 2 && vers[0].effective_date === '2026-11-12');
+call(hr, 'gov.accept', { doc_id: vers[0].doc_id, method: 'EMAIL_CONFIRMATION', ref: 'Reply "I accept" (test)', date: '2026-12-10' });
+ok('G7b. Acceptance is recorded per version with method and evidence; a version not issued cannot be accepted', rows('HR_Documents').find(d => d.doc_id === vers[0].doc_id).acceptance_method === 'EMAIL_CONFIRMATION' &&
+  /Only an issued/.test(err(hr, 'gov.accept', { doc_id: vers[1].doc_id, method: 'SIGNED_COPY', ref: 'x' })));
+
+/* ---------- G8: downloads ---------- */
+const w = call(hr, 'gov.download', { doc_id: vers[0].doc_id, format: 'DOCX' }), p = call(hr, 'gov.download', { doc_id: vers[0].doc_id }), zc = call(hr, 'gov.download', { combined_internal: true });
+ok('G8. Downloads: Word and PDF per document, package ZIP, combined ZIP; branch users refused', /\.docx$/.test(w.name) && /\.pdf$/.test(p.name) && /Combined/.test(zc.name) && zc.base64.length > 50 &&
+  /restricted to HR/.test(err(bm, 'gov.download', { doc_id: vers[0].doc_id })));
+
+/* ---------- G9: Branch Manager – remaining decisions, then send from the app account ---------- */
+const pA = call(hr, 'gov.preflight', { id: A.onb_id });
+ok('G9. Branch Manager: blocked until HR names the reporting authority and answers the branch-role question; decisions offered in the dialog; the other employee is unaffected',
+  pA.status === 'BLOCKED' && pA.decisions.some(d => d.key === 'REPORTING_TO' && d.type === 'person') && pA.decisions.some(d => d.key === 'BRANCH_ROLE') && pA.recipient === 'bm.test.personal@example.com');
+const pA2 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST decision', decisions: [{ key: 'REPORTING_TO', value: 'Test Zonal Manager', email: 'zm.test@cruxindia.co.in' }, { key: 'BRANCH_ROLE', value: 'Additional branch head (test)' }], pf_applicable: 'YES', tds_deduct: 'NO', approve_salary: true });
+S.relayOld = true; const pA3 = call(hr, 'gov.preflight', { id: A.onb_id });
+const blockedRelay = err(hr, 'gov.send', { id: A.onb_id });
+const am0 = (S.appMails || []).length; call(hr, 'gov.send', { id: A.onb_id, sender: 'APP' }); S.relayOld = false;
+const am = (S.appMails || [])[am0], pkA = rows('Doc_Packages').filter(x => x.onb_id === A.onb_id && x.audience === 'EMPLOYEE').pop();
+ok('G9b. With the HR relay not yet updated: the dialog says so truthfully; sending from the app account (named Crux India HR, replies to hr@) works when chosen, and the record shows the real sender',
+  pA2.audit.score === 10 && pA3.status === 'READY' && !pA3.relay_ready && /relay/.test(blockedRelay) && !!am && am.to === 'bm.test.personal@example.com' && am.opts.replyTo === 'hr@cruxindia.co.in' &&
+  am.opts.attachments.length === 2 && /operations\.alert@cruxindia\.co\.in as "Crux India HR", replies to hr@/.test(pkA.email_from));
+const dA = rows('HR_Documents').filter(d => d.onb_id === A.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop();
+ok('G9c. TDS = No is stated in the letter; ₹10,000 authority and the branch target basis appear in Annexure B; no restrictive KRA clauses carried', /TDS\) \| No|<td>Income tax deducted at source \(TDS\)<\/td><td>No/.test(dA.body.replace(/\s+/g, ' ')) &&
+  /₹10,000/.test(dA.body) && /Live Zonewise Tracker/.test(dA.body) && !/personal risk/i.test(dA.body) && /two working days/.test(dA.body));
+
+/* ---------- G10: statutory engine ---------- */
+const before15 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-09-01' }), after25 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-12-01' });
+call(fin, 'stat.save', { code: 'LWF', jurisdiction: 'KA', label: 'LWF KA test revision', value: { ee: 60, er: 120, per_year: 1 }, effective_from: '2027-01-01', source_title: 'Test notification', source_url: 'https://example.gov.in/test' });
+ok('G10. Rules are effective-dated (PF ceiling ₹15,000 → ₹25,000 on 17-Sep-2026); a new version end-dates the old one', before15.pf.ceiling === 15000 && after25.pf.ceiling === 25000 &&
+  rows('Statutory_Rules').filter(r => r.code === 'LWF' && r.jurisdiction === 'KA').some(r => r.effective_to === '2026-12-31'));
+const net = X.salaryCompute_({ basis: 'NET', amount: 480000, state: 'KA', effective_from: '2026-12-05' });
+ok('G10b. Take-home basis solves back to gross; ESI applies only up to ₹21,000 gross', net.reconciliation.take_home_annual <= 480000 && net.reconciliation.take_home_annual > 479900 &&
+  X.salaryCompute_({ basis: 'GROSS', amount: 240000, state: 'KA', effective_from: '2026-12-05' }).esi.covered === true);
+const low = X.salaryCompute_({ basis: 'GROSS', amount: 240000, state: 'KA', effective_from: '2026-12-05', pf_applicable: 'NO' }), hiT = X.salaryCompute_({ basis: 'GROSS', amount: 2000000, state: 'KA', effective_from: '2026-12-05', tds_deduct: 'NO' });
+ok('G10c. PF = No is refused where PF is mandatory (wages within the ceiling); TDS = No removes the deduction but warns about the liability', low.pf.applies === true && low.warnings.some(w => /cannot be switched off/.test(w)) &&
+  hiT.deductions.find(d => /TDS/.test(d.head)).annual === 0 && hiT.tax_estimate > 0 && hiT.warnings.some(w => /TDS switched off/.test(w)));
+ok('G10d. EPFO admin and EDLI rates verified with the official source', rows('Statutory_Rules').filter(r => ['PF_ADMIN_RATE', 'EDLI_RATE'].indexOf(r.code) >= 0).every(r => r.status === 'VERIFIED' && /epfindia/.test(r.source_url)));
+S.aiFailSeq = [429, 503]; const aiBefore = (S.aiCalls || []).length; const aiRes = err(hr, 'asg.analyse', { id: B.onb_id }); const aiN = (S.aiCalls || []).length - aiBefore;
+S.aiFailSeq = [429, 429, 429]; const aiErr = err(hr, 'asg.analyse', { id: B.onb_id }); S.aiFailSeq = [];
+ok('G10f. Gemini retries busy/temporary errors with back-off (429, 503 → success on the 3rd try) and gives a clear message when it stays busy', aiN === 3 && !/did not respond/.test(aiRes) && /did not respond \(429\)/.test(aiErr) && S.slept > 0);
+set('AI_ENABLED', 'FALSE');
+ok('G10e. Gemini switched off → AI help says so; nothing is changed', /switched off/.test(err(hr, 'asg.analyse', { id: B.onb_id })));
+const dash = call(hr, 'gov.dashboard');
+ok('G11. HR dashboard counts MD-directed hires, documents issued and incomplete records', dash.md_direct === 2 && dash.docs_issued === 2 && dash.recruitment_closed === 2 && dash.incomplete_records >= 1);
+
+const dumpAt = process.argv.indexOf('--dump'); if (dumpAt > 0) { const dir = process.argv[dumpAt + 1]; fs.mkdirSync(dir, { recursive: true });
+  rows('HR_Documents').filter(d => d.package_id).forEach(d => { fs.writeFileSync(path.join(dir, d.subject_name.replace(/\W+/g, '_') + '_' + d.doc_type + '_v' + d.version + '_' + d.status + '.html'), d.body);
+    if (d.docx_file_id && S.drive[d.docx_file_id]) fs.writeFileSync(path.join(dir, d.subject_name.replace(/\W+/g, '_') + '_' + d.doc_type + '_v' + d.version + '.docx'), Buffer.from(S.drive[d.docx_file_id].bytes.map(x => x & 0xff))); }); }
+console.log(results.join('\n'));
+console.log('\n' + pass + ' passed, ' + failN + ' failed');
+process.exit(failN ? 1 : 0);

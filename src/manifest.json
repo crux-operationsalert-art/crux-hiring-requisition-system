@@ -75,6 +75,31 @@
     "file": "NudgeService.gs"
   },
   {
+    "name": "GovSeeds",
+    "type": "SERVER_JS",
+    "file": "GovSeeds.gs"
+  },
+  {
+    "name": "GovDocs",
+    "type": "SERVER_JS",
+    "file": "GovDocs.gs"
+  },
+  {
+    "name": "StatutoryService",
+    "type": "SERVER_JS",
+    "file": "StatutoryService.gs"
+  },
+  {
+    "name": "CharterService",
+    "type": "SERVER_JS",
+    "file": "CharterService.gs"
+  },
+  {
+    "name": "GovernanceService",
+    "type": "SERVER_JS",
+    "file": "GovernanceService.gs"
+  },
+  {
     "name": "AdminService",
     "type": "SERVER_JS",
     "file": "AdminService.gs"
@@ -143,6 +168,11 @@
     "name": "JavaScriptHR",
     "type": "HTML",
     "file": "JavaScriptHR.html"
+  },
+  {
+    "name": "JavaScriptGov",
+    "type": "HTML",
+    "file": "JavaScriptGov.html"
   },
   {
     "name": "appsscript",

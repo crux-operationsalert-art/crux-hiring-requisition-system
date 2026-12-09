@@ -105,6 +105,7 @@ const SpreadsheetApp = { flush: () => { },
 /* ---- misc services ---- */
 const pad = n => String(n).padStart(2, '0'), MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const Utilities = {
+  sleep: ms => { state.slept = (state.slept || 0) + ms; },
   zip: (blobs, name) => blob(zipStore(blobs.map(b => ({ name: b.getName(), data: b.getBytes() }))), 'application/zip', name),
   getUuid: () => crypto.randomUUID(),
   formatDate: (d, tz, fmt) => { const x = new Date(new Date(d).getTime() + 330 * 60000);
@@ -131,6 +132,8 @@ const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
   if (/upload\/drive\/v3\/files/.test(url)) { if (state.driveConvertFail) return resp(500, Buffer.from('err')); const id = nid('GDOC'); state.converted = (state.converted || []).concat([{ id: id, bytes: opt.payload.length }]); mkFile({ id: id, type: 'file', name: 'tmp', parents: [] }); state.drive[id] = Object.assign(state.drive[id] || {}, { id: id, type: 'file', trashed: false, parents: [], name: 'tmp' }); return resp(200, Buffer.from(JSON.stringify({ id: id }))); }
   if (/drive\/v3\/files\/[^/]+\/export/.test(url)) return resp(200, Buffer.from('%PDF-1.4 converted'), 'application/pdf');
   if (/docs\.google\.com\/spreadsheets\/d\/.*export\?format=xlsx/.test(url)) return resp(200, Buffer.from('PK-xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  if (/mail-relay/.test(url) && /"action":"ping"/.test(opt.payload)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify(state.relayOld || state.relayV2 ? { ok: false, error: 'Missing recipient or subject' } : { ok: true, version: 3, attachments: true, sender: 'hr@cruxindia.co.in' }) };
+  if (/mail-relay/.test(url) && state.relayFail && /"attachments"/.test(opt.payload)) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: false, error: 'Simulated Gmail failure' }) };
   if (/mail-relay/.test(url) && /"action":"(inbox|ack)"/.test(opt.payload)) { const b = JSON.parse(opt.payload); state.acked = state.acked || [];
     if (state.relayOld) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: false, error: 'Missing recipient or subject' }) };
     if (b.action === 'ack') { state.acked = state.acked.concat(b.ids); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true }) }; }
@@ -138,6 +141,7 @@ const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
   if (/mail-relay/.test(url)) { const b = JSON.parse(opt.payload); state.relay = (state.relay || []).concat([{ url, auth: (opt.headers || {}).Authorization, body: b }]);
     state.mails.push({ to: b.to, subject: b.subject, body: b.plain, opts: { htmlBody: b.html, name: b.name, from: 'hr@cruxindia.co.in' }, relay: true });
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, id: 'R1' }) }; }
+  if (/generativelanguage/.test(url) && state.aiFailSeq && state.aiFailSeq.length) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt, failed: true }]); const c = state.aiFailSeq.shift(); return { getResponseCode: () => c, getContentText: () => '{"error":' + c + '}' }; }
   if (/generativelanguage/.test(url)) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt }]);
     const pr = JSON.parse(opt.payload).contents[0].parts[0].text; state.lastPrompt = pr;
     if (state.aiNext) { const o = state.aiNext; state.aiNext = null; if (o.code) return { getResponseCode: () => o.code, getContentText: () => 'err' }; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(o) }] } }] }) }; }
@@ -148,7 +152,7 @@ const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
   const tok = decodeURIComponent(url.split('id_token=')[1]);
   try { const claims = JSON.parse(Buffer.from(tok.split('.')[1], 'base64url').toString()); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(claims) }; }
   catch (e) { return { getResponseCode: () => 400, getContentText: () => '{}' }; } } };
-const GmailApp = { getAliases: () => [], createDraft: (to, subject, body, opts) => ({ send: () => { if (state.mailFail) throw new Error('Service invoked too many times: email'); const id = nid('M'); state.mails.push({ to, subject, body, opts }); return { getId: () => id, getThread: () => ({ getId: () => 'TH' + id }) }; } }) };
+const GmailApp = { getAliases: () => [], sendEmail: (to, subject, body, opts) => { if (state.mailFail) throw new Error('Service invoked too many times: email'); state.appMails = (state.appMails || []).concat([{ to: to, subject: subject, body: body, opts: opts || {} }]); state.mails.push({ to: to, subject: subject, body: body, opts: Object.assign({}, opts || {}, { from: OWNER }), app: true }); }, createDraft: (to, subject, body, opts) => ({ send: () => { if (state.mailFail) throw new Error('Service invoked too many times: email'); const id = nid('M'); state.mails.push({ to, subject, body, opts }); return { getId: () => id, getThread: () => ({ getId: () => 'TH' + id }) }; } }) };
 const HtmlService = { XFrameOptionsMode: { DEFAULT: 'D' }, createTemplateFromFile: () => ({ evaluate: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }) }), createHtmlOutputFromFile: () => ({ getContent: () => '' }) };
 
 module.exports = { state, OWNER, globals: { DriveApp, SpreadsheetApp, Utilities, MimeType, PropertiesService, CacheService, LockService, Session, ScriptApp, UrlFetchApp, GmailApp, HtmlService } };

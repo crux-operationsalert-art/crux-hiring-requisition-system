@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), http = require('http');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_ };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client';
@@ -15,10 +15,13 @@ function login(key, email, name) {
   const c = { aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: String(++n), email: email, name: name, nonce: call('', 'auth.start').nonce };
   T[key] = call('', 'auth.signIn', { idToken: 'h.' + Buffer.from(JSON.stringify(c)).toString('base64url') + '.s' }).token;
 }
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c'; X.setup();
+if (process.argv.indexOf('--gov') > 0) { const put = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
+  put('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'cases.json', Array.from(fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.json'))), 'application/json');
+  put('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'policy.pdf', Array.from(Buffer.from('%PDF policy')), 'application/pdf'); }
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c' + (process.argv.indexOf('--gov') > 0 ? '' : ',2026-12-09-e'); X.setup();
 login('admin', 'operations.alert@cruxindia.co.in', 'Ops Admin');
 const A = T.admin, set = (k, v) => call(A, 'admin.settingSave', { key: k, value: v });
-set('HR_EMAIL', 'hr@cruxindia.co.in'); set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
+set('HR_EMAIL', 'hr@cruxindia.co.in'); if (process.argv.indexOf('--gov') > 0) { set('MAIL_RELAY_URL', 'https://script.google.com/macros/s/mail-relay/exec'); set('DOC_SIGNATORY_NAME', 'Test Signatory'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR (test)'); } set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
 call(A, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Operations', parent: '*', label: 'dh.ops@cruxindia.co.in', extra: 'alt.ops@cruxindia.co.in' } });
 call(A, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ops@cruxindia.co.in' } });
 call(A, 'rate.save', { rate: { category: 'Executive', grade_slab: 'Slab A – Entry / Executive', fee: 15000, tax_pct: 18, effective_from: '2026-01-01', expenses: 'Ads at actuals', payment_terms: '15 days' } });
@@ -106,6 +109,6 @@ http.createServer((req, res) => {
   const boot = JSON.stringify({ clientId: CID, appName: 'Crux', ready: true, page: u.searchParams.get('page') || '', id: u.searchParams.get('id') || '', t: u.searchParams.get('t') || '' });
   const tok = T[u.searchParams.get('as')] || '';
   let html = read('Index.html').replace("<?!= include('CSS'); ?>", read('CSS.html')).replace('<script src="https://accounts.google.com/gsi/client" async defer></script>', '')
-    .replace('<?!= boot ?>', boot).replace("<?!= include('JavaScript'); ?>", shim + `<script>try{sessionStorage.setItem('crux_tok', ${JSON.stringify(tok)})}catch(e){}</script>` + read('JavaScript.html')).replace("<?!= include('JavaScriptHR'); ?>", read('JavaScriptHR.html'));
+    .replace('<?!= boot ?>', boot).replace("<?!= include('JavaScript'); ?>", shim + `<script>try{sessionStorage.setItem('crux_tok', ${JSON.stringify(tok)})}catch(e){}</script>` + read('JavaScript.html')).replace("<?!= include('JavaScriptHR'); ?>", read('JavaScriptHR.html')).replace("<?!= include('JavaScriptGov'); ?>", read('JavaScriptGov.html'));
   res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(html);
 }).listen(Number(process.argv[2] || 8765), () => console.log('UI test server ready'));

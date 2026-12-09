@@ -1,0 +1,175 @@
+{
+ "version": 2,
+ "prepared": "2026-12-09",
+ "note": "SYNTHETIC test fixture (names and emails are fictitious) – same structure and amounts as the private seed.",
+ "cases": [
+  {
+   "requesting_authority": "Mr. Virendra Pal, Managing Director",
+   "requesting_authority_email": "virendra.pal@cruxindia.co.in",
+   "override_reason": "Management-directed recruitment exception: direct requirement initiated by the Managing Director.",
+   "instruction_ref": "Management instruction (\"MD Direct Requirement – Management Override\") relayed by the National Head – Risk Operations in the HR-system build brief of 09-Dec-2026. No separate signed MD approval is attached in the system; attach it here when available.",
+   "employee": {
+    "name": "Test Branch Manager",
+    "designation": "Branch Manager",
+    "department": "Branch Management",
+    "location": "Bengaluru, Karnataka",
+    "state": "KA",
+    "employment_type": "Full-time",
+    "joining_date": "2026-12-05",
+    "comp_basis": "CTC",
+    "comp_amount": 612000,
+    "personal_email": "bm.test.personal@example.com",
+    "official_email": "",
+    "reporting_to": "",
+    "reporting_to_email": "",
+    "terms": {
+     "source": "Company Policy (June 2026): Mon–Sat 10:00 AM–7:00 PM; Paid Leave 15 days (carry-forward up to 45, encashment at end of service); Casual Leave 7 days; bereavement 3 days; probation and notice per the Company standard terms (as in the AVP appointment, 27-Nov-2026)",
+     "probation": "100 business days from the date of joining, calculated on the Company working calendar; may be extended in writing; confirmation only in writing",
+     "notice_probation": "15 days' written notice or salary in lieu",
+     "notice_confirmed": "One month's written notice or salary in lieu",
+     "hours": "Monday to Saturday, 10:00 AM to 7:00 PM with a lunch break",
+     "weekly_off": "Sunday, or one weekly off as per the approved roster",
+     "leave_el": "15 days per year; carry-forward up to 45 days; unavailed leave encashable at the end of service",
+     "leave_slcl": "7 days per year"
+    }
+   },
+   "additional": [],
+   "discrepancies": [
+    {
+     "key": "REPORTING_TO",
+     "text": "Reporting authority not recorded. The April 2026 Branch Manager KRA document states \"reports to Zonal Manager\"; the Zonal Manager for Bengaluru must be named from current records (not assumed).",
+     "blocking": true
+    },
+    {
+     "key": "BRANCH_ROLE",
+     "text": "Bengaluru branch reports are currently addressed to the current branch head, to whom the April 2026 Branch Manager KRA was issued (16-May-2026). Confirm whether the new Branch Manager replaces him, shares the branch, or heads a different unit – this affects reporting line, targets and the branch business data used for KPIs.",
+     "blocking": true
+    },
+    {
+     "key": "DEPARTMENT",
+     "text": "Department \"Branch Management\" to be validated against the organisation structure (branches are under Operations in the CAO charter).",
+     "blocking": false
+    },
+    {
+     "key": "TERMS",
+     "text": "Employment terms taken from the Company Policy (June 2026) and the Company standard probation/notice terms – HR to confirm.",
+     "blocking": true
+    },
+    {
+     "key": "PF_PRIOR",
+     "text": "PF membership history (UAN) not known. With statutory wages above the ₹25,000 ceiling, PF is mandatory only if he was a member before; enrolment otherwise optional.",
+     "blocking": false
+    },
+    {
+     "key": "DOA_LIMIT",
+     "text": "The ₹10,000 branch expense authority in the April 2026 KRA document must be verified against the current Delegation of Authority before it is stated in his documents.",
+     "blocking": false
+    },
+    {
+     "key": "JOINING_IN_PAST",
+     "text": "Joining date 05-Dec-2026 is before the issue date; documents show the actual issue date and the effective joining date separately (no back-dating).",
+     "blocking": false
+    }
+   ]
+  },
+  {
+   "requesting_authority": "Mr. Virendra Pal, Managing Director",
+   "requesting_authority_email": "virendra.pal@cruxindia.co.in",
+   "override_reason": "Management-directed recruitment exception: direct requirement initiated by the Managing Director.",
+   "instruction_ref": "Management instruction relayed by the National Head – Risk Operations in the HR-system build brief of 09-Dec-2026. Supporting drafts: Offer of Employment (10-Nov-2026); Revised Appointment Letter draft (27-Nov-2026). No separate signed MD approval is attached; attach it when available.",
+   "employee": {
+    "name": "Test Avp Lead",
+    "designation": "AVP – Corporate Communication & Strategies",
+    "department": "Corporate Communication & Strategies",
+    "location": "Thane, Maharashtra",
+    "state": "MH",
+    "gender": "F",
+    "employment_type": "Full-time",
+    "joining_date": "",
+    "joining_date_options": [
+     {
+      "date": "2026-11-11",
+      "source": "Offer letter (10-Nov-2026) – \"commencement 11 November 2026\"; revised appointment draft – opening paragraph"
+     },
+     {
+      "date": "2026-11-12",
+      "source": "Revised appointment draft – employment particulars and clause 3; HR welcome email to all staff (02-Dec-2026): \"joined … on 12 November 2026\""
+     }
+    ],
+    "comp_basis": "CONFLICT",
+    "comp_amount": 1100000,
+    "personal_email": "",
+    "official_email": "avp.test@cruxindia.co.in",
+    "reporting_to": "Mr. Virendra Pal, Managing Director",
+    "reporting_to_email": "virendra.pal@cruxindia.co.in",
+    "notes": "Initial reporting from the Pune office during transition as instructed by Management (offer letter); designated base location Thane.",
+    "terms": {
+     "source": "Offer letter (10-Nov-2026) and revised appointment draft (27-Nov-2026); leave aligned to Company Policy (June 2026): Mon–Sat 10:00 AM–7:00 PM; Paid Leave 15 days (carry-forward up to 45, encashment at end of service); Casual Leave 7 days; bereavement 3 days",
+     "probation": "100 business days from the date of joining, calculated on the Company working calendar; may be extended in writing; confirmation only in writing",
+     "notice_probation": "15 days' written notice or salary in lieu",
+     "notice_confirmed": "One month's written notice or salary in lieu",
+     "hours": "Monday to Saturday, 10:00 AM to 7:00 PM with a meal/rest interval",
+     "weekly_off": "Sunday, or one weekly off as per the approved office roster",
+     "leave_el": "15 days per year; carry-forward up to 45 days; unavailed leave encashable at the end of service",
+     "leave_slcl": "7 days per year"
+    }
+   },
+   "additional": [
+    {
+     "charter_designation": "Executive Assistant to the Managing Director (additional responsibility)",
+     "title": "Executive Assistant to the Managing Director (additional responsibility)",
+     "reports_to": "Mr. Virendra Pal, Managing Director",
+     "time_share": {
+      "proposal": "To be proposed (AI analysis available) and validated by the Managing Director"
+     }
+    }
+   ],
+   "discrepancies": [
+    {
+     "key": "JOINING_DATE_CONFLICT",
+     "text": "Effective joining date conflict: 11 November 2026 (offer letter; opening paragraph of the revised appointment draft) vs 12 November 2026 (revised draft particulars and clause 3; HR welcome email of 02-Dec-2026). Select the correct date with evidence before final issue.",
+     "blocking": true,
+     "evidence": [
+      "Offer letter 10-Nov-2026: 11-Nov-2026",
+      "Revised appointment draft 27-Nov-2026: 12-Nov-2026 (particulars, clause 3), 11-Nov-2026 (opening paragraph)",
+      "HR welcome email 02-Dec-2026: 12-Nov-2026"
+     ]
+    },
+    {
+     "key": "COMP_BASIS_CONFLICT",
+     "text": "Compensation basis: the offer and the revised draft state the amount as ANNUAL GROSS salary; an earlier addendum stated it as CTC. Both structures are calculated; management must confirm the basis in writing.",
+     "blocking": true,
+     "options": [
+      "Amount is annual gross",
+      "Amount is CTC"
+     ]
+    },
+    {
+     "key": "PERSONAL_EMAIL_MISSING",
+     "text": "Personal email not found in the appointment documents or HR records (official email: avp.test@cruxindia.co.in). Record it before the package can be emailed.",
+     "blocking": true
+    },
+    {
+     "key": "PF_EARLIER_FIGURE",
+     "text": "An earlier addendum listed different employer PF and take-home figures; the engine calculates PF on the ₹25,000 ceiling – Payroll to confirm.",
+     "blocking": false
+    },
+    {
+     "key": "TERMS",
+     "text": "Employment terms taken from her offer and revised appointment draft – HR to confirm they are the final terms.",
+     "blocking": true
+    },
+    {
+     "key": "LWF_SENIOR",
+     "text": "Maharashtra LWF coverage for an AVP to be confirmed (the Act has excluded managerial/supervisory staff above a wage limit).",
+     "blocking": false
+    },
+    {
+     "key": "INITIAL_LOCATION",
+     "text": "Offer letter allows initial reporting from Pune during transition; base location remains Thane.",
+     "blocking": false
+    }
+   ]
+  }
+ ]
+}

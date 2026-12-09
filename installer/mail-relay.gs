@@ -2,7 +2,9 @@
  * Crux Hiring Requisitions – HR mail relay.
  * Lets the hiring app send every email genuinely FROM hr@cruxindia.co.in, and read the REPLIES people send back
  * (only messages whose subject carries a requisition number like [HR-2026-0004]; nothing else in the mailbox is read).
- * Version 2 (05-Dec-2026): adds reading replies. To update: paste this file over the old one, Save, run `authorize`,
+ * Version 2 (05-Dec-2026): adds reading replies.
+ * Version 3 (09-Dec-2026): sends PDF attachments (onboarding packages, max 20 files / 20 MB) and answers a 'ping' so the app can
+ * show the true sender before HR clicks Send. To update: paste this file over the old one, Save, run `authorize`,
  * then Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy (the URL stays the same).
  *
  * Install (once, signed in as hr@cruxindia.co.in):
@@ -26,11 +28,20 @@ function doPost(e) {
     if (!trusted) return out_({ ok: false, error: 'Not allowed (' + (caller || 'unknown caller') + ')' });
     if (p.action === 'inbox') return out_(inbox_(p));
     if (p.action === 'ack') return out_(ack_(p));
+    if (p.action === 'ping') return out_({ ok: true, version: 3, attachments: true, sender: Session.getEffectiveUser().getEmail() });
     if (!p.to || !p.subject) return out_({ ok: false, error: 'Missing recipient or subject' });
     const opts = { htmlBody: String(p.html || ''), name: String(p.name || 'Crux India HR') };
     if (p.cc) opts.cc = String(p.cc);
+    if (p.bcc) opts.bcc = String(p.bcc);
+    if (p.attachments && p.attachments.length) {
+      if (p.attachments.length > 20) return out_({ ok: false, error: 'Too many attachments (max 20)' });
+      const blobs = p.attachments.map(a => Utilities.newBlob(Utilities.base64Decode(String(a.b64)), String(a.mime || 'application/pdf'), String(a.name || 'document.pdf').slice(0, 150)));
+      const size = blobs.reduce((n, b) => n + b.getBytes().length, 0);
+      if (size > 20 * 1024 * 1024) return out_({ ok: false, error: 'Attachments exceed 20 MB' });
+      opts.attachments = blobs;
+    }
     GmailApp.sendEmail(String(p.to), String(p.subject).slice(0, 250), String(p.plain || ''), opts);
-    console.log('Relayed for ' + caller + ': ' + p.subject + ' → ' + p.to);
+    console.log('Relayed for ' + caller + ': ' + p.subject + ' → ' + p.to + (opts.attachments ? ' (' + opts.attachments.length + ' attachments)' : ''));
     return out_({ ok: true, id: Utilities.getUuid() });
   } catch (err) {
     return out_({ ok: false, error: String(err && err.message || err) });
