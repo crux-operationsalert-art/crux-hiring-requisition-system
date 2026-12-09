@@ -308,7 +308,7 @@ function govBuildJd_(ctx, o, folder, pkgId, final) {
   const key = 'JOB_DESCRIPTION', p = jdPosterForOnb_(o);
   const vers = readAll_('HR_Documents').filter(d => d.onb_id === o.onb_id && d.doc_type === key).sort((a, b) => num_(b.version) - num_(a.version)), last = vers[0];
   const reuse = last && !last.issued_at, ver = reuse ? num_(last.version) : (last ? num_(last.version) + 1 : 1), fname = docFileNameGov_(o, key, ver, final);
-  const html = jdPosterHtml_(p, 'EMPLOYEE'), pdfId = folder.createFile(Utilities.newBlob(html, 'text/html', fname + '.html').getAs('application/pdf').setName(fname + '.pdf')).getId();
+  const html = jdPosterHtml_(p, 'EMPLOYEE'), pdfId = folder.createFile(jdHtmlToPdf_(html, fname)).getId();
   let row;
   if (reuse) { if (last.pdf_file_id) { try { DriveApp.getFileById(last.pdf_file_id).setTrashed(true); } catch (e) { /* gone */ } }
     row = writeRow_('HR_Documents', last, { body: html.slice(0, 45000), status: final ? 'FINAL' : 'DRAFT', updated_at: now_(), pdf_file_id: pdfId, docx_file_id: '', package_id: pkgId, subject_email: o.issue_email || o.personal_email || '',

@@ -96,7 +96,7 @@ function jdPosterHtml_(p, mode) {
   html += (p.eyebrow ? '<div style="margin-top:12px;font-size:7.8pt;font-weight:bold;color:' + B.red + ';letter-spacing:1px">' + esc_(p.eyebrow) + '</div>' : '<div style="height:12px"></div>') +
     '<div style="font-size:24pt;font-weight:bold;color:' + B.navy + ';margin:2px 0 2px">' + esc_(p.title) + '</div>' + (tagline ? '<div style="font-size:11.5pt;margin-bottom:8px">' + tagline + '</div>' : '');
   // stats band
-  html += '<table style="width:100%;background:' + B.navy + ';color:#fff;margin:4px 0 10px"><tr>' + stats.map((s, i) => '<td style="width:25%;padding:9px 10px;' + (i ? 'border-left:1px solid #2f4a9a' : '') + '">' +
+  html += '<table style="width:100%;background:' + B.navy + ';color:#fff;margin:4px 0 10px"><tr>' + stats.map((s, i) => '<td style="background:' + B.navy + ';width:25%;padding:9px 10px;' + (i ? 'border-left:1px solid #2f4a9a' : '') + '">' +
     '<div style="font-size:14pt;font-weight:bold;' + (i === 1 ? 'color:#ff6b7d' : '') + '">' + esc_(s[0]) + '</div><div style="font-size:6.8pt;color:#c9d4f2">' + esc_(s[1]) + '</div></td>').join('') + '</tr></table>';
   // two columns
   let left = h3('Who we are') + '<p>' + esc_(jdAbout_()) + '</p>';
@@ -119,10 +119,30 @@ function jdPosterHtml_(p, mode) {
   html += '<table style="width:100%"><tr><td style="width:62%;padding-right:12px">' + left + '</td><td style="width:38%">' + right + '</td></tr></table>';
   html += '<div style="border-top:1px solid ' + B.line + ';margin-top:10px;padding-top:5px;font-size:6.8pt;color:' + B.muted + '">' +
     (hiring ? esc_((p.footer || JD_DEFAULT_FOOTER_).replace('{hr}', hr)) : 'Issued with your appointment letter. ' + esc_(lh.legal || '') + (lh.cin ? ' · CIN ' + esc_(lh.cin) : '') + (lh.address ? ' · ' + esc_(lh.address) : '')) + '</div>';
-  return html + '</body></html>';
+  return jdBg_(html + '</body></html>');
 }
+/** The Apps Script PDF converter ignores CSS backgrounds: add bgcolor attributes as well. */
+function jdBg_(html) { return html.replace(/<td style="([^"]*?)background:(#[0-9a-fA-F]{3,6})/g, '<td bgcolor="$2" style="$1background-color:$2'); }
 function jdLogoSrc_() { try { const b = logoBytes_(); if (b) return 'data:' + (b.getContentType ? b.getContentType() : 'image/png') + ';base64,' + Utilities.base64Encode(b.getBytes ? b.getBytes() : b); } catch (e) { console.error('logo', e); } return setting_('LOGO_URL'); }
-function jdPosterPdf_(p, mode, name) { return Utilities.newBlob(jdPosterHtml_(p, mode), 'text/html', name + '.html').getAs('application/pdf').setName(name + '.pdf'); }
+/** PDF engine: HTML (Apps Script converter) or DOCS (import into Google Docs, export PDF). Setting JD_PDF_ENGINE. */
+function jdPosterPdf_(p, mode, name, engine) { return jdHtmlToPdf_(jdPosterHtml_(p, mode), name, engine); }
+function jdHtmlToPdf_(html, name, engine) {
+  engine = engine || setting_('JD_PDF_ENGINE') || 'HTML';
+  if (engine === 'DOCS') {
+    try {
+      const boundary = 'crux' + Utilities.getUuid().replace(/-/g, ''), tok = ScriptApp.getOAuthToken();
+      const payload = Utilities.newBlob('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: name, mimeType: 'application/vnd.google-apps.document' }) + '\r\n--' + boundary +
+        '\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n').getBytes().concat(Utilities.newBlob(html).getBytes()).concat(Utilities.newBlob('\r\n--' + boundary + '--').getBytes());
+      const up = UrlFetchApp.fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true', { method: 'post', contentType: 'multipart/related; boundary=' + boundary, payload: payload, headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+      if (up.getResponseCode() !== 200) throw new Error('upload ' + up.getResponseCode());
+      const id = JSON.parse(up.getContentText()).id;
+      try { const ex = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/export?mimeType=application/pdf', { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+        if (ex.getResponseCode() !== 200) throw new Error('export ' + ex.getResponseCode()); return ex.getBlob().setName(name + '.pdf'); }
+      finally { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* ignore */ } }
+    } catch (e) { console.error('JD via Docs failed, using HTML', e); }
+  }
+  return Utilities.newBlob(html, 'text/html', name + '.html').getAs('application/pdf').setName(name + '.pdf');
+}
 function jdFileName_(title, mode) { return 'JD_-_' + String(title || 'Role').replace(/[^\w&–-]+/g, '_').replace(/_+/g, '_') + (mode === 'EMPLOYEE' ? '_(role)' : '') + '_-_CRUX'; }
 
 /** API: JD poster PDF for a JD Library entry or a requisition. a: { jd_id, version, req_id } */
@@ -216,4 +236,11 @@ function jdSaveReferencePdfs_(ctx) {
   readAll_('JD_Library').filter(j => bool_(j.is_current) && JD_REFERENCE_.some(r => r.title === j.title)).forEach(j => {
     const p = jdPosterFromJd_(j, null), name = jdFileName_(p.title, 'HIRING'); out.push(f.createFile(jdPosterPdf_(p, 'HIRING', name)).getId()); });
   return out.length + ' PDF(s) in 02_Job_Description_Library: ' + out.join(', ');
+}
+
+/** Data fix: render one reference JD with both PDF engines (for choosing the one that keeps the colours). */
+function jdEngineSamples_(ctx) {
+  const f = folder_('02_Job_Description_Library'), j = readAll_('JD_Library').find(x => bool_(x.is_current) && x.title === JD_REFERENCE_[0].title); if (!j) return 'no reference JD';
+  const p = jdPosterFromJd_(j, null);
+  return ['HTML', 'DOCS'].map(e => f.createFile(jdPosterPdf_(p, 'HIRING', 'ENGINE_TEST_' + e + '_' + jdFileName_(p.title, 'HIRING'), e)).getId()).join(', ');
 }
