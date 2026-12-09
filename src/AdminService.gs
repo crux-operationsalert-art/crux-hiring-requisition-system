@@ -366,7 +366,10 @@ const DATA_FIXES_ = [
   { id: '2026-12-09-g', note: 'Onboarding is a checklist only (no uploads, no documents generated): employee and BA checklists switched to "received / done" ticks',
     run: ctx => onbChecklistTicksOnly_(ctx) },
   { id: '2026-12-09-h', note: 'PF/TDS choices made in the issue dialog were saved as a draft structure and did not reach the letter: those drafts now replace the approved structure (same pay, new option)',
-    run: ctx => govApplyPendingOptions_(ctx) }
+    run: ctx => govApplyPendingOptions_(ctx) },
+  { id: '2026-12-10-i', note: 'JD Library: the two reference JDs supplied by HR (HR Talent Acquisition Intern, HR Operations Intern) with their one-page layout', run: ctx => jdSeedReference_(ctx) },
+  { id: '2026-12-10-j', note: 'Every employee onboarding record joins the governed flow (role assignment and charter, standard terms, decisions for missing details)', run: ctx => govInitAll_(ctx) },
+  { id: '2026-12-10-k', note: 'One-page PDFs of the reference JDs saved to 02_Job_Description_Library', run: ctx => jdSaveReferencePdfs_(ctx) }
 ];
 function govApplyPendingOptions_(ctx) {
   const out = [], by = {};

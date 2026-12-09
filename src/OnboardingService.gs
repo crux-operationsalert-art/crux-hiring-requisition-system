@@ -217,6 +217,7 @@ function onbCreate_(ctx, a) {
     if (row.payroll === 'CRUX') row.rec_id = recvForOnb_(ctx, row, req, row.monthly_recovery, row.claim_ref).rec_id;
     append_('Onboarding', row);
     audit_(ctx, 'ONB_CREATED', 'Onboarding', row.onb_id, row.req_id, 'kind', '', kind, row.subject_name + (row.payroll ? ' · payroll ' + row.payroll : ''));
+    if (kind === ONB_KIND.EMPLOYEE) { try { govInitOnb_(ctx, row.onb_id, a); } catch (e) { console.error('gov init', e); audit_(ctx, 'GOV_INIT_FAILED', 'Onboarding', row.onb_id, row.req_id, 'init', '', 'FAILED', String(e.message || e).slice(0, 300)); } }
     if (req) convSystem_(ctx, req, (kind === 'BA' ? 'Business Associate' : 'Employee') + ' onboarding ' + row.onb_id + ' started for ' + row.subject_name + '.' + onbPayrollNote_(row));
     onbRecalc_(ctx, row.onb_id);
     if (row.payroll === 'CRUX') onbNotifyFinance_(row, req);

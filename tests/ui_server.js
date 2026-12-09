@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), http = require('http');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_ };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client';
@@ -50,7 +50,7 @@ if (process.argv.indexOf('--v2') > 0) {
   const onb = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: r.req_id, subject_email: 'candidate.a@example.com' });
   call(T.hr, 'doc.pack', { onb_id: onb.onb_id, doc_types: ['JD', 'KRA_KPI', 'OFFER_LETTER', 'APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'POLICY_ACK', 'CODE_OF_CONDUCT_ACK'] });
   fresh(); const docs = X.readAll_ ? null : null;
-  const list = call(T.hr, 'doc.list', { filters: { onb_id: onb.onb_id } }), byType = t => list.find(d => d.doc_type === t).doc_id;
+  const list = call(T.hr, 'doc.list', { filters: { onb_id: onb.onb_id } }), byType = t => { const x = list.find(d => d.doc_type === t); if (!x) console.log('MISSING', t, list.map(d => d.doc_type).join(',')); return x ? x.doc_id : ''; };
   const terms = { 'emp.address': 'Flat 4, Baner Road, Pune 411045', 'terms.gross_monthly': 22000, 'terms.ctc_annual': 290000, 'terms.joining_date': day(15), 'terms.offer_valid_till': day(7), 'terms.probation_months': 6, 'terms.notice_days': 30,
     'role.shift': '10 AM – 7 PM, Monday to Saturday', 'terms.review_period': 'FY 2026-27', 'comp.components': [['Basic', 11000], ['House rent allowance', 4400], ['Special allowance', 6600]] };
   const jd = byType('JD'); call(T.hr, 'doc.save', { id: jd, p: { fields: { 'ai.jd': '## Role summary\nProcesses residence and office verification cases for bank and NBFC clients within agreed TAT.\n\n## Key responsibilities\n- Process assigned cases within TAT\n- Update case status in the system\n- Coordinate with field executives\n- Flag discrepancies to the team leader\n\n## Qualifications\nGraduate in any discipline\n\n## Skills\nMS Excel, attention to detail, communication' } } });

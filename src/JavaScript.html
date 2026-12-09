@@ -598,7 +598,8 @@ VIEWS.detail = async p => {
       'Reason', r.reason + (r.incumbent_name ? ' – replaces ' + r.incumbent_name + ' (' + fmtD(r.vacancy_date) + ')' : ''), 'Justification', r.justification, 'Manpower plan', r.manpower_plan + ' ' + (r.manpower_ref || ''),
       'Special instructions', r.special_instructions || '—')),
     sec('Job description', kv('Based on', r.jd_id ? r.jd_id + ' v' + r.jd_version + ' (customised copy)' : 'Written for this requisition', 'Role summary', j.role_summary, 'Responsibilities', j.responsibilities, 'Qualification', j.qualifications,
-      'Experience', (j.min_experience || '') + ' / preferred ' + (j.pref_experience || ''), 'Skills', [j.essential_skills, j.preferred_skills].filter(Boolean).join(' | '), 'Interview panel / stages', (r.interview_panel || '') + ' · ' + (r.assessment_stages || ''))),
+      'Experience', (j.min_experience || '') + ' / preferred ' + (j.pref_experience || ''), 'Skills', [j.essential_skills, j.preferred_skills].filter(Boolean).join(' | '), 'Interview panel / stages', (r.interview_panel || '') + ' · ' + (r.assessment_stages || '')),
+      (j.role_summary || j.responsibilities) ? h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => dlFile(e, () => call('jd.poster', { req_id: r.req_id })) }, 'Download JD (one-page PDF)') : null),
     sec('Pay', kv('Monthly salary', inr(r.sal_min) + ' – ' + inr(r.sal_max) + (r.pay_source ? ' (' + r.pay_source + ')' : ''), 'Education / experience', (r.education || '—') + ' · ' + (r.experience_years === '' || r.experience_years === undefined ? '—' : r.experience_years + ' years'),
       'Employer PF / ESIC / gratuity', inr(r.employer_stat_monthly) + ' /month',
       ...(r.track === 'COMPANY' ? ['Yearly CTC per person', inr(r.ctc_min) + ' – ' + inr(r.ctc_max), 'Incentive / variable (yearly)', inr(r.variable_pay) || '—', 'Total yearly cost', inr(r.total_annual_cost)] : [])),
@@ -861,6 +862,7 @@ async function jdShow(id) {
     j.versions.length ? h('div', { style: 'margin-top:10px' }, h('h3', {}, 'Versions'), table([{ l: 'v', k: 'version' }, { l: 'Status', k: 'status' }, { l: 'By', k: 'created_by' }, { l: 'At', f: v => fmtDT(v.created_at) }, { l: '', f: v => v.is_current ? 'current' : '' }], j.versions)) : null);
   const b = [{ label: 'Close', fn: (e, c) => c() }];
   if (j.file_id) b.push({ label: 'Download file', fn: e => act(e.target, async () => { const f = await call('jd.file', { id: id }); download(f.name, f.mime, f.base64); }) });
+  b.push({ label: 'JD (one-page PDF)', fn: e => act(e.target, async () => { const f = await call('jd.poster', { jd_id: id }); download(f.name, f.mime, f.base64); }) });
   if (staff()) b.push({ label: 'Clone', fn: (e, c) => act(e.target, () => call('jd.clone', { id: id }), 'Cloned').then(() => { c(); go('jd'); }) },
     { label: j.status === 'APPROVED' ? 'Mark draft' : 'Approve', fn: (e, c) => act(e.target, () => call('jd.status', { id: id, status: j.status === 'APPROVED' ? 'DRAFT' : 'APPROVED' }), 'Updated').then(() => { c(); go('jd'); }) },
     { label: 'Archive', cls: 'bad', fn: (e, c) => { if (confirm('Archive this JD?')) act(e.target, () => call('jd.status', { id: id, status: 'ARCHIVED' }), 'Archived').then(() => { c(); go('jd'); }); } },
@@ -873,9 +875,28 @@ function jdEdit(j, upload) {
     act(e.target, () => call('ai.jd', { designation: m.designation || m.title, department: m.department, seniority: m.seniority, experience: (m.exp_min || '') + '-' + (m.exp_max || '') + ' years' }), 'AI draft added – review before saving')
       .then(x => { Object.assign(m, x, { title: m.title || x.title }); const c = document.querySelector('.modal-bg'); if (c) c.remove(); jdEdit(m, upload); }); } }, '✨ Draft with AI'), h('span', { class: 'small muted', style: 'margin-left:8px' }, 'Fills the fields below from the title, department and seniority. Always review before saving.')) : null;
   modal(j.jd_id ? 'Edit ' + j.jd_id + ' – saves as version ' + (Number(j.version) + 1) : (upload ? 'Upload JD file' : 'New JD'), h('div', {}, upload || j.jd_id ? h('div', { style: 'margin-bottom:10px' }, h('label', { class: 'f' }, upload ? 'Word/PDF file' : 'Replace file (optional)'), fi) : null,
-    aiRow, h('div', { class: 'grid' }, JD_DEFS.map(d => field(d, m)))), [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => {
+    aiRow, h('div', { class: 'grid' }, JD_DEFS.map(d => field(d, m))), jdPosterFields(m)), [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => {
       if (!m.title || !m.department) return toast('Title and department are required.', true);
+      m.poster = jdPosterCollect(m);
       act(e.target, async () => fi.files[0] ? call('jd.upload', { jd: m, file: await fileToPayload(fi.files[0]) }) : call('jd.save', { jd: m }), 'JD saved').then(() => { c(); go('jd'); }); } }]);
+}
+
+/* One-page JD content (the "We're hiring" page). Blank fields are filled from the JD fields above. */
+const JD_POSTER_DEFS = [['eyebrow', 'Small heading above the title (e.g. TALENT ACQUISITION · INTERNSHIP WITH PPO)'], ['tagline', 'One-line hook under the title'], ['tagline_em', 'Words of the hook shown in red'],
+  ['duties', 'What you\'ll do – one per line: Lead | text'], ['context_title', 'Second section heading (e.g. More than an HR internship)'], ['context_text', 'Second section text'], ['chips', 'Tags under it, comma-separated'],
+  ['callout_title', 'Highlight box title'], ['callout_text', 'Highlight box text (**bold** allowed)'], ['role', 'The role box – one per line: Label | Value'], ['fit', 'You\'ll fit if you – one per line'],
+  ['process', 'How we hire – comma-separated steps'], ['apply_subject', 'Email subject candidates should use']];
+function jdPosterFields(m) {
+  const p = m.poster || {}, v = m._poster = {};
+  JD_POSTER_DEFS.forEach(([k]) => { const x = p[k]; v[k] = Array.isArray(x) ? x.map(r => Array.isArray(r) ? r.join(' | ') : r).join(['chips', 'process'].indexOf(k) >= 0 ? ', ' : '\n') : (x || ''); });
+  return h('details', { style: 'margin-top:10px' }, h('summary', {}, h('b', {}, 'One-page JD (the "We\'re hiring" page)')), h('div', { class: 'small muted', style: 'margin:4px 0' }, 'Optional. Anything left blank is taken from the fields above.'),
+    JD_POSTER_DEFS.map(([k, l]) => h('div', {}, h('label', { class: 'f' }, l), h(['duties', 'context_text', 'callout_text', 'role', 'fit'].indexOf(k) >= 0 ? 'textarea' : 'input', { rows: 4, value: v[k], oninput: e => { v[k] = e.target.value; } }, ['duties', 'context_text', 'callout_text', 'role', 'fit'].indexOf(k) >= 0 ? v[k] : null))));
+}
+function jdPosterCollect(m) {
+  const v = m._poster || {}, out = {}, lines = t => String(t || '').split('\n').map(x => x.trim()).filter(Boolean), commas = t => String(t || '').split(',').map(x => x.trim()).filter(Boolean);
+  JD_POSTER_DEFS.forEach(([k]) => { const t = v[k]; if (!String(t || '').trim()) return;
+    out[k] = k === 'duties' || k === 'role' ? lines(t).map(x => x.split('|').map(y => y.trim())) : k === 'fit' ? lines(t) : k === 'chips' || k === 'process' ? commas(t) : String(t).trim(); });
+  delete m._poster; return out;
 }
 
 /* ============ reports ============ */

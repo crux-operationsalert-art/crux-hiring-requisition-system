@@ -10,7 +10,8 @@
  */
 var GOV_DOC_TYPES = [
   ['APPOINTMENT_PACK', 'EMPLOYEE', 'Appointment Letter with Annexures A–F'],
-  ['INTERNAL_FILE', 'INTERNAL', 'Internal HR File – override, payroll validation, decisions and audit trail']
+  ['INTERNAL_FILE', 'INTERNAL', 'Internal HR File – override, payroll validation, decisions and audit trail'],
+  ['JOB_DESCRIPTION', 'EMPLOYEE', 'Job Description']
 ];
 var COMPANY_POLICY_SECTIONS_ = ['Code of Conduct and Company Policy', 'Office Working Hours & Lunch Break', 'Equal Opportunity', 'Anti-Harassment', 'Sexual Harassment (POSH)', 'Data Management',
   'Termination, Resignation and Exit', 'Leave', 'Work From Home', 'Rewards and Recognition', 'Domestic Travel Reward', 'Health and Safety', 'Drug and Alcohol', 'Fraud',

@@ -75,7 +75,7 @@ var SCHEMA = {
   JD_Library: ['jd_id', 'version', 'is_current', 'status', 'title', 'department', 'job_family', 'designation',
     'seniority', 'exp_min', 'exp_max', 'role_summary', 'responsibilities', 'qualifications', 'min_experience',
     'pref_experience', 'essential_skills', 'preferred_skills', 'certifications', 'other_requirements', 'file_id',
-    'source', 'created_by', 'created_at', 'notes'],
+    'source', 'created_by', 'created_at', 'notes', 'poster'],
   BA_Rate_Card: ['rate_id', 'version', 'category', 'grade_slab', 'ba_code', 'fee', 'currency', 'tax_name', 'tax_pct',
     'expenses', 'payment_terms', 'effective_from', 'effective_to', 'active', 'created_by', 'created_at', 'change_note',
     'department', 'exp_base', 'sal_min', 'sal_max'],

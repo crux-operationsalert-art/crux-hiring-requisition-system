@@ -6,7 +6,7 @@ const JD_EDIT_ = ['title', 'department', 'job_family', 'designation', 'seniority
   'qualifications', 'min_experience', 'pref_experience', 'essential_skills', 'preferred_skills', 'certifications', 'other_requirements', 'notes'];
 const JD_STATUSES_ = ['DRAFT', 'APPROVED', 'ARCHIVED'];
 
-function jdView_(j) { const o = {}; SCHEMA.JD_Library.forEach(k => o[k] = j[k]); o.starter = j.source === 'STARTER'; return o; }
+function jdView_(j) { const o = {}; SCHEMA.JD_Library.forEach(k => o[k] = j[k]); o.poster = J_(j.poster, null); o.starter = j.source === 'STARTER'; return o; }
 
 function jdList_(ctx, f) {
   f = f || {};
@@ -35,6 +35,8 @@ function jdSave_(ctx, d, fileMeta) {
   return withLock_(() => {
     const row = {};
     JD_EDIT_.forEach(k => row[k] = str_(d[k], 6000));
+    if (d.poster !== undefined) row.poster = JSON.stringify(jdPosterNorm_(typeof d.poster === 'string' ? J_(d.poster, {}) : d.poster)).slice(0, 20000);
+    else if (d.jd_id) { const prev = readAll_('JD_Library').find(j => j.jd_id === d.jd_id && bool_(j.is_current)); if (prev && prev.poster) row.poster = prev.poster; }
     row.exp_min = num_(d.exp_min); row.exp_max = num_(d.exp_max);
     if (!row.title || !row.department) throw new Error('Title and department are required.');
     let ver = 1, id = d.jd_id, source = 'CRUX', fileId = '';
@@ -53,7 +55,7 @@ function jdSave_(ctx, d, fileMeta) {
 
 function jdClone_(ctx, jdId) {
   const src = jdGet_(ctx, jdId), d = {};
-  JD_EDIT_.forEach(k => d[k] = src[k]);
+  JD_EDIT_.forEach(k => d[k] = src[k]); if (src.poster) d.poster = src.poster;
   d.title = 'Copy of ' + src.title; d.status = 'DRAFT'; d.notes = 'Cloned from ' + jdId + ' v' + src.version;
   return jdSave_(ctx, d);
 }

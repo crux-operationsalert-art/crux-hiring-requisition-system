@@ -3,8 +3,8 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -31,7 +31,7 @@ const TODAY = day(0);
 { const putFile = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
   putFile('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'cases.json', Array.from(fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.json'))), 'application/json');
   putFile('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'policy.pdf', Array.from(Buffer.from('%PDF policy')), 'application/pdf'); }
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f,2026-12-09-g,2026-12-09-h'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f,2026-12-09-g,2026-12-09-h,2026-12-10-i,2026-12-10-j,2026-12-10-k'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
 X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -96,6 +96,16 @@ ok('O3. Duplicate onboarding for the same candidate is refused; position cap enf
   /already have an onboarding/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA, subject_name: 'Second Person' })));
 ok('O4. Parent status is calculated: In progress with % and pending items with owners', onb.status === 'IN_PROGRESS' && onb.percent > 0 && onb.percent < 30 && onb.pending.some(p => p.label === 'Offer acceptance' && p.owner === 'HR') &&
   onb.items.find(i => i.key === 'REQ_APPROVED').status === 'DONE' && onb.items.find(i => i.key === 'CANDIDATE_SELECTED').status === 'DONE');
+const gE = call(hr, 'gov.employee', { id: onb.onb_id }), gD = gE.readiness.decisions.map(d => d.key + ':' + d.type);
+const gCh = rows('Position_Charters').find(c => c.charter_id === (gE.assignments[0] || {}).charter_id) || {};
+ok('O2b. A requisition hire joins the governed flow: primary role assignment against a draft Position Charter built from the JD (KPIs proposed), standard terms proposed, and the dialog asks for joining date, compensation, gender, terms and charter approval',
+  gE.assignments.length === 1 && gE.assignments[0].asg_type === 'PRIMARY' && gCh.status === 'DRAFT' && gCh.designation === 'Operations Executive' && /DRAFTED_FROM_JD/.test(gCh.history) &&
+  ['JOINING_DATE_MISSING:date_input', 'COMP_MISSING:comp', 'GENDER:choice', 'TERMS:confirm', 'CHARTER_APPROVAL:charter'].every(k => gD.indexOf(k) >= 0) && gE.record.hiring_source === 'REQUISITION' && /proposed/.test(gE.record.terms.probation), gD.join(','));
+const gF = call(hr, 'gov.finalise', { id: onb.onb_id, evidence: 'TEST offer letter', decisions: [{ key: 'JOINING_DATE_MISSING', value: day(10) }, { key: 'COMP_MISSING', value: 'CTC', amount: 360000 }, { key: 'GENDER', value: 'M' }, { key: 'WORK_STATE', value: 'MH' }, { key: 'TERMS', value: 'confirmed' }] });
+const gE2 = call(hr, 'gov.employee', { id: onb.onb_id }), gD2 = gE2.readiness.decisions.map(d => d.key);
+ok('O2c. Answering the dialog records the details, creates the salary structure and builds the appointment letter plus the one-page JD; the charter approval still blocks issue',
+  gE2.record.comp_amount == 360000 && !!gE2.salary && gE2.documents.some(d => d.type === 'APPOINTMENT_PACK') && gE2.documents.some(d => d.type === 'JOB_DESCRIPTION') &&
+  gD2.indexOf('JOINING_DATE_MISSING') < 0 && gD2.indexOf('COMP_MISSING') < 0 && gD2.indexOf('CHARTER_APPROVAL') >= 0 && gF.status === 'BLOCKED', gD2.join(',') + ' ' + gF.status);
 ok('O5. System items cannot be ticked; final HR verification blocked while items pending', /calculated by the system/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'REQ_APPROVED' })) &&
   /Complete these first/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'HR_VERIFICATION', note: 'ok' })));
 ok('O6. There is no API to set the onboarding status directly', !Object.keys(X.API_).some(k => /^onb\.(set|status|complete)/.test(k)));
@@ -495,7 +505,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && /Business Intelligence/.test(X.settings_().DOC_SIGNATORY_DESIGNATION) &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 7 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 10 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&

@@ -108,6 +108,7 @@ const API_ = {
   'jd.status': { w: true, fn: (ctx, a) => jdSetStatus_(ctx, a.id, a.status) },
   'jd.upload': { w: true, fn: (ctx, a) => jdUpload_(ctx, a.jd || {}, a.file) },
   'jd.file': { fn: (ctx, a) => jdFile_(ctx, a.id, a.version) },
+  'jd.poster': { fn: (ctx, a) => jdPoster_(ctx, a) },
   'rate.list': { fn: (ctx, a) => { requireRole_(ctx, ['ADMIN', 'HR', 'FINANCE']); return rateList_(ctx, !!a.history); } },
   'rate.lookup': { fn: (ctx, a) => { const r = rateFor_(a.grade_slab, a.ba_code); return r ? { rate_id: r.rate_id, version: r.version, fee: num_(r.fee), tax_name: r.tax_name, tax_pct: num_(r.tax_pct), expenses: r.expenses, payment_terms: r.payment_terms } : null; } },
   'rate.save': { fn: (ctx, a) => rateSave_(ctx, a.rate || {}) },

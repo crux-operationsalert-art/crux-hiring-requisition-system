@@ -86,7 +86,7 @@ function asgSaveRaw_(ctx, o, x) {
 function govDisc_(o) { return J_(o.discrepancies, []); }
 function govTerms_(o) { return J_(o.terms, {}); }
 function govStages_(o, pk) {
-  const docs = readAll_('HR_Documents').filter(d => d.onb_id === o.onb_id && d.audience === 'EMPLOYEE');
+  const docs = readAll_('HR_Documents').filter(d => d.onb_id === o.onb_id && d.audience === 'EMPLOYEE' && d.doc_type !== 'JOB_DESCRIPTION');
   const issued = docs.filter(d => d.issued_at), accepted = docs.filter(d => d.accepted_at);
   const sentPk = readAll_('Doc_Packages').filter(p => p.onb_id === o.onb_id && p.audience === 'EMPLOYEE' && p.email_status === 'SENT').sort((a, b) => num_(b.version) - num_(a.version))[0];
   pk = sentPk || pk;
@@ -148,7 +148,10 @@ function govResolve_(ctx, onbId, a) {
       Object.assign(patch, { comp_basis: b, comp_amount: num_(a.amount) || num_(o.comp_amount), comp_status: 'AGREED_PENDING_PAYROLL' }); }
     else if (key === 'PERSONAL_EMAIL') { if (!isEmail_(a.value)) throw new Error('Not a valid email.'); before.v = o.personal_email; Object.assign(patch, { personal_email: String(a.value).toLowerCase(), subject_email: String(a.value).toLowerCase() }); }
     else if (key === 'REPORTING_TO') { before.v = o.reporting_to; Object.assign(patch, { reporting_to: str_(a.value, 200), reporting_to_email: str_(a.email, 120).toLowerCase() }); }
-    else if (key === 'GENDER') { before.v = o.gender; patch.gender = str_(a.value, 10); }
+    else if (key === 'GENDER') { before.v = o.gender; const g = str_(a.value, 10).toUpperCase().charAt(0); if (['M', 'F'].indexOf(g) < 0) throw new Error('Choose male or female.'); patch.gender = g; }
+    else if (key === 'WORK_STATE') { const st = str_(a.value, 5).toUpperCase(); if (!GOV_STATES_.some(x => x[0] === st)) throw new Error('Choose the state of work.'); before.v = o.work_state; patch.work_state = st; }
+    else if (key === 'COMP') { const b = str_(a.value).toUpperCase(), amt = num_(a.amount); if (['CTC', 'GROSS', 'NET'].indexOf(b) < 0) throw new Error('Choose whether the amount is CTC, gross or take-home.');
+      if (!(amt > 0)) throw new Error('Enter the agreed annual amount.'); before.v = o.comp_basis + ' ' + o.comp_amount; Object.assign(patch, { comp_basis: b, comp_amount: amt, comp_status: 'AGREED_PENDING_PAYROLL' }); a = Object.assign({}, a, { value: b + ' ₹' + amt }); }
     else if (key === 'PF_PRIOR') { before.v = o.pf_prior_member; patch.pf_prior_member = /^y/i.test(a.value) ? 'YES' : 'NO'; }
     else if (key === 'TERMS') { before.v = ''; patch.terms = JSON.stringify(Object.assign(govTerms_(o), a.terms || {}, { confirmed_by: evidence, confirmed_at: now_() })); }
     else if (key === 'RECORDS_DONE') { before.v = o.stage_records; patch.stage_records = 'DONE'; }
@@ -162,6 +165,7 @@ function govResolve_(ctx, onbId, a) {
       || ((key === 'PERSONAL_EMAIL' || key === 'ISSUE_TO') && d.key === 'PERSONAL_EMAIL_MISSING') || (a.close && d.key === a.close)) { d.resolved = true; d.resolution = (a.value !== undefined ? String(a.value) + ' – ' : '') + evidence; d.resolved_by = ctx.email; d.resolved_at = now_(); } });
     patch.discrepancies = JSON.stringify(disc); patch.updated_at = now_();
     writeRow_('Onboarding', o, patch);
+    if (key === 'COMP' || (key === 'WORK_STATE' && !salCurrent_(onbId))) { try { if (num_(onbRow_(onbId).comp_amount)) govSalFromRecord_(ctx, onbId); } catch (e) { console.error('salary', e); } }
     audit_(ctx, 'GOV_RESOLVED', 'Onboarding', onbId, o.req_id, key, String(before.v === undefined ? '' : before.v).slice(0, 200), String(a.value === undefined ? 'resolved' : a.value).slice(0, 200), evidence);
     return govEmployee_(ctx, onbId);
   });
@@ -181,9 +185,14 @@ function govReadiness_(o) {
       .filter((v, i, a) => a.findIndex(z => z.value === v.value) === i); }
     else if (d.key === 'PERSONAL_EMAIL_MISSING') { x.type = 'email'; x.options = o.official_email ? [{ value: o.official_email, label: 'Use the official email ' + o.official_email + ' (employee has joined)' }] : []; }
     else if (d.key === 'REPORTING_TO') x.type = 'person';
+    else if (d.key === 'JOINING_DATE_MISSING') x.type = 'date_input';
+    else if (d.key === 'COMP_MISSING') x.type = 'comp';
+    else if (d.key === 'GENDER') { x.type = 'choice'; x.options = [{ value: 'F', label: 'Female' }, { value: 'M', label: 'Male' }]; }
+    else if (d.key === 'WORK_STATE') { x.type = 'choice'; x.options = GOV_STATES_.map(s => ({ value: s[0], label: s[1] })); }
     else if (d.key === 'TERMS') { x.type = 'confirm'; x.terms = govTerms_(o); }
     return x;
   });
+  govCharterDecisions_(o).forEach(d => decisions.push(d));
   const salOpt = sal ? { key: 'SAL_OPTIONS', type: 'sal_options', text: 'Provident Fund and TDS for this employee.', pf: str_(inp.pf_applicable).toUpperCase() || ((J_(sal.result, {}).pf || {}).applies ? 'YES' : 'NO'),
     tds: str_(inp.tds_deduct).toUpperCase() || 'YES', pf_mandatory: !(J_(sal.result, {}).pf || {}).above_ceiling } : null;
   if (salOpt && (!str_(inp.pf_applicable) || !str_(inp.tds_deduct))) decisions.push(salOpt);
@@ -211,7 +220,7 @@ function govFinalise_(ctx, onbId, a) {
   govReq_(ctx);
   const ev = str_(a.evidence, 500) || ('Decided by ' + ctx.user.name + ' in the issue dialog on ' + d_(now_()));
   (a.decisions || []).forEach(d => {
-    const key = { JOINING_DATE_CONFLICT: 'JOINING_DATE', COMP_BASIS_CONFLICT: 'COMP_BASIS', PERSONAL_EMAIL_MISSING: 'ISSUE_TO' }[d.key] || d.key;
+    const key = { JOINING_DATE_CONFLICT: 'JOINING_DATE', JOINING_DATE_MISSING: 'JOINING_DATE', COMP_BASIS_CONFLICT: 'COMP_BASIS', COMP_MISSING: 'COMP', PERSONAL_EMAIL_MISSING: 'ISSUE_TO' }[d.key] || d.key;
     govResolve_(ctx, onbId, { key: key, value: d.value, amount: d.amount, email: d.email, terms: d.terms, evidence: str_(d.evidence, 500) || ev, close: d.key });
   });
   let o = onbRow_(onbId), sal = salCurrent_(onbId);
@@ -279,20 +288,44 @@ function govBuild_(ctx, onbId, audience) {
       append_('HR_Documents', row);
       if (last) writeRow_('HR_Documents', last, { superseded_by: id });
     }
-    const blobs = [DriveApp.getFileById(pdfId).getBlob().setName(fname + '.pdf'), DriveApp.getFileById(docxId).getBlob().setName(fname + '.docx')];
+    const blobs = [DriveApp.getFileById(pdfId).getBlob().setName(fname + '.pdf'), DriveApp.getFileById(docxId).getBlob().setName(fname + '.docx')], docIds = [row.doc_id], docsOut = [];
+    if (audience === 'EMPLOYEE') { try { const jd = govBuildJd_(ctx, o, folder, pkgId, final); docIds.push(jd.doc_id); blobs.push(DriveApp.getFileById(jd.pdf_file_id).getBlob().setName(jd.name)); docsOut.push(jd); }
+      catch (e) { console.error('JD build', e); audit_(ctx, 'JD_BUILD_FAILED', 'Onboarding', onbId, o.req_id, 'jd', '', 'FAILED', String(e.message || e).slice(0, 300)); } }
     const pol = govCompanyPolicy_();
     if (audience === 'EMPLOYEE' && pol) { try { blobs.push(DriveApp.getFileById(pol.file_id).getBlob().setName('Crux_Company_Policy_v' + pol.version + '.pdf')); } catch (e) { console.error('policy file', e); } }
     const pver = prevPk ? num_(prevPk.version) + 1 : 1, zipName = o.subject_name.replace(/[^\w]+/g, '_') + '_' + (audience === 'INTERNAL' ? 'INTERNAL_HR_File' : 'Appointment_Pack') + '_v' + pver + '.zip';
     const zipId = folder.createFile(Utilities.zip(blobs, zipName)).getId();
-    const pkg = { pkg_id: pkgId, onb_id: onbId, audience: audience, version: pver, doc_ids: JSON.stringify([row.doc_id]), zip_file_id: zipId, folder_id: govFolder_(o).getId(),
+    const pkg = { pkg_id: pkgId, onb_id: onbId, audience: audience, version: pver, doc_ids: JSON.stringify(docIds), zip_file_id: zipId, folder_id: govFolder_(o).getId(),
       status: final ? 'FINAL' : 'DRAFT', readiness: JSON.stringify({ audit: audit }), email_to: '', email_cc: '', email_from: '', email_status: audience === 'INTERNAL' ? 'NOT_FOR_EMAIL' : 'NOT_SENT',
       email_ref: '', email_error: '', sent_at: '', send_key: '', created_by: ctx.email, created_at: now_(), history: JSON.stringify([{ at: now_(), by: ctx.email, action: 'BUILT', note: 'Audit ' + audit.score + '/' + audit.max }]) };
     append_('Doc_Packages', pkg);
     audit_(ctx, 'PACKAGE_BUILT', 'Onboarding', onbId, o.req_id, audience, prevPk ? 'v' + prevPk.version : '', 'v' + pver + ' ' + pkg.status, key + ' v' + ver + ' · audit ' + audit.score + '/' + audit.max);
-    return { audience: audience, audit: audit, documents: [{ key: key, title: title, doc_id: row.doc_id, version: ver, final: final, blockers: audit.checks.filter(c => !c.ok).map(c => c.label) }], package: Object.assign({}, pkg, { readiness: { audit: audit } }) };
+    return { audience: audience, audit: audit, documents: [{ key: key, title: title, doc_id: row.doc_id, version: ver, final: final, blockers: audit.checks.filter(c => !c.ok).map(c => c.label) }].concat(docsOut.map(j => ({ key: 'JOB_DESCRIPTION', title: 'Job Description', doc_id: j.doc_id, version: j.version, final: final, blockers: [] }))), package: Object.assign({}, pkg, { readiness: { audit: audit } }) };
   });
 }
-function docFileNameGov_(o, key, ver, final) { return (o.subject_name.replace(/[^\w]+/g, '_') + '_' + ({ APPOINTMENT_PACK: 'Appointment_Letter', INTERNAL_FILE: 'Internal_HR_File' }[key] || key) + '_v' + ver + (final ? '' : '_DRAFT')).slice(0, 120); }
+/** The one-page Job Description that goes with the appointment letter (same versioning rules: reuse an unissued version). */
+function govBuildJd_(ctx, o, folder, pkgId, final) {
+  const key = 'JOB_DESCRIPTION', p = jdPosterForOnb_(o);
+  const vers = readAll_('HR_Documents').filter(d => d.onb_id === o.onb_id && d.doc_type === key).sort((a, b) => num_(b.version) - num_(a.version)), last = vers[0];
+  const reuse = last && !last.issued_at, ver = reuse ? num_(last.version) : (last ? num_(last.version) + 1 : 1), fname = docFileNameGov_(o, key, ver, final);
+  const html = jdPosterHtml_(p, 'EMPLOYEE'), pdfId = folder.createFile(Utilities.newBlob(html, 'text/html', fname + '.html').getAs('application/pdf').setName(fname + '.pdf')).getId();
+  let row;
+  if (reuse) { if (last.pdf_file_id) { try { DriveApp.getFileById(last.pdf_file_id).setTrashed(true); } catch (e) { /* gone */ } }
+    row = writeRow_('HR_Documents', last, { body: html.slice(0, 45000), status: final ? 'FINAL' : 'DRAFT', updated_at: now_(), pdf_file_id: pdfId, docx_file_id: '', package_id: pkgId, subject_email: o.issue_email || o.personal_email || '',
+      history: docHist_(last, ctx, 'REBUILT', last.status, final ? 'FINAL' : 'DRAFT', 'Built with the appointment letter') });
+  } else {
+    const id = 'DOC-' + uid_('').slice(0, 10);
+    row = { doc_id: id, root_id: last ? last.root_id : id, version: ver, library: 'EMPLOYEE', doc_type: key, title: 'Job Description – ' + o.designation, req_id: o.req_id, onb_id: o.onb_id, subject_name: o.subject_name,
+      subject_email: o.issue_email || o.personal_email || '', subject_ref: '', tpl_id: 'GOV:' + key, tpl_version: 1, body: html.slice(0, 45000), fields: JSON.stringify({ source: o.req_id ? 'requisition JD / charter' : 'charter' }), clause_versions: '{}',
+      status: final ? 'FINAL' : 'DRAFT', created_by: ctx.email, created_at: now_(), updated_at: now_(), pdf_file_id: pdfId, docx_file_id: '',
+      history: JSON.stringify([{ at: now_(), by: ctx.email, action: 'GENERATED', from: '', to: final ? 'FINAL' : 'DRAFT', note: 'Built with the appointment letter' }]),
+      effective_date: o.joining_date || '', audience: 'EMPLOYEE', package_id: pkgId, share_with_party: 'TRUE' };
+    append_('HR_Documents', row);
+    if (last) writeRow_('HR_Documents', last, { superseded_by: id });
+  }
+  return { doc_id: row.doc_id, version: ver, pdf_file_id: pdfId, name: fname + '.pdf' };
+}
+function docFileNameGov_(o, key, ver, final) { return (o.subject_name.replace(/[^\w]+/g, '_') + '_' + ({ APPOINTMENT_PACK: 'Appointment_Letter', INTERNAL_FILE: 'Internal_HR_File', JOB_DESCRIPTION: 'Job_Description' }[key] || key) + '_v' + ver + (final ? '' : '_DRAFT')).slice(0, 120); }
 function relayCaps_() {
   const url = setting_('MAIL_RELAY_URL') || props_().getProperty('MAIL_RELAY_URL') || '';
   if (!url) return { ok: false, sender: Session.getEffectiveUser().getEmail(), via: 'app account', attachments: true, note: 'No HR relay configured – mail would go from the app account, not HR' };
@@ -342,10 +375,10 @@ function govSend_(ctx, onbId, a) {
     if (pk.email_status === 'SENDING' && (Date.now() - new Date(pk.sent_at || pk.created_at).getTime()) < 120000) throw new Error('This package is being sent right now.');
     writeRow_('Doc_Packages', pk, { email_status: 'SENDING', sent_at: now_(), send_key: uid_('SK') }); finish_();
   } finally { lock.releaseLock(); }
-  const doc = J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(d => d && d.audience === 'EMPLOYEE')[0];
-  const pol = govCompanyPolicy_(), files = [DriveApp.getFileById(doc.pdf_file_id).getBlob().setName(docFileNameGov_(o, doc.doc_type, doc.version, true) + '.pdf')];
+  const pdocs = J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(d => d && d.audience === 'EMPLOYEE' && d.pdf_file_id), doc = pdocs.find(d => d.doc_type === 'APPOINTMENT_PACK') || pdocs[0];
+  const pol = govCompanyPolicy_(), files = pdocs.map(d => DriveApp.getFileById(d.pdf_file_id).getBlob().setName(docFileNameGov_(o, d.doc_type, d.version, true) + '.pdf'));
   if (pol) files.push(DriveApp.getFileById(pol.file_id).getBlob().setName('Crux_Company_Policy_v' + pol.version + '.pdf'));
-  const mail = govWelcomeMail_(o, doc, pol), to = pf.recipient;
+  const mail = govWelcomeMail_(o, doc, pol, pdocs.some(d => d.doc_type === 'JOB_DESCRIPTION')), to = pf.recipient;
   try {
     let ref = '';
     if (mode === 'RELAY') {
@@ -361,7 +394,7 @@ function govSend_(ctx, onbId, a) {
     withLock_(() => {
       const p2 = findById_('Doc_Packages', pk.pkg_id), h = J_(p2.history, []); h.push({ at: now_(), by: ctx.email, action: a.resend_reason ? 'RESENT' : 'SENT', note: (a.resend_reason || '') + ' · from ' + from });
       writeRow_('Doc_Packages', p2, { email_status: 'SENT', email_to: to, email_cc: pf.cc.join(','), email_from: from, email_ref: ref, email_error: '', sent_at: now_(), history: JSON.stringify(h) });
-      const d2 = findById_('HR_Documents', doc.doc_id); if (!d2.issued_at) writeRow_('HR_Documents', d2, { status: 'ISSUED', issued_at: now_(), issued_by: ctx.email, subject_email: to, history: docHist_(d2, ctx, 'ISSUED', d2.status, 'ISSUED', 'Emailed to ' + to + ' from ' + from) });
+      pdocs.forEach(dd => { const d2 = findById_('HR_Documents', dd.doc_id); if (!d2.issued_at) writeRow_('HR_Documents', d2, { status: 'ISSUED', issued_at: now_(), issued_by: ctx.email, subject_email: to, history: docHist_(d2, ctx, 'ISSUED', d2.status, 'ISSUED', 'Emailed to ' + to + ' from ' + from) }); });
       writeRow_('Onboarding', findById_('Onboarding', onbId), { stage_docs_issued: 'ISSUED', updated_at: now_() });
       audit_(ctx, 'PACKAGE_SENT', 'Onboarding', onbId, o.req_id, 'email', '', to, 'Package v' + pk.version + ' (' + files.length + ' attachments) from ' + from + ', ref ' + ref);
       append_('Email_Log', { email_id: uid_('E'), at: now_(), event: 'ONB_PACKAGE', req_id: o.req_id, to: to, cc: pf.cc.join(','), subject: mail.subject, status: 'SENT', error: '', message_id: ref, thread_id: '', attempts: 1, payload: JSON.stringify({ pkg: pk.pkg_id, from: from }) });
@@ -375,7 +408,7 @@ function govSend_(ctx, onbId, a) {
 }
 
 /** The welcome / details email that carries the appointment letter. */
-function govWelcomeMail_(o, doc, pol) {
+function govWelcomeMail_(o, doc, pol, withJd) {
   const legal = setting_('COMPANY_LEGAL_NAME') || 'Crux Risk Management Pvt Ltd', hr = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', sal = salut_(o), first = o.subject_name;
   const t = govTerms_(o), past = o.joining_date && o.joining_date < today_();
   const rows = [['Designation', o.designation], ['Department', o.department], ['Place of work', o.location], ['Reporting authority', o.reporting_to], ['Date of joining', longDate_(o.joining_date)],
@@ -387,9 +420,9 @@ function govWelcomeMail_(o, doc, pol) {
     ' It sets out your role, compensation, statutory benefits and the terms of your employment with ' + legal + '.';
   const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f1f3d;max-width:640px"><p>Dear ' + esc_((sal ? sal + ' ' : '') + first) + ',</p><p>' + esc_(intro) + '</p>' +
     '<table style="border-collapse:collapse;width:100%;margin:6px 0 14px">' + rows.map(r => '<tr><td style="padding:7px 10px;background:#f1f5fb;border:1px solid #dfe6f1;width:34%;color:#5b6b85">' + esc_(r[0]) + '</td><td style="padding:7px 10px;border:1px solid #dfe6f1">' + esc_(r[1]) + '</td></tr>').join('') + '</table>' +
-    '<p style="margin:0 0 4px"><b>Attached</b></p><ol style="margin:0 0 12px"><li>' + esc_(doc.title) + ' (PDF)</li>' + (pol ? '<li>Company Policy, version ' + esc_(pol.version) + ' (PDF)</li>' : '') + '</ol>' +
+    '<p style="margin:0 0 4px"><b>Attached</b></p><ol style="margin:0 0 12px"><li>' + esc_(doc.title) + ' (PDF)</li>' + (withJd ? '<li>Job Description – ' + esc_(o.designation) + ' (PDF)</li>' : '') + (pol ? '<li>Company Policy, version ' + esc_(pol.version) + ' (PDF)</li>' : '') + '</ol>' +
     '<p style="margin:0 0 4px"><b>What to do next</b></p><ol style="margin:0 0 12px">' + steps.map(s => '<li>' + esc_(s) + '</li>').join('') + '</ol><p>We look forward to working with you.</p></div>' + signatureHtml_(signer_());
-  const plain = 'Dear ' + (sal ? sal + ' ' : '') + first + ',\n\n' + intro + '\n\n' + rows.map(r => r[0] + ': ' + r[1]).join('\n') + '\n\nAttached:\n1. ' + doc.title + ' (PDF)' + (pol ? '\n2. Company Policy v' + pol.version + ' (PDF)' : '') +
+  const plain = 'Dear ' + (sal ? sal + ' ' : '') + first + ',\n\n' + intro + '\n\n' + rows.map(r => r[0] + ': ' + r[1]).join('\n') + '\n\nAttached:\n1. ' + doc.title + ' (PDF)' + (withJd ? '\n2. Job Description – ' + o.designation + ' (PDF)' : '') + (pol ? '\n' + (withJd ? 3 : 2) + '. Company Policy v' + pol.version + ' (PDF)' : '') +
     '\n\nWhat to do next:\n' + steps.map((s, i) => (i + 1) + '. ' + s).join('\n') + '\n\nWe look forward to working with you.\n\n' + signaturePlain_(signer_());
   return { subject: subject, html: html, plain: plain };
 }

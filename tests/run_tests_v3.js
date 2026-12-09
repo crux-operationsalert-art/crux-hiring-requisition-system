@@ -3,10 +3,10 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_ };';
+  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state;
@@ -92,8 +92,8 @@ ok('G5. Before decisions: send blocked; the dialog lists the decisions with thei
   pf1.decisions.find(d => d.key === 'JOINING_DATE_CONFLICT').options.length === 2 && pf1.decisions.find(d => d.key === 'COMP_BASIS_CONFLICT').options.length === 2 &&
   pf1.decisions.find(d => d.key === 'PERSONAL_EMAIL_MISSING').options[0].value === 'avp.test@cruxindia.co.in');
 const b1 = call(hr, 'gov.build', { id: B.onb_id, audience: 'EMPLOYEE' }), d1 = rows('HR_Documents').find(d => d.doc_id === b1.documents[0].doc_id);
-ok('G5b. ONE employee document: Appointment Letter with Annexures A–F on the letterhead, PDF and Word, DRAFT while open, with OSH particulars and maternity benefit (woman employee)',
-  b1.documents.length === 1 && d1.doc_type === 'APPOINTMENT_PACK' && d1.status === 'DRAFT' && !!d1.pdf_file_id && !!d1.docx_file_id && /\[PENDING/.test(d1.body) &&
+ok('G5b. Employee documents: Appointment Letter with Annexures A–F on the letterhead (PDF and Word) plus the one-page Job Description, DRAFT while open, with OSH particulars and maternity benefit (woman employee)',
+  b1.documents.length === 2 && b1.documents[1].key === 'JOB_DESCRIPTION' && d1.doc_type === 'APPOINTMENT_PACK' && d1.status === 'DRAFT' && !!d1.pdf_file_id && !!d1.docx_file_id && /\[PENDING/.test(d1.body) &&
   ['Annexure A', 'Annexure B', 'Annexure C', 'Annexure D', 'Annexure E', 'Annexure F'].every(x => d1.body.indexOf(x) >= 0) && /Category of skill/.test(d1.body) && /Maternity benefit/.test(d1.body) &&
   /U74999MH2015PTC271164/.test(d1.body) && /<img src="https:\/\/crux-operationsalert-art/.test(d1.body));
 const zipNames = (() => { const z = S.drive[rows('Doc_Packages').find(p => p.pkg_id === b1.package.pkg_id).zip_file_id]; return Buffer.from(z.bytes.map(x => x & 0xff)).toString('latin1'); })();
@@ -125,8 +125,8 @@ S.relayFail = true; const failMsg = err(hr, 'gov.send', { id: B.onb_id }); S.rel
 ok('G6c. A Gmail failure marks nothing as issued; retry is safe', /retry safely/.test(failMsg) && rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.issued_at).length === 0);
 const before = (S.relay || []).length; call(hr, 'gov.send', { id: B.onb_id });
 const sent = (S.relay || []).slice(before).find(r => r.body.attachments);
-ok('G6d. Welcome email: one email from the HR mailbox with the appointment letter PDF and the Company Policy; joining details and next steps; no internal file; issued and logged',
-  !!sent && sent.body.to === 'avp.test@cruxindia.co.in' && sent.body.attachments.length === 2 && /Appointment_Letter_v1\.pdf/.test(sent.body.attachments[0].name) && /Company_Policy/.test(sent.body.attachments[1].name) &&
+ok('G6d. Welcome email: one email from the HR mailbox with the appointment letter PDF, the Job Description and the Company Policy; joining details and next steps; no internal file; issued and logged',
+  !!sent && sent.body.to === 'avp.test@cruxindia.co.in' && sent.body.attachments.length === 3 && /Appointment_Letter_v1\.pdf/.test(sent.body.attachments[0].name) && /Job_Description_v1\.pdf/.test(sent.body.attachments[1].name) && /Company_Policy/.test(sent.body.attachments[2].name) && /Job Description/.test(sent.body.html) &&
   /Welcome to/.test(sent.body.subject) && /What to do next/.test(sent.body.html) && /Reporting authority/.test(sent.body.html) && !/Internal/.test(JSON.stringify(sent.body.attachments)) &&
   rows('HR_Documents').find(d => d.doc_id === d2.doc_id).status === 'ISSUED' && rows('Onboarding').find(o => o.onb_id === B.onb_id).stage_docs_issued === 'ISSUED');
 const onbB = call(hr, 'onb.get', { id: B.onb_id });
@@ -159,7 +159,7 @@ const am0 = (S.appMails || []).length; call(hr, 'gov.send', { id: A.onb_id, send
 const am = (S.appMails || [])[am0], pkA = rows('Doc_Packages').filter(x => x.onb_id === A.onb_id && x.audience === 'EMPLOYEE').pop();
 ok('G9b. With the HR relay not yet updated: the dialog says so truthfully; sending from the app account (named Crux India HR, replies to hr@) works when chosen, and the record shows the real sender',
   pA2.audit.score === 10 && pA3.status === 'READY' && !pA3.relay_ready && /relay/.test(blockedRelay) && !!am && am.to === 'bm.test.personal@example.com' && am.opts.replyTo === 'hr@cruxindia.co.in' &&
-  am.opts.attachments.length === 2 && /operations\.alert@cruxindia\.co\.in as "Crux India HR", replies to hr@/.test(pkA.email_from));
+  am.opts.attachments.length === 3 && /operations\.alert@cruxindia\.co\.in as "Crux India HR", replies to hr@/.test(pkA.email_from));
 const dA = rows('HR_Documents').filter(d => d.onb_id === A.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop();
 ok('G9c. TDS = No is stated in the letter; ₹10,000 authority and the branch target basis appear in Annexure B; no restrictive KRA clauses carried', /TDS\) \| No|<td>Income tax deducted at source \(TDS\)<\/td><td>No/.test(dA.body.replace(/\s+/g, ' ')) &&
   /₹10,000/.test(dA.body) && /Live Zonewise Tracker/.test(dA.body) && !/personal risk/i.test(dA.body) && /two working days/.test(dA.body));
@@ -174,13 +174,16 @@ const fixH = X.withLock_(() => { X.append_('Salary_Structures', drA); return X.g
 ok('G9e. Data fix: a PF/TDS choice left in a draft structure by the old dialog replaces the approved structure once', /1 structure/.test(fixH) && rows('Salary_Structures').find(x => x.sal_id === 'SAL-TESTH').status === 'APPROVED' &&
   rows('Salary_Structures').find(x => x.sal_id === apA.sal_id).status === 'SUPERSEDED' && /0 structure/.test(X.withLock_(() => X.govApplyPendingOptions_({ email: 'system', user: { name: 'System' } }))));
 
-if (process.env.DUMP_DOCX) { const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }
+if (process.env.DUMP_DOCX) { fresh(); ['A','B'].forEach(k => require('fs').writeFileSync('/tmp/jd/emp_' + k + '.html', X.jdPosterHtml_(X.jdPosterForOnb_(X.onbRow_((k === 'A' ? A : B).onb_id)), 'EMPLOYEE'))); const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }
 const cB = X.govScorecard_(X.onbRow_(B.onb_id)), cA = X.govScorecard_(X.onbRow_(A.onb_id)), allIn = c => c.items.reduce((n, i) => n + i.comps.length, 0) === c.kpi_count;
 console.log('SCORECARD B', cB.items.map(i => i.name + ' ' + Math.round(i.w * 10) / 10 + '% (' + i.comps.length + ')').join(' | '));
 console.log('SCORECARD A', cA.items.map(i => i.name + ' ' + Math.round(i.w * 10) / 10 + '% (' + i.comps.length + ')').join(' | '));
 ok('G9f. Scorecard: 3–7 KPIs for a senior role, each at least 10%, total 100%; every original KPI kept as a measured part (merged, never dropped)',
   cB.ok && cA.ok && cB.items.length >= 3 && cB.items.length <= 7 && cA.items.length <= 7 && allIn(cB) && allIn(cA) && cB.kpi_count === 15 && cA.kpi_count === 13 &&
   Math.abs(cB.items.reduce((s, i) => s + i.w, 0) - 100) < 0.01 && cB.items.every(i => i.w >= 10 - 0.05));
+const refJds = rows('JD_Library').filter(j => /HR (Talent Acquisition|Operations) Intern/.test(j.title) && j.is_current === 'TRUE'), jdPdf = call(hr, 'jd.poster', { jd_id: (refJds[0] || {}).jd_id });
+ok('G9g. JD Library holds the two reference JDs (approved, with their one-page content) and gives the one-page JD as a PDF', refJds.length === 2 && refJds.every(j => j.status === 'APPROVED' && /duties/.test(j.poster)) &&
+  /^JD_-_HR_.*_-_CRUX\.pdf$/.test(jdPdf.name) && jdPdf.mime === 'application/pdf' && !!jdPdf.base64);
 /* ---------- G10: statutory engine ---------- */
 const before15 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-09-01' }), after25 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-12-01' });
 call(fin, 'stat.save', { code: 'LWF', jurisdiction: 'KA', label: 'LWF KA test revision', value: { ee: 60, er: 120, per_year: 1 }, effective_from: '2027-01-01', source_title: 'Test notification', source_url: 'https://example.gov.in/test' });

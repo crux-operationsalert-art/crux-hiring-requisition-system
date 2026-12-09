@@ -55,6 +55,11 @@
     "file": "JDService.gs"
   },
   {
+    "name": "JDPoster",
+    "type": "SERVER_JS",
+    "file": "JDPoster.gs"
+  },
+  {
     "name": "RateCardService",
     "type": "SERVER_JS",
     "file": "RateCardService.gs"
@@ -98,6 +103,11 @@
     "name": "GovernanceService",
     "type": "SERVER_JS",
     "file": "GovernanceService.gs"
+  },
+  {
+    "name": "GovRollout",
+    "type": "SERVER_JS",
+    "file": "GovRollout.gs"
   },
   {
     "name": "AdminService",
