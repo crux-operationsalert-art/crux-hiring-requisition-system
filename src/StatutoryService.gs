@@ -122,6 +122,9 @@ function salaryCompute_(input, rulesRows) {
   if (input.hra_pct === undefined || input.hra_pct === '') assume.push('HRA = ' + Math.round(hraPct * 100) + '% of Basic (company choice) – Payroll to confirm');
   const gratIn = input.gratuity_in_ctc === undefined || input.gratuity_in_ctc === '' ? bool_(setting_('SAL_GRATUITY_IN_CTC', 'FALSE')) : !!input.gratuity_in_ctc;
   const pfChoice = String(input.pf_applicable || '').toUpperCase(), tdsChoice = String(input.tds_deduct || 'YES').toUpperCase();
+  // Company practice (09-Dec-2026): no EPF admin/EDLI line and no Labour Welfare Fund in the salary structure unless switched on.
+  const adminOn = input.epf_admin === undefined || input.epf_admin === '' ? bool_(setting_('SAL_EPF_ADMIN_EDLI', 'FALSE')) : !!input.epf_admin;
+  const lwfSet = input.lwf_applies === undefined || input.lwf_applies === null || input.lwf_applies === '' ? bool_(setting_('SAL_LWF', 'FALSE')) : !!input.lwf_applies;
   const pfOn = input.pf_on || 'CEILING';
   if (!input.pf_on) assume.push('Employer and employee PF are calculated on PF wages capped at the ceiling – company policy to confirm');
 
@@ -143,14 +146,14 @@ function salaryCompute_(input, rulesRows) {
     const pfApplies = pfChoice === 'YES' ? true : pfChoice === 'NO' ? pfMandatory : (pfMandatory || (input.pf_for_excluded === undefined ? true : !!input.pf_for_excluded));
     const pfBaseM = pfApplies ? (pfOn === 'ACTUAL' ? wagesM : Math.min(wagesM, ceiling)) : 0;
     const eePF = Math.round(pfBaseM * ((pfEE && pfEE.value) || 0)) * 12, erPF = Math.round(pfBaseM * ((pfER && pfER.value) || 0)) * 12;
-    const erAdm = pfApplies ? Math.round(pfBaseM * ((adm && adm.value) || 0)) * 12 + Math.round(Math.min(pfBaseM, ceiling) * ((edli && edli.value) || 0)) * 12 : 0;
+    const erAdm = pfApplies && adminOn ? Math.round(pfBaseM * ((adm && adm.value) || 0)) * 12 + Math.round(Math.min(pfBaseM, ceiling) * ((edli && edli.value) || 0)) * 12 : 0;
     // ESI (on gross wages; coverage by monthly gross ≤ ceiling)
     const esiCov = grossM <= ((esiC && esiC.value) || 0);
     const eeESI = esiCov ? Math.ceil(grossM * esiEE.value) * 12 : 0, erESI = esiCov ? Math.ceil(grossM * esiER.value) * 12 : 0;
     // PT (11 normal months + February)
     const ptA = pt ? ptMonth_(pt, grossM, input.gender, false) * 11 + ptMonth_(pt, grossM, input.gender, true) : 0;
     // LWF
-    const lwfOn = lwf && input.lwf_applies !== false;
+    const lwfOn = lwf && lwfSet;
     const lwfEE = lwfOn ? lwf.value.ee * lwf.value.per_year : 0, lwfER = lwfOn ? lwf.value.er * lwf.value.per_year : 0;
     // gratuity provision on statutory wages
     const grat = Math.round(wagesM * ((gd && gd.value) || 15) / 26);
@@ -184,12 +187,11 @@ function salaryCompute_(input, rulesRows) {
   if ((input.pf_prior_member === null || input.pf_prior_member === undefined || input.pf_prior_member === '') && b.pfAbove) warn.push('PF membership history (UAN) not yet confirmed');
   if (pfChoice === 'NO' && b.pfMandatory) warn.push('PF cannot be switched off: wages are within the ₹' + ((pfC && pfC.value) || 0).toLocaleString('en-IN') + ' ceiling or the employee was a PF member before – PF is mandatory and has been applied');
   if (tdsChoice === 'NO' && b.taxEstimate) warn.push('TDS switched off: estimated income tax of ₹' + b.taxEstimate.toLocaleString('en-IN') + ' a year is NOT deducted – the Company remains liable to deduct tax at source where tax is payable; use only with a documented reason (e.g. declarations reducing tax to nil)');
-  assume.push('CTC = gross salary + employer PF (with EPF admin/EDLI) + other employer statutory contributions; employee PF, PT and TDS are deducted from gross (company practice: both PF shares come out of CTC)');
+  assume.push('CTC = gross salary + employer PF' + (adminOn ? ' (with EPF admin/EDLI)' : '') + ' + employer ESI where applicable; employee PF, ESI, PT and TDS are deducted from gross (company practice: both PF shares come out of CTC)');
   if (!b.gratIn) assume.push('Gratuity is paid under the Code on Social Security on eligibility at separation and is not part of CTC');
   if (bonus && bonus.value && b.wagesM <= bonus.value) warn.push('Wages are within the statutory bonus eligibility limit – bonus provision may be required');
   if (mw && mw.value && b.G / 12 < mw.value) warn.push('Gross is below the minimum wage recorded for ' + st);
   if (!mw || !mw.value) warn.push('Minimum wage for ' + (st || 'the state') + ' is not loaded – check against the current notification');
-  if (input.lwf_applies === undefined || input.lwf_applies === null) warn.push('LWF coverage for this employee category to be confirmed by HR');
   if (!input.gender && st === 'MH') warn.push('Gender not recorded – Maharashtra PT slabs differ for women');
   if (b.roundingGap) warn.push('₹' + b.roundingGap + ' of the agreed ' + basis + ' is left unallocated by whole-rupee rounding – shown as a separate line so the totals reconcile');
   const comps = b.comps.map(c => ({ head: c.head, annual: c.annual, monthly: Math.round(c.annual / 12 * 100) / 100, treated_as: c.excluded ? 'Excluded from wages' : 'Wages' }));
@@ -198,10 +200,10 @@ function salaryCompute_(input, rulesRows) {
     basis: basis, agreed_amount: amt, state: st, effective_from: on,
     earnings: comps, gross_annual: b.G, gross_monthly: m(b.G),
     statutory_wages: { annual: b.wagesA, monthly: Math.round(b.wagesM * 100) / 100, excluded_heads: b.excludedAmt, fifty_pct_cap: b.capAmt, added_back: b.addBack },
-    deductions: [{ head: 'Employee PF', annual: b.eePF }, { head: 'Employee ESI', annual: b.eeESI }, { head: 'Professional Tax' + (st ? ' (' + st + ')' : ''), annual: b.ptA },
-      { head: 'Labour Welfare Fund (employee)', annual: b.lwfEE }, { head: 'Income tax / TDS (estimate, new regime)', annual: b.tax }].map(x => Object.assign(x, { monthly: m(x.annual) })),
-    employer: [{ head: 'Employer PF', annual: b.erPF }, { head: 'EPF admin + EDLI', annual: b.erAdm }, { head: 'Employer ESI', annual: b.erESI },
-      { head: 'Labour Welfare Fund (employer)', annual: b.lwfER }].concat(b.gratIn ? [{ head: 'Gratuity provision', annual: b.grat }] : [])
+    deductions: [{ head: 'Employee PF', annual: b.eePF }, { head: 'Employee ESI', annual: b.eeESI }, { head: 'Professional Tax' + (st ? ' (' + st + ')' : ''), annual: b.ptA }]
+      .concat(b.lwfEE ? [{ head: 'Labour Welfare Fund (employee)', annual: b.lwfEE }] : []).concat([{ head: 'Income tax / TDS (estimate, new regime)', annual: b.tax }]).map(x => Object.assign(x, { monthly: m(x.annual) })),
+    employer: [{ head: 'Employer PF', annual: b.erPF }].concat(adminOn ? [{ head: 'EPF admin + EDLI', annual: b.erAdm }] : []).concat([{ head: 'Employer ESI', annual: b.erESI }])
+      .concat(b.lwfER ? [{ head: 'Labour Welfare Fund (employer)', annual: b.lwfER }] : []).concat(b.gratIn ? [{ head: 'Gratuity provision', annual: b.grat }] : [])
       .concat(basis === 'CTC' && b.roundingGap ? [{ head: 'Rounding (unallocated, within CTC)', annual: b.roundingGap }] : []).map(x => Object.assign(x, { monthly: m(x.annual) })),
     options: { pf_applicable: b.pfApplies ? 'YES' : 'NO', tds_deduct: tdsChoice, gratuity_in_ctc: b.gratIn }, tax_estimate: b.taxEstimate, gratuity_outside_ctc: b.gratIn ? 0 : b.grat,
     pf: { applies: b.pfApplies, base_monthly: Math.round(b.pfBaseM), above_ceiling: b.pfAbove, ceiling: pfC ? pfC.value : null },

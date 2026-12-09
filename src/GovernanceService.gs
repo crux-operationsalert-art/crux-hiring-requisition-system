@@ -449,6 +449,24 @@ var GOV_OPEN_POINT_RESOLUTIONS_ = {
   AVP_APPROVAL_MATRIX: 'External publication and brand use need MD approval; spending and commitments only within the DoA (charter section 22).',
   EA_TIME_SPLIT: 'The time split is proposed in the assignment record and validated by the Managing Director; it is not a contractual term.'
 };
+/** Recalculate every not-yet-approved salary structure of MD-directed records with the current engine (new versions; history kept). */
+function govRecalcSalaries_(ctx) {
+  const hr = hrCtx_(ctx), out = [];
+  readAll_('Onboarding').filter(o => o.hiring_source === 'MD_DIRECT' && o.status !== 'CANCELLED').forEach(o => {
+    const all = readAll_('Salary_Structures').filter(s => s.onb_id === o.onb_id).sort((a, b) => num_(b.version) - num_(a.version));
+    if (all.some(s => s.status === 'APPROVED')) { out.push(o.subject_name + ': approved structure kept'); return; }
+    const latestByBasis = {}; all.forEach(s => { if (!latestByBasis[s.basis]) latestByBasis[s.basis] = s; });
+    const opts = [];
+    Object.keys(latestByBasis).reverse().forEach(b => { const s = latestByBasis[b], inp = J_(s.inputs, {}); delete inp.lwf_applies; delete inp.epf_admin;
+      const v = salSave_(hr, { onb_id: o.onb_id, input: inp }), r = salaryCompute_(inp);
+      opts.push(b === 'GROSS' ? 'Annual gross ₹' + Number(inp.amount).toLocaleString('en-IN') + ' → CTC ' + money_(r.reconciliation.ctc_annual) + ' (employer PF added; company CTC model)' : 'CTC ₹' + Number(inp.amount).toLocaleString('en-IN') + ' → annual gross ' + money_(r.gross_annual)); });
+    const disc = govDisc_(o); let ch = false;
+    disc.forEach(d => { if (d.key === 'COMP_BASIS_CONFLICT' && !d.resolved && opts.length) { d.options = opts; ch = true; } });
+    if (ch) writeRow_('Onboarding', findById_('Onboarding', o.onb_id), { discrepancies: JSON.stringify(disc) });
+    out.push(o.subject_name + ': ' + Object.keys(latestByBasis).length + ' structure(s) recalculated');
+  });
+  return out.join('; ');
+}
 function govInstructionCtx_(ctx) { const c = hrCtx_(ctx); c.roles = ['HR', 'ADMIN']; return c; }
 function govFirstCasesData_() {
   const id = setting_('GOV_CASES_FILE_ID') || GOV_CASES_FILE_ID;

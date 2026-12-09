@@ -30,7 +30,7 @@ const rows = t => { fresh(); return X.readAll_(t); };
 const set = (adm, k, v) => call(adm, 'admin.settingSave', { key: k, value: v });
 
 // ---------- setup ----------
-S.props.GIS_CLIENT_ID = CID; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e';
+S.props.GIS_CLIENT_ID = CID; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f';
 const log = X.setup();
 ok('setup() creates folders, spreadsheet, 27 tabs (14 + 6 v2.0 + 7 governance v3)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 27, Object.keys(Object.values(S.ss)[0].sheets).join(','));
 ok('setup() seeds confirmed HR mailbox hr@cruxindia.co.in and Finance BA notices on', X.settings_().HR_EMAIL === 'hr@cruxindia.co.in' && X.settings_().FINANCE_NOTIFY_BA_INFO === 'TRUE');

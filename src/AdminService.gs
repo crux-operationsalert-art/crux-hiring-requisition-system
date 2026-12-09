@@ -1,7 +1,7 @@
 /**
  * AdminService.gs — settings, users & roles, master data, approval routing, undertaking templates, audit.
  */
-const BOOL_KEYS_ = ['HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE', 'EMAIL_ALWAYS_REQUESTER', 'AI_ENABLED', 'TAT_EXCLUDE_SUNDAY'];
+const BOOL_KEYS_ = ['SAL_EPF_ADMIN_EDLI', 'SAL_LWF', 'SAL_GRATUITY_IN_CTC', 'HR_EMAIL_CONFIRMED', 'EMAIL_ENABLED', 'STAFF_REQUIRE_HD', 'FINANCE_NOTIFY_BA_INFO', 'REQUIRE_SIGNUP_APPROVAL', 'MAINTENANCE', 'EMAIL_ALWAYS_REQUESTER', 'AI_ENABLED', 'TAT_EXCLUDE_SUNDAY'];
 const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_APPROVER', 'EMAIL_GLOBAL_CC', 'EMAIL_FROM_ALIAS', 'DOC_APPROVERS'];
 const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'AI_RETRIES', 'DOC_AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
   'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT', 'WORK_START', 'WORK_END', 'BA_FEE_PCT'];
@@ -360,7 +360,9 @@ const DATA_FIXES_ = [
     return 'reminders queued for every requisition with a pending action';
   } },
   { id: '2026-12-09-e', note: 'HR governance v3: statutory rules master, Position Charter Library drafts, the first two MD-directed direct requirements (from the private seed file), Company Policy, CIN and the approvals instructed on 09-Dec-2026',
-    run: ctx => govFirstCases_(ctx) }
+    run: ctx => govFirstCases_(ctx) },
+  { id: '2026-12-09-f', note: 'Salary structures simplified to company practice (no EPF admin/EDLI, no Labour Welfare Fund): draft structures recalculated as new versions',
+    run: ctx => govRecalcSalaries_(ctx) }
 ];
 var DATA_FIX_AFTER_ = [];
 /** Set the Head of a department (all zones row), keeping its back-up approver. Call inside the lock. Returns true if it changed. */

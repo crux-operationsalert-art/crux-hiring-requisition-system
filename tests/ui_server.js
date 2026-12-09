@@ -18,7 +18,7 @@ function login(key, email, name) {
 if (process.argv.indexOf('--gov') > 0) { const put = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
   put('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'cases.json', Array.from(fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.json'))), 'application/json');
   put('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'policy.pdf', Array.from(Buffer.from('%PDF policy')), 'application/pdf'); }
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c' + (process.argv.indexOf('--gov') > 0 ? '' : ',2026-12-09-e'); X.setup();
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c' + (process.argv.indexOf('--gov') > 0 ? '' : ',2026-12-09-e,2026-12-09-f'); X.setup();
 login('admin', 'operations.alert@cruxindia.co.in', 'Ops Admin');
 const A = T.admin, set = (k, v) => call(A, 'admin.settingSave', { key: k, value: v });
 set('HR_EMAIL', 'hr@cruxindia.co.in'); if (process.argv.indexOf('--gov') > 0) { set('MAIL_RELAY_URL', 'https://script.google.com/macros/s/mail-relay/exec'); set('DOC_SIGNATORY_NAME', 'Test Signatory'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR (test)'); } set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');

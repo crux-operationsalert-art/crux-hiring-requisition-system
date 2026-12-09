@@ -75,7 +75,7 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('- **Gratuity:** payable under the Code on Social Security, 2020 on eligibility at separation' + (r && r.options && r.options.gratuity_in_ctc ? ' (provision included in CTC)' : ' (not part of CTC)') + '.');
   L.push('- **Bonus:** under the Code on Wages, 2019 where you are eligible.');
   if (F) L.push('- **Maternity benefit:** you are entitled to maternity benefit under Chapter VI of the Code on Social Security, 2020, including paid maternity leave as provided there.');
-  L.push('- **Professional Tax and Labour Welfare Fund:** deducted as applicable in ' + ({ KA: 'Karnataka', MH: 'Maharashtra' }[o.work_state] || 'the State of work') + '.');
+  L.push('- **Professional Tax:** deducted as applicable in ' + ({ KA: 'Karnataka', MH: 'Maharashtra' }[o.work_state] || 'the State of work') + '.');
   L.push('- **Income tax (TDS):** ' + (tdsOn ? 'deducted monthly on the basis of your declarations and the regime you choose.' : 'not deducted at present on the basis of your declarations; you must inform HR immediately if your tax position changes.'), '');
   L.push('## 6. Working hours, weekly off and attendance');
   L.push((t.hours || 'Monday to Saturday, 10:00 AM to 7:00 PM') + ', with a lunch break, as set out in the Company Policy (Office Working Hours & Lunch Break). Weekly off: ' + (t.weekly_off || 'Sunday') + '. Attendance is recorded as per Company process; any deviation from working hours must be approved by your reporting authority.', '');
@@ -133,7 +133,7 @@ function govAppointmentMarkup_(o, final, ver) {
     L.push('| **Estimated take-home (A − C)** | **' + money_(r.reconciliation.take_home_monthly) + '** | **' + money_(r.reconciliation.take_home_annual) + '** |', '');
     L.push('| Option | Selected |', '|---|---|', '| Provident Fund applicable | ' + (pfOn ? 'Yes' : 'No') + ' |', '| Income tax deducted at source (TDS) | ' + (tdsOn ? 'Yes' : 'No') + ' |',
       '| Gratuity provision within CTC | ' + (r.options && r.options.gratuity_in_ctc ? 'Yes' : 'No – paid on eligibility under law') + ' |', '');
-    L.push('Notes: (1) CTC = gross salary + employer PF (with EPF administration/EDLI) and other employer statutory contributions; your PF, Professional Tax and income tax are deducted from gross salary. (2) Monthly deductions are averages; Professional Tax is higher in February where the State provides; Labour Welfare Fund is deducted in the months notified by the State. (3) Income tax is an estimate under the new regime; actual TDS depends on your declarations. (4) Wages for statutory purposes are computed as defined in the Code on Wages, 2019.');
+    L.push('Notes: (1) CTC = gross salary + employer PF contribution (and employer ESI where applicable); your PF, Professional Tax and income tax are deducted from gross salary – both PF shares form part of CTC. (2) Monthly deductions are averages; Professional Tax is higher in February where the State provides. (3) Income tax is an estimate under the new regime; actual TDS depends on your declarations. (4) Wages for statutory purposes are computed as defined in the Code on Wages, 2019.');
   }
   L.push('[[ACK:EMPLOYEE]]');
 

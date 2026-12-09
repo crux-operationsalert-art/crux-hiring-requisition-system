@@ -33,7 +33,7 @@ const FIX = fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.jso
 const putFile = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
 putFile('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'crux_gov_first_cases.json', Array.from(Buffer.from(FIX)), 'application/json');
 putFile('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'Crux_Company_Policy_June_2026.pdf', Array.from(Buffer.from('%PDF-1.4 company policy')), 'application/pdf');
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e';
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f';
 X.setup(); S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c'; // production: already set up; the fix runs on the first signed-in call
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -54,13 +54,13 @@ ok('G1. Both cases created once from the private seed file as MD-directed requir
   /run on the sign-in of (Ops Admin|operations\.alert@cruxindia\.co\.in)\) <operations.alert@cruxindia.co.in>/.test(rows('Activity_Log').find(l => l.action === 'MD_DIRECT_OVERRIDE').details));
 X.api(admin, 'me.get', {});
 ok('G1b. The one-time setup runs once – no duplicate records', rows('Onboarding').filter(o => o.subject_name === 'Test Avp Lead').length === 1);
-const sA = rows('Salary_Structures').filter(s => s.onb_id === A.onb_id), rA = JSON.parse(sA[0].result);
+const sA = rows('Salary_Structures').filter(s => s.onb_id === A.onb_id).sort((a, b) => num(b.version) - num(a.version)), rA = JSON.parse(sA[0].result);
 ok('G2. Branch Manager: joining date confirmed; Karnataka rules; ₹6,12,000 CTC reconciles to the rupee; PF on the ₹25,000 ceiling; company CTC model (gratuity outside CTC); draft only',
-  A.joining_date === '2026-12-05' && A.work_state === 'KA' && sA.length === 1 && sA[0].status === 'DRAFT' && rA.reconciliation.ctc_annual === 612000 && rA.reconciliation.check_ctc && rA.reconciliation.check_net &&
+  A.joining_date === '2026-12-05' && A.work_state === 'KA' && sA.length === 2 && sA.every(s => s.status === 'DRAFT') && rA.reconciliation.ctc_annual === 612000 && rA.reconciliation.check_ctc && rA.reconciliation.check_net &&
   rA.pf.base_monthly === 25000 && !rA.employer.some(e => /Gratuity/.test(e.head)) && rA.gratuity_outside_ctc > 0);
 const dB = JSON.parse(B.discrepancies), sB = rows('Salary_Structures').filter(s => s.onb_id === B.onb_id).map(s => JSON.parse(s.result));
 ok('G3. AVP case: joining-date conflict with evidence; gross-vs-CTC conflict with both scenarios; recipient missing; EA added without changing the designation',
-  B.joining_date_status === 'CONFLICT' && JSON.parse(B.joining_date_evidence).map(x => x.date).join() === '2026-11-11,2026-11-12' && B.comp_status === 'CONFLICT' && sB.length === 2 &&
+  B.joining_date_status === 'CONFLICT' && JSON.parse(B.joining_date_evidence).map(x => x.date).join() === '2026-11-11,2026-11-12' && B.comp_status === 'CONFLICT' && sB.length === 4 && ['GROSS', 'CTC'].every(b => sB.some(r => r.basis === b)) && JSON.parse(B.discrepancies).find(d => d.key === 'COMP_BASIS_CONFLICT').options.some(o => /employer PF added/.test(o)) &&
   ['JOINING_DATE_CONFLICT', 'COMP_BASIS_CONFLICT', 'PERSONAL_EMAIL_MISSING'].every(k => dB.some(d => d.key === k && d.blocking && !d.resolved)) &&
   rows('Role_Assignments').filter(a => a.onb_id === B.onb_id).map(a => a.asg_type).sort().join() === 'ADDITIONAL,PRIMARY');
 ok('G3b. Nothing invented: no reporting authority for the BM, no personal email for the AVP; branch-role question left open for HR', A.reporting_to === '' && B.personal_email === '' &&
@@ -78,7 +78,7 @@ ok('G4c. Company identity and Company Policy set: CIN on the letterhead; policy 
   rows('Policy_Library').some(p => p.status === 'APPROVED' && p.version === 'June 2026' && /Grievance/.test(p.covers)));
 const tplOk = rows('Doc_Templates').filter(t => t.status === 'APPROVED').length, clOk = rows('Doc_Clauses').filter(c => c.status === 'APPROVED').length;
 ok('G4d. Pending Document Centre templates and clauses audited; those passing every check approved and recorded', tplOk > 0 && clOk > 0 && rows('Activity_Log').filter(l => l.action === 'LIBRARY_AUDIT_APPROVED').length === tplOk + clOk &&
-  /templates/.test(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').pop().details));
+  rows('Activity_Log').some(l => l.action === 'DATA_FIX' && /templates/.test(l.details)) && rows('Activity_Log').some(l => l.action === 'DATA_FIX' && /recalculated/.test(l.details)));
 const bmV2 = call(hr, 'charter.save', { id: bmC.charter_id, sections: [{ no: '16', body: 'Approved branch budget; MIS access; HR and Finance support; travel within the zone.' }], note: 'test' });
 ok('G4e. Charter gates still apply: editing creates v2; approval needs an effective date; HR alone cannot approve', bmV2.version === 2 && /effective date/.test(err(admin, 'charter.approve', { id: bmV2.charter_id })) &&
   /Only Admin or a document approver/.test(err(hr, 'charter.approve', { id: bmV2.charter_id, effective_date: '2026-12-10' })));
@@ -161,6 +161,8 @@ ok('G10b. Take-home basis solves back to gross; ESI applies only up to ₹21,000
 const low = X.salaryCompute_({ basis: 'GROSS', amount: 240000, state: 'KA', effective_from: '2026-12-05', pf_applicable: 'NO' }), hiT = X.salaryCompute_({ basis: 'GROSS', amount: 2000000, state: 'KA', effective_from: '2026-12-05', tds_deduct: 'NO' });
 ok('G10c. PF = No is refused where PF is mandatory (wages within the ceiling); TDS = No removes the deduction but warns about the liability', low.pf.applies === true && low.warnings.some(w => /cannot be switched off/.test(w)) &&
   hiT.deductions.find(d => /TDS/.test(d.head)).annual === 0 && hiT.tax_estimate > 0 && hiT.warnings.some(w => /TDS switched off/.test(w)));
+const simple = X.salaryCompute_({ basis: 'CTC', amount: 612000, state: 'KA', effective_from: '2026-12-05', pf_applicable: 'YES', tds_deduct: 'YES' });
+ok('G10g. Company practice: no EPF admin/EDLI and no Labour Welfare Fund lines; CTC = gross + employer PF (+ rounding) exactly', !simple.employer.some(e => /admin|Welfare/.test(e.head)) && !simple.deductions.some(e => /Welfare/.test(e.head)) && simple.reconciliation.ctc_annual === 612000 && simple.gross_annual + simple.employer.reduce((a, e) => a + e.annual, 0) === 612000 && simple.employer.every(e => /Employer PF|Employer ESI|Rounding/.test(e.head)));
 ok('G10d. EPFO admin and EDLI rates verified with the official source', rows('Statutory_Rules').filter(r => ['PF_ADMIN_RATE', 'EDLI_RATE'].indexOf(r.code) >= 0).every(r => r.status === 'VERIFIED' && /epfindia/.test(r.source_url)));
 S.aiFailSeq = [429, 503]; const aiBefore = (S.aiCalls || []).length; const aiRes = err(hr, 'asg.analyse', { id: B.onb_id }); const aiN = (S.aiCalls || []).length - aiBefore;
 S.aiFailSeq = [429, 429, 429]; const aiErr = err(hr, 'asg.analyse', { id: B.onb_id }); S.aiFailSeq = [];

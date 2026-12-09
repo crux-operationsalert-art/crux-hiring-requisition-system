@@ -228,6 +228,8 @@ var DEFAULT_SETTINGS = [
   ['STAT_ESIC_PCT', '3.25', 'Employer ESIC %'],
   ['STAT_ESIC_LIMIT', '21000', 'ESIC applicable up to this gross'],
   ['STAT_GRATUITY_PCT', '4.81', 'Gratuity provision % of basic'],
+  ['SAL_EPF_ADMIN_EDLI', 'FALSE', 'TRUE = show EPF administration charges and EDLI as an employer cost inside CTC. Company practice: not shown'],
+  ['SAL_LWF', 'FALSE', 'TRUE = apply Labour Welfare Fund (employee and employer) in salary structures. Company practice: not applied'],
   ['SAL_GRATUITY_IN_CTC', 'FALSE', 'TRUE = gratuity provision is included in CTC. Company practice: CTC = gross + employer PF; gratuity is paid on eligibility outside CTC'],
   ['ONB_ISSUE_CC', '', 'Who is copied when onboarding documents are emailed to a new employee (comma-separated). Blank = the HR mailbox'],
   ['ONB_ISSUE_CC_REPORTING', 'TRUE', 'TRUE = also copy the employee\'s reporting authority when onboarding documents are emailed'],
