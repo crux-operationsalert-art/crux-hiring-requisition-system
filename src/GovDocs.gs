@@ -258,7 +258,7 @@ function govAudit_(o) {
     ['Statutory benefits and deductions declared with explicit PF and TDS choices', !!r && !!(r.options && r.options.pf_applicable && r.options.tds_deduct) && !!str_(inp.pf_applicable) && !!str_(inp.tds_deduct), 'PF/TDS choice not recorded'],
     ['Legal protections and policies: Company Policy approved and enclosed; confidentiality, DPDP, IP, conflict of interest, precedence, governing law; no post-employment non-compete', !!pol, pol ? '' : 'Company Policy not in the Policy Library'],
     ['No unresolved placeholders and no blocking open issues', !open.length, open.map(d => d.key).join(', ')]
-  ].map(c => ({ label: c[0], ok: !!c[1], note: c[1] ? '' : c[2] || 'not met' }));
+  ].map((c, i) => ({ key: ['IDENTITY', 'DATES', 'PARTICULARS', 'OSH', 'COMP', 'TERMS', 'ROLE', 'PFTDS', 'POLICY', 'OPEN'][i], label: c[0], ok: !!c[1], note: c[1] ? '' : c[2] || 'not met' }));
   return { score: C.filter(c => c.ok).length, max: 10, checks: C, warnings: !setting_('COMPANY_EST_REG') ? ['Establishment registration number (Shram Suvidha / Shops & Establishments) not set – add COMPANY_EST_REG in Settings'] : [] };
 }
 

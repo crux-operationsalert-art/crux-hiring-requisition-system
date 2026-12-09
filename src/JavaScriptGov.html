@@ -2,7 +2,22 @@
 'use strict';
 /* ================= v3 HR Governance: MD-directed hires, employee governance record, Position Charter Library, salary engine, statutory rules, packages ================= */
 const GSTAGE = { DONE: 'ok', PARTIAL: 'warn', PENDING: '' };
-const gStage = s => h('span', { class: 'badge ' + (GSTAGE[s.status] || ''), title: s.note || '' }, (s.status === 'DONE' ? '✓ ' : s.status === 'PARTIAL' ? '◐ ' : '○ ') + s.label + (s.note ? ' · ' + s.note : ''));
+const gStage = (s, onGo) => h('span', { class: 'badge ' + (GSTAGE[s.status] || '') + (onGo ? ' gov-link' : ''), title: onGo ? (s.status === 'DONE' ? 'Open' : 'Click to go where this is done') : (s.note || ''), role: onGo ? 'button' : null,
+  onclick: onGo ? (e => { e.stopPropagation(); onGo('STAGE_' + s.key); }) : null }, (s.status === 'DONE' ? '✓ ' : s.status === 'PARTIAL' ? '◐ ' : '○ ') + s.label + (s.note ? ' · ' + s.note : '') + (onGo && s.status !== 'DONE' ? ' →' : ''));
+/** Where each pending item is handled: scroll to the section (highlighted) or open the dialog that resolves it. */
+function govJump(o, target, refresh) {
+  const sec = id => { const el = document.getElementById(id); if (!el) return; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); };
+  const send = () => { const b = document.getElementById('gov-send-btn'); if (b) b.click(); };
+  const map = {
+    STAGE_RECRUITMENT: () => sec('gov-sec-recruit'), STAGE_DOCS_ISSUED: send, STAGE_ACCEPTED: () => sec('gov-sec-register'),
+    STAGE_ONBOARDING: () => go('onbDetail', { id: o.onb_id }), STAGE_RECORDS: () => govResolveDlg(o, 'RECORDS_DONE', 'Mark statutory & HR records complete', { text: 'Confirm that PF/ESI registration, UAN, employee code, bank details and the HR master record are complete.' }, refresh),
+    IDENTITY: () => go('admin', { tab: 'settings' }), DATES: () => o.joining_date_status === 'CONFIRMED' ? sec('gov-sec-record') : send(),
+    PARTICULARS: () => !o.reporting_to ? govResolveDlg(o, 'REPORTING_TO', 'Reporting authority', null, refresh) : !(o.issue_email || o.personal_email || o.official_email) ? send() : sec('gov-sec-record'),
+    OSH: () => sec('gov-sec-salary'), COMP: send, PFTDS: send, TERMS: () => govResolveDlg(o, 'TERMS', 'Confirm terms', null, refresh), ROLE: () => sec('gov-sec-roles'),
+    POLICY: () => go('gov', { tab: 'policies' }), OPEN: () => sec('gov-sec-open')
+  };
+  (map[target] || (() => sec('gov-sec-docs')))();
+}
 const govTabs = (cur) => h('div', { class: 'tabs' }, [['home', 'Dashboard'], ['emps', 'Employees'], ['charters', 'Position Charter Library'], ['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['policies', 'Policy library'], ['md', 'New MD-directed hire']]
   .map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => go('gov', { tab: t[0] }) }, t[1])));
 const money = n => '₹ ' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -28,14 +43,15 @@ function govEmpTable(list) {
   return table([{ l: 'Employee', f: e => [h('b', {}, e.name), h('div', { class: 'small muted' }, e.designation + ' · ' + e.location)] },
     { l: 'Source', f: e => e.hiring_source === 'MD_DIRECT' ? h('span', { class: 'badge warn' }, 'MD-directed') : 'Requisition' },
     { l: 'Joining', f: e => e.joining_date ? fmtD(e.joining_date) : h('span', { class: 'badge bad' }, 'To confirm') },
-    { l: 'Open issues', f: e => e.blocking ? h('span', { class: 'badge bad' }, e.blocking + ' blocking') : e.open_issues ? h('span', { class: 'badge warn' }, e.open_issues) : h('span', { class: 'badge ok' }, 'None') },
-    { l: 'Stages', f: e => h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap' }, e.stages.map(gStage)) }], list, e => go('govemp', { id: e.onb_id }), 'No employee records yet.');
+    { l: 'Open issues', f: e => e.blocking ? h('span', { class: 'badge bad gov-link', role: 'button', title: 'Click to see them', onclick: ev => { ev.stopPropagation(); go('govemp', { id: e.onb_id, jump: 'OPEN' }); } }, e.blocking + ' blocking →') : e.open_issues ? h('span', { class: 'badge warn' }, e.open_issues) : h('span', { class: 'badge ok' }, 'None') },
+    { l: 'Stages', f: e => h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap' }, e.stages.map(st => gStage(st, k => go('govemp', { id: e.onb_id, jump: k })))) }], list, e => go('govemp', { id: e.onb_id }), 'No employee records yet.');
 }
 async function govEmps() { return govEmpTable(await readCall('gov.employees')); }
 
 /* ---------- Employee governance profile ---------- */
 VIEWS.govemp = async p => {
   const d = await readCall('gov.employee', { id: p.id }), o = d.record, rd = d.readiness;
+  if (p.jump) { const j = p.jump; delete p.jump; setTimeout(() => govJump(o, j, () => go('govemp', { id: p.id }, true)), 350); }
   const refresh = () => go('govemp', { id: p.id }, true);
   const open = o.discrepancies.filter(x => !x.resolved), done = o.discrepancies.filter(x => x.resolved);
   const ov = d.requisition && d.requisition.override;
@@ -45,38 +61,39 @@ VIEWS.govemp = async p => {
     h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('gov', { tab: 'emps' }) }, '← Employees'), h('h1', { class: 'grow' }, o.subject_name),
       o.hiring_source === 'MD_DIRECT' ? h('span', { class: 'badge warn' }, 'MD-directed direct requirement') : null),
     h('div', { class: 'muted' }, o.designation + ' · ' + o.department + ' · ' + o.location + ' · ' + o.onb_id + (o.req_id ? ' · ' + o.req_id : '')),
-    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:10px 0' }, d.stages.map(gStage)),
-    open.length ? h('div', { class: 'card', style: 'border-left:4px solid #c0392b' }, h('h2', {}, 'Open issues (' + open.length + ')'),
+    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:10px 0' }, d.stages.map(st => gStage(st, k => govJump(o, k.replace(/^STAGE_/, 'STAGE_'), refresh)))),
+    open.length ? h('div', { class: 'card', id: 'gov-sec-open', style: 'border-left:4px solid #c0392b' }, h('h2', {}, 'Open issues (' + open.length + ')'),
       h('div', { class: 'small muted' }, 'Blocking items keep documents in DRAFT and stop the email. Every resolution needs evidence and is audited.'),
       open.map(x => h('div', { style: 'padding:8px 0;border-bottom:1px solid #eee' }, h('div', {}, h('span', { class: 'badge ' + (x.blocking ? 'bad' : 'warn') }, x.blocking ? 'Blocking' : 'Note'), ' ', h('b', {}, x.key)),
         h('div', { style: 'margin:4px 0' }, x.text), (x.evidence || []).length ? h('ul', { class: 'small' }, x.evidence.map(e => h('li', {}, e))) : null,
         (x.options || []).length ? h('ul', { class: 'small' }, x.options.map(e => h('li', {}, typeof e === 'string' ? e : JSON.stringify(e)))) : null,
-        govResolveFor(o, x, resolveBtn)))) : h('div', { class: 'alert info' }, 'No open issues.'),
+        govResolveFor(o, x, resolveBtn)))) : h('div', { class: 'alert info', id: 'gov-sec-open' }, 'No open issues.'),
     h('div', { class: 'grid2' },
-      h('div', { class: 'card' }, h('h2', {}, 'Employment record'), kvTable([['Effective joining date', o.joining_date ? fmtD(o.joining_date) + ' (' + o.joining_date_status + ')' : 'Not confirmed – ' + (o.joining_date_evidence || []).map(x => fmtD(x.date)).join(' vs ')],
+      h('div', { class: 'card', id: 'gov-sec-record' }, h('h2', {}, 'Employment record'), kvTable([['Effective joining date', o.joining_date ? fmtD(o.joining_date) + ' (' + o.joining_date_status + ')' : 'Not confirmed – ' + (o.joining_date_evidence || []).map(x => fmtD(x.date)).join(' vs ')],
         ['Compensation', o.comp_basis === 'CONFLICT' ? 'Basis to confirm: ₹' + Number(o.comp_amount).toLocaleString('en-IN') + ' gross or CTC?' : (o.comp_basis + ' ' + inr(o.comp_amount) + ' · ' + o.comp_status)],
         ['Reporting authority', o.reporting_to], ['Personal email (documents go here)', o.personal_email], ['Official email', o.official_email], ['Work state (statutory rules)', o.work_state], ['Gender (PT slab)', o.gender],
         ['PF member before (UAN)', o.pf_prior_member], ['Employee code', o.employee_code], ['Terms', o.terms && o.terms.confirmed_by ? 'Confirmed – ' + o.terms.confirmed_by : 'Proposed – HR to confirm']]),
         h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:8px' }, resolveBtn('JOINING_DATE', 'Set joining date'), resolveBtn('COMP_BASIS', 'Confirm comp basis'), resolveBtn('PERSONAL_EMAIL', 'Personal email'),
           resolveBtn('REPORTING_TO', 'Reporting authority'), resolveBtn('GENDER', 'Gender'), resolveBtn('PF_PRIOR', 'PF history'), resolveBtn('TERMS', 'Confirm terms'), resolveBtn('RECORDS_DONE', 'Mark statutory/HR records complete'))),
-      h('div', { class: 'card' }, h('h2', {}, 'Recruitment'), ov ? kvTable([['Requesting authority', ov.requesting_authority], ['Initiated in system by', ov.initiated_by], ['Recorded at', fmtDT(ov.initiated_at)],
+      h('div', { class: 'card', id: 'gov-sec-recruit' }, h('h2', {}, 'Recruitment'), ov ? kvTable([['Requesting authority', ov.requesting_authority], ['Initiated in system by', ov.initiated_by], ['Recorded at', fmtDT(ov.initiated_at)],
         ['Reason', ov.reason], ['Instruction reference', ov.instruction_ref]]) : h('div', { class: 'muted' }, 'Normal requisition.'),
         table([{ l: 'Stage', k: 'stage' }, { l: 'Decision', f: a => badge(a.decision) }, { l: 'Note', f: a => h('span', { class: 'small' }, a.comments) }], d.approvals, null, 'No approval rows.'),
         d.requisition ? h('div', { class: 'small muted', style: 'margin-top:6px' }, d.requisition.closure_outcome) : null)),
-    h('div', { class: 'card' }, h('h2', {}, 'Roles and responsibilities'), h('div', { class: 'small muted' }, 'One primary designation from the standard charter. Additional responsibilities are schedules – they never create a second designation.'),
+    h('div', { class: 'card', id: 'gov-sec-roles' }, h('h2', {}, 'Roles and responsibilities'), h('div', { class: 'small muted' }, 'One primary designation from the standard charter. Additional responsibilities are schedules – they never create a second designation.'),
       table([{ l: 'Type', f: a => h('span', { class: 'badge ' + (a.asg_type === 'PRIMARY' ? 'ok' : 'warn') }, a.asg_type) }, { l: 'Title', k: 'title' }, { l: 'Reports to', k: 'reports_to' },
         { l: 'Charter', f: a => a.charter_id ? h('a', { onclick: () => go('govcharter', { id: a.charter_id }) }, a.charter_id + ' v' + a.charter_version) : h('span', { class: 'badge bad' }, 'None') },
         { l: 'Time share', f: a => a.time_share && a.time_share.proposal ? h('span', { class: 'small' }, a.time_share.proposal + (a.time_share_status ? ' (' + a.time_share_status + ')' : '')) : '' },
         { l: 'Status', f: a => [badge(a.status), a.approved_by ? h('div', { class: 'small muted' }, a.approved_by) : null] },
         { l: '', f: a => a.status !== 'APPROVED' ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); govAsgApprove(a, refresh); } }, 'Record validation') : '' }], d.assignments),
       d.assignments.length > 1 ? h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => act(e.target, async () => govAiAnalysis(await call('asg.analyse', { id: o.onb_id }))) }, 'AI: analyse overlaps and propose time split (MD validates)') : null),
-    h('div', { class: 'card' }, h('h2', {}, 'Salary structure'), govSalVersions(d.salary_versions, refresh)),
-    h('div', { class: 'card' }, h('h2', {}, 'Appointment letter and issue'),
+    h('div', { class: 'card', id: 'gov-sec-salary' }, h('h2', {}, 'Salary structure'), govSalVersions(d.salary_versions, refresh)),
+    h('div', { class: 'card', id: 'gov-sec-docs' }, h('h2', {}, 'Appointment letter and issue'),
       h('div', { class: 'row', style: 'gap:8px;align-items:center;margin-bottom:8px' }, h('span', { class: 'badge ' + (rd.audit.score === 10 ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, 'Document audit ' + rd.audit.score + '/10'),
         h('span', { class: 'small muted' }, rd.audit.score === 10 ? 'Ready to be issued as FINAL.' : 'Generates as DRAFT until every check passes.')),
-      h('details', {}, h('summary', {}, 'The 10 checks'), h('ol', { class: 'small' }, rd.audit.checks.map(c => h('li', { style: 'color:' + (c.ok ? '#0a7a3b' : '#b3261e') }, (c.ok ? '✓ ' : '✗ ') + c.label + (c.note ? ' – ' + c.note : ''))))),
+      h('details', { open: rd.audit.score < 10 || null }, h('summary', {}, 'The 10 checks' + (rd.audit.score < 10 ? ' – click a red one to fix it' : '')), h('ol', { class: 'small' }, rd.audit.checks.map(c => h('li', { style: 'color:' + (c.ok ? '#0a7a3b' : '#b3261e'),
+        class: c.ok ? '' : 'gov-link', role: c.ok ? null : 'button', title: c.ok ? '' : 'Click to go where this is fixed', onclick: c.ok ? null : () => govJump(o, c.key, refresh) }, (c.ok ? '✓ ' : '✗ ') + c.label + (c.note ? ' – ' + c.note : '') + (c.ok ? '' : '  → fix'))))),
       h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:8px' },
-        h('button', { class: 'primary', onclick: e => govSendFlow(e, o, refresh) }, 'GENERATE, FINALISE & SEND ONBOARDING DOCUMENTS'),
+        h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'GENERATE, FINALISE & SEND ONBOARDING DOCUMENTS'),
         h('button', { onclick: e => act(e.target, () => call('gov.build', { id: o.onb_id, audience: 'EMPLOYEE' }).then(refresh), 'Appointment letter generated') }, 'Generate appointment letter only'),
         h('button', { onclick: e => act(e.target, () => call('gov.build', { id: o.onb_id, audience: 'INTERNAL' }).then(refresh), 'Internal HR file generated') }, 'Generate internal HR file'),
         pkE ? h('button', { class: 'sm', onclick: e => dlFile(e, () => call('gov.download', { pkg_id: pkE.pkg_id })) }, 'Employee ZIP v' + pkE.version) : null,
@@ -84,7 +101,7 @@ VIEWS.govemp = async p => {
       h('div', { class: 'small muted', style: 'margin-top:6px' }, 'The employee receives ONE document – the Appointment Letter with Annexures A–F (PDF) – and the Company Policy. The editable Word version and the Internal HR File stay with HR.'),
       h('h3', {}, 'Packages'), table([{ l: 'Package', f: x => x.audience + ' v' + x.version }, { l: 'Status', f: x => badge(x.status) }, { l: 'Email', f: x => [badge(x.email_status), x.email_error ? h('div', { class: 'small', style: 'color:#c0392b' }, x.email_error) : null] },
         { l: 'Sent', f: x => x.sent_at ? fmtDT(x.sent_at) + ' → ' + x.email_to : '' }, { l: 'From', k: 'email_from' }, { l: 'Built', f: x => fmtDT(x.created_at) + ' · ' + x.created_by }], d.packages, null, 'No packages yet.'),
-      h('h3', {}, 'Document register (every version kept)'),
+      h('h3', { id: 'gov-sec-register' }, 'Document register (every version kept)'),
       table([{ l: 'Document', f: x => [h('b', {}, x.title), h('div', { class: 'small muted' }, x.type + (x.audit ? ' · audit ' + x.audit : ''))] }, { l: 'Ver', k: 'version' }, { l: 'For', f: x => x.audience === 'INTERNAL' ? h('span', { class: 'badge grey' }, 'Internal') : 'Employee' },
         { l: 'Status', f: x => [badge(x.superseded_by ? 'SUPERSEDED' : x.status), x.superseded_by ? h('div', { class: 'small muted' }, '→ ' + x.superseded_by) : null] }, { l: 'Effective', f: x => fmtD(x.effective_date) },
         { l: 'Issued', f: x => fmtDT(x.issued_at) }, { l: 'Accepted', f: x => x.accepted_at ? fmtD(x.accepted_at) + ' · ' + x.acceptance_method : (x.issued_at && x.audience === 'EMPLOYEE' ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); govAcceptDlg(x, refresh); } }, 'Record acceptance') : '') },
@@ -159,7 +176,9 @@ function govSendDialog(o, pf, done) {
     h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'badge ' + (pf.audit.score === 10 ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, 'Audit ' + pf.audit.score + '/10'),
       h('b', {}, pf.status === 'READY' ? 'Ready to send.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.')),
     pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi), h('label', { class: 'f' }, 'Basis of these decisions'), ev] : null,
-    !pf.decisions.length && pf.missing.length ? [h('h3', {}, 'Still blocking'), h('ul', { class: 'small', style: 'color:#b3261e' }, pf.missing.map(x => h('li', {}, x)))] : null,
+    !pf.decisions.length && pf.missing.length ? [h('h3', {}, 'Still blocking – click to fix'), h('ul', { class: 'small', style: 'color:#b3261e' },
+      pf.audit.checks.filter(c => !c.ok).map(c => h('li', { class: 'gov-link', role: 'button', onclick: () => { const m = document.querySelector('.modal-bg'); if (m) m.remove(); govJump(o, c.key, done); } }, c.label.split(':')[0] + (c.note ? ' – ' + c.note : '') + '  → fix')),
+      pf.missing.filter(x => !pf.audit.checks.some(c => !c.ok && x.indexOf(c.label.split(':')[0]) === 0) && !/is a draft/.test(x)).map(x => h('li', {}, x)))] : null,
     h('h3', {}, 'Email'), kvTable([['To', pf.recipient || '—'], ['Copy', pf.cc.join(', ')], ['Attached', pf.attached.join(' · ')], ['Never emailed', pf.excluded.join(' · ')]]),
     pf.status !== 'BLOCKED' ? [h('h3', {}, 'Send from'), radio('sender', [{ value: 'RELAY', label: 'HR mailbox ' + (pf.sender || 'hr@'), disabled: !pf.relay_ready, note: pf.relay_ready ? pf.sent_via : 'Not available yet: ' + (pf.relay_note || 'update the HR relay on hr@') },
       { value: 'APP', label: 'App account ' + pf.app_sender.from + ' as "' + pf.app_sender.name + '"', note: 'Replies go to ' + pf.app_sender.reply_to + '. The record shows the real sender.' }], senderSel.v, v => { senderSel.v = v; })] : null,
