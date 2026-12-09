@@ -144,7 +144,7 @@ with sync_playwright() as p:
     ok('Branch sees own onboarding status', 'Sample Candidate A' in text(page))
     shot(page, '21_branch_onboarding_list')
     open_as(page, 'bm', 'onbDetail', {'id': DEMO['onb']})
-    ok('Branch sees checklist without HR notes; can upload joining documents', 'Upload' in text(page) and 'Accepted by email' not in text(page))
+    ok('Branch sees checklist without HR notes; nothing to upload (checklist only)', 'Upload' not in text(page) and 'Accepted by email' not in text(page))
     shot(page, '22_branch_onboarding_detail')
 
     # BA user
@@ -154,7 +154,7 @@ with sync_playwright() as p:
     ok('BA sees the issued commercial annexure only', 'Commercial Terms' in text(page) and 'Offer' not in text(page))
     shot(page, '23_ba_my_documents')
     open_as(page, 'ba', 'onbDetail', {'id': DEMO['bon']})
-    ok('BA can acknowledge SOP / commercial terms and upload KYC', 'I acknowledge' in text(page) and 'Upload' in text(page))
+    ok('BA can acknowledge SOP / commercial terms; no uploads', 'I acknowledge' in text(page) and 'Upload' not in text(page))
     shot(page, '24_ba_onboarding')
 
     # BA requirement – payroll chosen at onboarding (no hiring fee)

@@ -17,7 +17,8 @@ const DOC_ST_LABEL = { DRAFT: 'Draft', SUBMITTED: 'Submitted for review', CHANGE
 const DOC_CLOSED_ = ['COMPLETED', 'REJECTED', 'VOIDED', 'SUPERSEDED'];
 const DOC_ISSUED_ = ['ISSUED', 'PENDING_SIGNATURE', 'PARTIALLY_SIGNED', 'FULLY_EXECUTED', 'RECEIVED', 'UPLOADED_HRMS', 'COMPLETED'];
 
-function docType_(key) { const t = DOC_TYPES.find(x => x[0] === key); if (!t) throw new Error('Unknown document type.'); return { key: t[0], library: t[1], label: t[2], ai: t[4] ? t[4].split(',') : [] }; }
+function docType_(key) { const g = (typeof GOV_DOC_TYPES !== 'undefined' ? GOV_DOC_TYPES : []).find(x => x[0] === key); if (g) return { key: g[0], library: 'EMPLOYEE', label: g[2], ai: [], gov: true };
+  const t = DOC_TYPES.find(x => x[0] === key); if (!t) throw new Error('Unknown document type.'); return { key: t[0], library: t[1], label: t[2], ai: t[4] ? t[4].split(',') : [] }; }
 function isDocHr_(ctx) { return has_(ctx, 'HR') || has_(ctx, 'ADMIN'); }
 function requireDocHr_(ctx) { if (!isDocHr_(ctx)) throw new Error('The HR Document Centre is for HR and Admin only.'); }
 function canApproveDocs_(ctx) { return has_(ctx, 'ADMIN') || has_(ctx, 'DOC_APPROVER'); }
@@ -253,7 +254,7 @@ function docInTracker_(d, t) {
 function docList_(ctx, f) {
   if (!isDocHr_(ctx) && !canApproveDocs_(ctx)) throw new Error('The HR Document Centre is for HR and Admin only.');
   f = f || {};
-  let rows = readAll_('HR_Documents').filter(d => docCanSee_(ctx, d));
+  let rows = readAll_('HR_Documents').filter(d => !/^GOV:/.test(String(d.tpl_id || '')) && docCanSee_(ctx, d));
   if (!isDocHr_(ctx)) rows = rows.filter(d => d.status === DOC_ST.SUBMITTED || d.reviewed_by === ctx.email);
   const q = String(f.q || '').toLowerCase();
   rows = rows.filter(d => (!f.library || d.library === f.library) && (!f.doc_type || d.doc_type === f.doc_type) && (!f.req_id || d.req_id === f.req_id) && (!f.onb_id || d.onb_id === f.onb_id) &&

@@ -18,7 +18,7 @@ function login(key, email, name) {
 if (process.argv.indexOf('--gov') > 0) { const put = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
   put('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'cases.json', Array.from(fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.json'))), 'application/json');
   put('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'policy.pdf', Array.from(Buffer.from('%PDF policy')), 'application/pdf'); }
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c' + (process.argv.indexOf('--gov') > 0 ? '' : ',2026-12-09-e,2026-12-09-f'); X.setup();
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c' + (process.argv.indexOf('--gov') > 0 ? '' : ',2026-12-09-e,2026-12-09-f,2026-12-09-g'); X.setup();
 login('admin', 'operations.alert@cruxindia.co.in', 'Ops Admin');
 const A = T.admin, set = (k, v) => call(A, 'admin.settingSave', { key: k, value: v });
 set('HR_EMAIL', 'hr@cruxindia.co.in'); if (process.argv.indexOf('--gov') > 0) { set('MAIL_RELAY_URL', 'https://script.google.com/macros/s/mail-relay/exec'); set('DOC_SIGNATORY_NAME', 'Test Signatory'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR (test)'); } set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
@@ -88,7 +88,7 @@ if (process.argv.indexOf('--v2') > 0) {
   const ocx = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate E', payroll: 'CRUX', monthly_recovery: 24800, claim_ref: 'CLM-NGP-01' });
   const oba = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate F', payroll: 'BA' });
   const bon = call(T.hr, 'onb.create', { kind: 'BA', req_id: b1 || pq.req_id });
-  call(T.ba, 'onb.upload', { id: bon.onb_id, key: 'BA_KYC', file: { name: 'GST_certificate.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4 test').toString('base64') } });
+  call(T.hr, 'onb.tick', { id: bon.onb_id, key: 'BA_KYC', note: 'PAN, GST certificate and cancelled cheque seen' });
   const fee = call(T.hr, 'doc.create', { doc_type: 'BA_COMMERCIAL_ANNEXURE', onb_id: bon.onb_id }); call(T.hr, 'doc.save', { id: fee.doc_id, p: { fields: { 'ba.code': 'BA-NGP', 'ba.commencement_date': day(1) } } });
   call(T.hr, 'doc.submit', { id: fee.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: fee.doc_id, decision: 'APPROVE' }); call(T.hr, 'doc.issue', { id: fee.doc_id });
   const agr = call(T.hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });

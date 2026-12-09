@@ -31,7 +31,7 @@ const TODAY = day(0);
 { const putFile = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
   putFile('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'cases.json', Array.from(fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.json'))), 'application/json');
   putFile('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'policy.pdf', Array.from(Buffer.from('%PDF policy')), 'application/pdf'); }
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f,2026-12-09-g'; // lifecycle gates are tested on PROPOSED rows; the audit itself is tested at the end
 X.setup();
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -52,10 +52,11 @@ call(ba2, 'me.saveProfile', { profile: { user_type: 'BA_PARTNER', name: 'Other B
 
 ok('S1. setup() seeds 29 PROPOSED starter templates (Employee and BA libraries separate)', rows('Doc_Templates').length === 29 && rows('Doc_Templates').every(t => t.status === 'PROPOSED') &&
   rows('Doc_Templates').filter(t => t.library === 'BA').length === 11 && rows('Doc_Templates').filter(t => t.library === 'EMPLOYEE').length === 18);
-ok('S2. setup() seeds PROPOSED clause library and both onboarding checklists', rows('Doc_Clauses').length === 25 && rows('Doc_Clauses').every(c => c.status === 'PROPOSED') &&
-  rows('Lookup_Master').filter(l => l.category === 'ONB_EMPLOYEE').length === 15 && rows('Lookup_Master').filter(l => l.category === 'ONB_BA').length === 13);
+ok('S2. setup() seeds PROPOSED clause library and both onboarding checklists (employee checklist = ticks only: no document or upload items)', rows('Doc_Clauses').length === 25 && rows('Doc_Clauses').every(c => c.status === 'PROPOSED') &&
+  rows('Lookup_Master').filter(l => l.category === 'ONB_EMPLOYEE').length === 10 && rows('Lookup_Master').filter(l => l.category === 'ONB_BA').length === 13 &&
+  rows('Lookup_Master').filter(l => l.category === 'ONB_EMPLOYEE').every(l => ['system', 'manual'].indexOf(JSON.parse(l.extra).type) >= 0));
 const reqBefore = rows('Requests').length; X.setup();
-ok('S3. setup() is idempotent (no duplicate templates, clauses or checklist rows)', rows('Doc_Templates').length === 29 && rows('Doc_Clauses').length === 25 && rows('Lookup_Master').filter(l => /^ONB_/.test(l.category)).length === 28 && rows('Requests').length === reqBefore);
+ok('S3. setup() is idempotent (no duplicate templates, clauses or checklist rows)', rows('Doc_Templates').length === 29 && rows('Doc_Clauses').length === 25 && rows('Lookup_Master').filter(l => /^ONB_/.test(l.category)).length === 23 && rows('Requests').length === reqBefore);
 ok('S4. Signatory not configured → Admin warning (letterhead missing list)', call(hr, 'doc.types').letterhead.some(x => /signatory name/.test(x)));
 
 /* ---------- roles & access ---------- */
@@ -93,9 +94,9 @@ let onb = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA });
 ok('O2. Onboarding created from requisition; candidate name pre-filled', onb.subject_name === 'Anil Kumar' && onb.kind === 'EMPLOYEE' && onb.designation === 'Operations Executive');
 ok('O3. Duplicate onboarding for the same candidate is refused; position cap enforced', /already exists/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA, subject_name: 'anil kumar' })) &&
   /already have an onboarding/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA, subject_name: 'Second Person' })));
-ok('O4. Parent status is calculated: In progress with % and pending items with owners', onb.status === 'IN_PROGRESS' && onb.percent > 0 && onb.percent < 30 && onb.pending.some(p => p.label === 'Offer Letter' && p.owner === 'HR') &&
+ok('O4. Parent status is calculated: In progress with % and pending items with owners', onb.status === 'IN_PROGRESS' && onb.percent > 0 && onb.percent < 30 && onb.pending.some(p => p.label === 'Offer acceptance' && p.owner === 'HR') &&
   onb.items.find(i => i.key === 'REQ_APPROVED').status === 'DONE' && onb.items.find(i => i.key === 'CANDIDATE_SELECTED').status === 'DONE');
-ok('O5. System items cannot be ticked; final HR verification blocked while items pending', /calculated by the system/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'SIGNED_DOCS' })) &&
+ok('O5. System items cannot be ticked; final HR verification blocked while items pending', /calculated by the system/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'REQ_APPROVED' })) &&
   /Complete these first/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'HR_VERIFICATION', note: 'ok' })));
 ok('O6. There is no API to set the onboarding status directly', !Object.keys(X.API_).some(k => /^onb\.(set|status|complete)/.test(k)));
 ok('O7. Branch requester sees their onboarding (statuses only, no document ids or HR notes)', (() => { const v = call(bm, 'onb.get', { id: onb.onb_id }); return v.items.every(i => !i.doc_id && !i.note) && !v.documents && call(bm, 'onb.list').length === 1; })());
@@ -206,17 +207,19 @@ ok('V6. Every lifecycle step is in the audit log', ['DOC_CREATED', 'DOC_SUBMITTE
 
 // onboarding roll-up
 onb = call(hr, 'onb.get', { id: onb.onb_id });
-ok('O10. Document items follow document status (Offer completed, KRA in progress)', onb.items.find(i => i.key === 'OFFER_LETTER').status === 'DONE' && onb.items.find(i => i.key === 'KRA_KPI').status === 'IN_PROGRESS' && onb.items.find(i => i.key === 'JD').status === 'DONE');
-ok('O11. Branch uploads joining documents → waiting for HR verification', call(bm, 'onb.upload', { id: onb.onb_id, key: 'STATUTORY_DOCS', file: { name: 'pan.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF').toString('base64') } }).items.find(i => i.key === 'STATUTORY_DOCS').status === 'SUBMITTED');
-ok('O12. Branch cannot upload to HR items or tick anything', /cannot upload/.test(err(bm, 'onb.upload', { id: onb.onb_id, key: 'OFFER_ACCEPTED', file: { name: 'a.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } })) && /HR and Admin only/.test(err(bm, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED' })));
-ok('O13. Exception needs a reason (≥10 chars) and Admin approval by another person', /clear reason/.test(err(hr, 'onb.exception', { id: onb.onb_id, key: 'KRA_KPI', reason: 'skip' })) &&
-  call(hr, 'onb.exception', { id: onb.onb_id, key: 'KRA_KPI', reason: 'KRA to be set after 30 days per Ops head' }).items.find(i => i.key === 'KRA_KPI').status === 'EXCEPTION_REQUESTED' &&
-  S.mails.some(m => /Onboarding exception/.test(m.subject) && /operations\.alert/.test(m.to)) && /permission/.test(err(hr, 'onb.exceptionDecide', { id: onb.onb_id, key: 'KRA_KPI', approve: true })));
-call(admin, 'onb.exceptionDecide', { id: onb.onb_id, key: 'KRA_KPI', approve: true, comment: 'Approved by Ops head' });
-['OFFER_ACCEPTED', 'STATUTORY_DOCS'].forEach(k => call(hr, 'onb.tick', { id: onb.onb_id, key: k, note: 'Verified' }));
+ok('O10. Onboarding is a checklist only: nothing can be uploaded (no upload items for employees)', /cannot upload/.test(err(bm, 'onb.upload', { id: onb.onb_id, key: 'JOINING_DOCS_RECEIVED', file: { name: 'pan.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF').toString('base64') } })) &&
+  /cannot upload/.test(err(hr, 'onb.upload', { id: onb.onb_id, key: 'JOINING_DOCS_RECEIVED', file: { name: 'pan.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } })) && !onb.items.some(i => i.type === 'doc' || i.type === 'upload'));
+ok('O11. HR ticks "Joining documents received" with a note', call(hr, 'onb.tick', { id: onb.onb_id, key: 'JOINING_DOCS_RECEIVED', note: 'Originals seen; copies with HR' }).items.find(i => i.key === 'JOINING_DOCS_RECEIVED').status === 'DONE');
+ok('O12. Branch cannot tick anything', /HR and Admin only/.test(err(bm, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED' })));
+ok('O13. Exception needs a reason (≥10 chars) and Admin approval by another person', /clear reason/.test(err(hr, 'onb.exception', { id: onb.onb_id, key: 'POLICY_ACK_RECEIVED', reason: 'skip' })) &&
+  call(hr, 'onb.exception', { id: onb.onb_id, key: 'POLICY_ACK_RECEIVED', reason: 'Policy to be acknowledged at induction next week' }).items.find(i => i.key === 'POLICY_ACK_RECEIVED').status === 'EXCEPTION_REQUESTED' &&
+  S.mails.some(m => /Onboarding exception/.test(m.subject) && /operations\.alert/.test(m.to)) && /permission/.test(err(hr, 'onb.exceptionDecide', { id: onb.onb_id, key: 'POLICY_ACK_RECEIVED', approve: true })));
+call(admin, 'onb.exceptionDecide', { id: onb.onb_id, key: 'POLICY_ACK_RECEIVED', approve: true, comment: 'Approved by Ops head' });
+['OFFER_ACCEPTED', 'APPT_ISSUED'].forEach(k => call(hr, 'onb.tick', { id: onb.onb_id, key: k, note: 'Verified' }));
 call(hr, 'onb.tick', { id: onb.onb_id, key: 'HRMS_INFO', note: 'HRMS-EMP-1001' });
 onb = call(hr, 'onb.get', { id: onb.onb_id });
-ok('O14. Still in progress while Appointment/Compensation/Policy/CoC docs are pending', onb.status === 'IN_PROGRESS' && onb.pending.some(p => p.label === 'Appointment Letter') && onb.items.find(i => i.key === 'SIGNED_DOCS').status === 'PENDING');
+ok('O14. Still in progress while the signed acceptance is not received', onb.status === 'IN_PROGRESS' && onb.pending.some(p => p.label === 'Signed appointment letter / acceptance received'));
+call(hr, 'onb.tick', { id: onb.onb_id, key: 'SIGNED_ACCEPTANCE', note: 'Signed copy received' });
 // complete remaining docs quickly
 ['APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'POLICY_ACK', 'CODE_OF_CONDUCT_ACK'].forEach(t => {
   ['COMP_ANNEXURE', 'CODE_OF_CONDUCT_ACK'].forEach(tt => { const tp = rows('Doc_Templates').find(x => x.doc_type === tt && x.is_current === 'TRUE'); if (tp.status !== 'APPROVED') call(admin, 'tpl.approve', { id: tp.tpl_id }); });
@@ -231,7 +234,7 @@ ok('O14. Still in progress while Appointment/Compensation/Policy/CoC docs are pe
 const comp = call(hr, 'doc.preview', { id: docOf('COMP_ANNEXURE').doc_id });
 ok('O15. Compensation annexure table totals calculated (₹22,000 / ₹2,64,000)', /22,000/.test(comp.html) && /2,64,000/.test(comp.html));
 onb = call(hr, 'onb.get', { id: onb.onb_id });
-ok('O16. Documents roll-up done; only final HR verification pending', onb.items.find(i => i.key === 'SIGNED_DOCS').status === 'DONE' && onb.pending.length === 1 && onb.pending[0].label === 'HR verification');
+ok('O16. Only final HR verification pending', onb.pending.length === 1 && onb.pending[0].label === 'HR verification');
 onb = call(hr, 'onb.tick', { id: onb.onb_id, key: 'HR_VERIFICATION', note: 'All good' });
 ok('O17. HRMS Onboarding Status = Completed with approved exceptions (100%)', onb.status === 'COMPLETED_WITH_EXCEPTIONS' && onb.percent === 100 && !!rows('Onboarding').find(o => o.onb_id === onb.onb_id).completed_at);
 onb = call(hr, 'onb.untick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', reason: 'Candidate retracted acceptance email' });
@@ -305,9 +308,9 @@ ok('B1. BA onboarding prefilled from the BA requisition/profile', bon.kind === '
 ok('B2. One active BA onboarding per BA', /already exists/.test(err(hr, 'onb.create', { kind: 'BA', subject_email: 'ba.partner@gmail.com', ba_firm: 'Sai Associates' })));
 ok('B3. Employee documents cannot be added to BA onboarding (separate libraries)', /employee document/.test(err(hr, 'doc.create', { doc_type: 'OFFER_LETTER', onb_id: bon.onb_id })));
 ok('B4. BA sees own BA onboarding; other BA does not', call(ba, 'onb.list').length === 1 && call(ba2, 'onb.list').length === 0 && /access denied/.test(err(ba2, 'onb.get', { id: bon.onb_id })));
-bon = call(ba, 'onb.upload', { id: bon.onb_id, key: 'BA_KYC', file: { name: 'gst.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } });
-ok('B5. BA uploads KYC (waits for HR verification) and acknowledges SOP in the app', bon.items.find(i => i.key === 'BA_KYC').status === 'SUBMITTED' && call(ba, 'onb.ack', { id: bon.onb_id, key: 'BA_SOP_ACK', name: 'BA Partner' }).items.find(i => i.key === 'BA_SOP_ACK').status === 'DONE');
-ok('B6. BA cannot tick HR items, cannot read other BA files', /HR and Admin only/.test(err(ba, 'onb.tick', { id: bon.onb_id, key: 'BA_VERIFICATION' })) && /access denied/i.test(err(ba2, 'onb.download', { id: bon.onb_id, fileId: bon.items.find(i => i.key === 'BA_KYC').files[0].fileId })));
+const kycUp = err(ba, 'onb.upload', { id: bon.onb_id, key: 'BA_KYC', file: { name: 'gst.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } }); bon = call(hr, 'onb.tick', { id: bon.onb_id, key: 'BA_KYC', note: 'PAN, GST, cheque seen' });
+ok('B5. KYC is not uploaded – HR ticks "received"; BA acknowledges SOP in the app', /cannot upload/.test(kycUp) && bon.items.find(i => i.key === 'BA_KYC').status === 'DONE' && call(ba, 'onb.ack', { id: bon.onb_id, key: 'BA_SOP_ACK', name: 'BA Partner' }).items.find(i => i.key === 'BA_SOP_ACK').status === 'DONE');
+ok('B6. BA cannot tick HR items, cannot read other BA files', /HR and Admin only/.test(err(ba, 'onb.tick', { id: bon.onb_id, key: 'BA_VERIFICATION' })) && /access denied/i.test(err(ba2, 'onb.get', { id: bon.onb_id })));
 ok('B7. Final approval is Admin-only', (() => { const e = err(hr, 'onb.tick', { id: bon.onb_id, key: 'BA_FINAL_APPROVAL', note: 'x' }); return /Only Admin/.test(e); })());
 let agr = call(hr, 'doc.create', { doc_type: 'BA_AGREEMENT', onb_id: bon.onb_id });
 ok('B8. BA agreement pre-filled from the BA profile (firm, address, signatory)', agr.fields['ba.firm'] === 'Sai Associates' && /MG Road/.test(agr.fields['ba.address']) && agr.fields['ba.signatory_name'] === 'BA Partner' && agr.fields['ba.signatory_designation'] === 'Proprietor' && agr.fields['ba.gstin'] === '27ABCDE1234F1Z5' && agr.library === 'BA');
@@ -365,7 +368,7 @@ const fm1 = finMails();
 const oBA = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqP, subject_name: 'Paid By BA', payroll: 'BA' });
 const na = k => oBA.items.find(i => i.key === k).status === 'NA';
 ok('P6. Paid by the BA: no receivable, no Finance email; Crux offer/appointment/compensation/HRMS and Finance items not applicable', oBA.payroll === 'BA' && !oBA.rec_id && finMails() === fm1 &&
-  !rows('BA_Receivables').some(x => x.onb_id === oBA.onb_id) && ['OFFER_LETTER', 'APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'HRMS_INFO', 'FINANCE_CLAIM', 'OFFER_ACCEPTED'].every(na) && !na('JD') && !na('STATUTORY_DOCS'));
+  !rows('BA_Receivables').some(x => x.onb_id === oBA.onb_id) && ['APPT_ISSUED', 'SIGNED_ACCEPTANCE', 'HRMS_INFO', 'FINANCE_CLAIM', 'OFFER_ACCEPTED'].every(na) && !na('JOINING_DOCS_RECEIVED') && !na('POLICY_ACK_RECEIVED'));
 ok('P7. Finance cannot see a BA-paid onboarding', /access denied/.test(err(fin, 'onb.get', { id: oBA.onb_id })) && !call(fin, 'onb.list', {}).some(x => x.onb_id === oBA.onb_id));
 const oCX = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqP, subject_name: 'Crux Pay', payroll: 'CRUX', monthly_recovery: 28500, claim_ref: 'CLM-NGP' });
 const recCX = rows('BA_Receivables').find(x => x.onb_id === oCX.onb_id);
@@ -390,7 +393,7 @@ ok('P15. BA → Crux creates a new recovery and resets the Finance confirmation'
   rows('BA_Receivables').filter(x => x.onb_id === oCX.onb_id && x.status !== 'CANCELLED').length === 1 && Number(rows('BA_Receivables').find(x => x.rec_id === back.rec_id).total) === 30000);
 ok('P16. Branch / BA users never see the claim amount', call(ba, 'onb.list', {}).every(x => x.monthly_recovery === '' || x.monthly_recovery === undefined));
 ok('P17. Company-track onboarding is unaffected (payroll = company, Finance item not applicable)', (() => { const o = rows('Onboarding').find(x => x.kind === 'EMPLOYEE' && x.req_id === reqA); const v = call(hr, 'onb.get', { id: o.onb_id });
-  return v.payroll === 'COMPANY' && v.items.find(i => i.key === 'FINANCE_CLAIM').status === 'NA' && v.items.find(i => i.key === 'OFFER_LETTER').status !== 'NA'; })());
+  return v.payroll === 'COMPANY' && v.items.find(i => i.key === 'FINANCE_CLAIM').status === 'NA' && v.items.find(i => i.key === 'APPT_ISSUED').status !== 'NA'; })());
 
 /* ---------- N-series: HR corrects the number of positions (04-Dec-2026) ---------- */
 const nReq = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: draft }).req_id }).req_id;
@@ -492,7 +495,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && /Business Intelligence/.test(X.settings_().DOC_SIGNATORY_DESIGNATION) &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 5 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 6 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&
@@ -605,10 +608,10 @@ ok('F5. HR sends reminders to everyone with a pending action (preview first); ea
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');
 X.writeRow_('Settings', stU, { value: 'UNDERTAKING – SALARY RECOVERY THROUGH CLAIMS\n\nold wording' }); X.writeRow_('Settings', stV, { value: '1' });
-const lm = X.readAll_('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'OFFER_LETTER'); X.writeRow_('Lookup_Master', lm, { extra: JSON.stringify({ type: 'doc', doc_type: 'OFFER_LETTER', owner: 'HR', mandatory: true, applies: '*' }) }); X.finish_();
+const lm = X.readAll_('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'APPT_ISSUED'); X.writeRow_('Lookup_Master', lm, { extra: JSON.stringify({ type: 'manual', owner: 'HR', mandatory: true, applies: '*' }) }); X.finish_();
 delete S.props.BA_MODEL; fresh(); X.setup();
 ok('P18. Migration on an existing install: old undertaking wording replaced, checklist rows get payroll limits, runs once', /No fee is charged/.test(X.settings_().UND_TEMPLATE_SALARY_RECOVERY) &&
-  X.settings_().UND_TEMPLATE_SALARY_RECOVERY_VERSION === '2' && /CRUX/.test(rows('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'OFFER_LETTER').extra) &&
+  X.settings_().UND_TEMPLATE_SALARY_RECOVERY_VERSION === '2' && /CRUX/.test(rows('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'APPT_ISSUED').extra) &&
   rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2 && (fresh(), X.setup(), rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2));
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

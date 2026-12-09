@@ -362,8 +362,25 @@ const DATA_FIXES_ = [
   { id: '2026-12-09-e', note: 'HR governance v3: statutory rules master, Position Charter Library drafts, the first two MD-directed direct requirements (from the private seed file), Company Policy, CIN and the approvals instructed on 09-Dec-2026',
     run: ctx => govFirstCases_(ctx) },
   { id: '2026-12-09-f', note: 'Salary structures simplified to company practice (no EPF admin/EDLI, no Labour Welfare Fund): draft structures recalculated as new versions',
-    run: ctx => govRecalcSalaries_(ctx) }
+    run: ctx => govRecalcSalaries_(ctx) },
+  { id: '2026-12-09-g', note: 'Onboarding is a checklist only (no uploads, no documents generated): employee and BA checklists switched to "received / done" ticks',
+    run: ctx => onbChecklistTicksOnly_(ctx) }
 ];
+/** Deactivate document/upload checklist rows, add the tick rows and re-order to ONB_SEED. Existing ticks are kept. */
+function onbChecklistTicksOnly_(ctx) {
+  const rows = readAll_('Lookup_Master'), out = [];
+  ['ONB_EMPLOYEE', 'ONB_BA'].forEach(cat => {
+    const want = ONB_SEED[cat], keys = want.map(x => x[0]);
+    rows.filter(r => r.category === cat).forEach(r => {
+      const i = keys.indexOf(r.value);
+      if (i < 0) { if (bool_(r.active)) { writeRow_('Lookup_Master', r, { active: 'FALSE' }); out.push(cat + ' ' + r.value + ' off'); } return; }
+      writeRow_('Lookup_Master', r, { label: want[i][1], extra: JSON.stringify(Object.assign({ mandatory: true, applies: '*' }, want[i][2])), sort: i + 1, active: 'TRUE' });
+    });
+    want.forEach((x, i) => { if (!rows.some(r => r.category === cat && r.value === x[0])) { append_('Lookup_Master', { category: cat, value: x[0], label: x[1], parent: '', extra: JSON.stringify(Object.assign({ mandatory: true, applies: '*' }, x[2])), sort: i + 1, active: 'TRUE' }); out.push(cat + ' ' + x[0] + ' added'); } });
+  });
+  DATA_FIX_AFTER_.push(() => readAll_('Onboarding').filter(o => o.status !== 'CANCELLED').forEach(o => { try { onbRecalc_(ctx, o.onb_id); } catch (e) { console.error('recalc', o.onb_id, e); } }));
+  return out.length + ' checklist change(s): ' + out.join(', ');
+}
 var DATA_FIX_AFTER_ = [];
 /** Set the Head of a department (all zones row), keeping its back-up approver. Call inside the lock. Returns true if it changed. */
 function routeSet_(ctx, dept, head, alt) {

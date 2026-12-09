@@ -33,7 +33,7 @@ const FIX = fs.readFileSync(path.join(__dirname, 'fixtures', 'gov_cases_test.jso
 const putFile = (id, name, bytes, mime) => { S.drive[id] = { id: id, type: 'file', name: name, bytes: bytes, mime: mime, trashed: false, owner: M.OWNER, parents: [], created: new Date(), editors: [] }; };
 putFile('1W2ryxQZSFG_Q9G9E5QY4SXQd1WEABRNu', 'crux_gov_first_cases.json', Array.from(Buffer.from(FIX)), 'application/json');
 putFile('1nqW26jwvpKsV5AUgoYVnkMRNUdFY21y-', 'Crux_Company_Policy_June_2026.pdf', Array.from(Buffer.from('%PDF-1.4 company policy')), 'application/pdf');
-S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f';
+S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DOC_LIB_AUDITED = '2026-12-04'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f,2026-12-09-g';
 X.setup(); S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c'; // production: already set up; the fix runs on the first signed-in call
 const admin = login('operations.alert@cruxindia.co.in', 'Ops Admin');
 const set = (k, v) => call(admin, 'admin.settingSave', { key: k, value: v });
@@ -119,6 +119,10 @@ ok('G6d. Welcome email: one email from the HR mailbox with the appointment lette
   !!sent && sent.body.to === 'avp.test@cruxindia.co.in' && sent.body.attachments.length === 2 && /Appointment_Letter_v1\.pdf/.test(sent.body.attachments[0].name) && /Company_Policy/.test(sent.body.attachments[1].name) &&
   /Welcome to/.test(sent.body.subject) && /What to do next/.test(sent.body.html) && /Reporting authority/.test(sent.body.html) && !/Internal/.test(JSON.stringify(sent.body.attachments)) &&
   rows('HR_Documents').find(d => d.doc_id === d2.doc_id).status === 'ISSUED' && rows('Onboarding').find(o => o.onb_id === B.onb_id).stage_docs_issued === 'ISSUED');
+const onbB = call(hr, 'onb.get', { id: B.onb_id });
+ok('G6g. Onboarding and Document Centre open without errors with the new appointment letter; "Appointment letter issued" ticks itself; Document Centre list does not show governance documents',
+  onbB.items.find(i => i.key === 'APPT_ISSUED').status === 'DONE' && err(hr, 'onb.list', {}) === '' && err(hr, 'doc.list', {}) === '' && !JSON.stringify(call(hr, 'doc.list', {})).includes('APPOINTMENT_PACK') &&
+  !onbB.items.some(i => i.type === 'upload' || i.type === 'doc'));
 ok('G6e. Clicking send again is refused without a reason (no duplicate email)', /already sent/.test(err(hr, 'gov.send', { id: B.onb_id })) && (S.relay || []).filter(r => r.body.attachments).length === 1);
 
 /* ---------- G7: permanent audit trail ---------- */

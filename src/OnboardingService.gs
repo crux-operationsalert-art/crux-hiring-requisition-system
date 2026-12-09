@@ -75,6 +75,12 @@ function onbCompute_(onb, docsByOnb) {
       return it;
     }
     if (s.exception && s.exception.status === 'APPROVED') { it.status = 'EXCEPTION'; it.detail = 'Exception approved: ' + s.exception.reason; return it; }
+    if ((def.key === 'APPT_ISSUED' || def.key === 'SIGNED_ACCEPTANCE') && s.status !== 'DONE') {
+      const ap = (docsByOnb || readAll_('HR_Documents')).filter(x => x.onb_id === onb.onb_id && x.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num_(b.version) - num_(a.version));
+      const iss = ap.find(x => x.issued_at), acc = ap.find(x => x.accepted_at);
+      if (def.key === 'APPT_ISSUED' && iss) { it.status = 'DONE'; it.detail = 'Issued ' + d_(iss.issued_at) + ' (v' + iss.version + ', HR Governance)'; return it; }
+      if (def.key === 'SIGNED_ACCEPTANCE' && acc) { it.status = 'DONE'; it.detail = 'Accepted ' + d_(acc.accepted_at) + ' – ' + acc.acceptance_method; return it; }
+    }
     it.status = s.status === 'DONE' ? 'DONE' : s.status === 'SUBMITTED' ? 'SUBMITTED' : (s.exception && s.exception.status === 'REQUESTED') ? 'EXCEPTION_REQUESTED' : 'PENDING';
     it.detail = it.status === 'DONE' ? (s.note || 'Done') : it.status === 'SUBMITTED' ? 'Uploaded – waiting for HR verification' : def.type === 'upload' ? 'Upload needed' : def.type === 'ack' ? 'Acknowledgement needed' : '';
     return it;

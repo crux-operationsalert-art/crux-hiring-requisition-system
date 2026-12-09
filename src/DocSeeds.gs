@@ -159,19 +159,14 @@ var CLAUSE_SEED = [
  */
 var ONB_SEED = {
   ONB_EMPLOYEE: [
-    ['REQ_APPROVED', 'Approved requisition', { type: 'system', owner: 'HR' }],
+    ['REQ_APPROVED', 'Approved requisition (or MD-directed requirement)', { type: 'system', owner: 'HR' }],
     ['CANDIDATE_SELECTED', 'Candidate selection', { type: 'system', owner: 'HR' }],
-    ['JD', 'Job Description', { type: 'doc', doc_type: 'JD', owner: 'HR' }],
-    ['KRA_KPI', 'KRA / KPI', { type: 'doc', doc_type: 'KRA_KPI', owner: 'HR' }],
-    ['OFFER_LETTER', 'Offer Letter', { type: 'doc', doc_type: 'OFFER_LETTER', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
     ['OFFER_ACCEPTED', 'Offer acceptance', { type: 'manual', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
-    ['APPOINTMENT_LETTER', 'Appointment Letter', { type: 'doc', doc_type: 'APPOINTMENT_LETTER', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
-    ['COMP_ANNEXURE', 'Compensation Annexure', { type: 'doc', doc_type: 'COMP_ANNEXURE', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
-    ['POLICY_ACK', 'Employee policy acknowledgement', { type: 'doc', doc_type: 'POLICY_ACK', owner: 'HR' }],
-    ['COC_ACK', 'Code of Conduct acknowledgement', { type: 'doc', doc_type: 'CODE_OF_CONDUCT_ACK', owner: 'HR' }],
-    ['STATUTORY_DOCS', 'Statutory & joining documents collected (ID, address, PAN, bank, PF/ESIC nomination)', { type: 'upload', owner: 'BRANCH' }],
-    ['HRMS_INFO', 'Employee information uploaded to HRMS', { type: 'manual', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
-    ['SIGNED_DOCS', 'Signed documents received and uploaded', { type: 'system', owner: 'HR' }],
+    ['APPT_ISSUED', 'Appointment letter issued', { type: 'manual', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
+    ['SIGNED_ACCEPTANCE', 'Signed appointment letter / acceptance received', { type: 'manual', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
+    ['JOINING_DOCS_RECEIVED', 'Joining documents received (ID, address, PAN, bank, education, previous employment, PF/ESIC nomination)', { type: 'manual', owner: 'HR' }],
+    ['POLICY_ACK_RECEIVED', 'Company Policy acknowledgement received', { type: 'manual', owner: 'HR' }],
+    ['HRMS_INFO', 'Employee onboarded in HRMS', { type: 'manual', owner: 'HR', payroll: ['COMPANY', 'CRUX'] }],
     ['FINANCE_CLAIM', 'Finance confirms salary deduction in BA claims (Crux payroll only)', { type: 'manual', owner: 'FINANCE', payroll: ['CRUX'] }],
     ['HR_VERIFICATION', 'HR verification', { type: 'manual', owner: 'HR', final: true }]
   ],
@@ -184,9 +179,9 @@ var ONB_SEED = {
     ['BA_SLA', 'Service Level Agreement', { type: 'doc', doc_type: 'BA_SLA', owner: 'HR' }],
     ['BA_UNDERTAKING', 'Undertaking & declarations', { type: 'doc', doc_type: 'BA_UNDERTAKING_DECL', owner: 'HR' }],
     ['BA_COMMERCIAL_ACK', 'Commercial terms acknowledged by the BA', { type: 'ack', owner: 'BA' }],
-    ['BA_KYC', 'KYC / business documents (PAN, GST certificate, cancelled cheque, address proof)', { type: 'upload', owner: 'BA' }],
+    ['BA_KYC', 'KYC / business documents received (PAN, GST certificate, cancelled cheque, address proof)', { type: 'manual', owner: 'HR' }],
     ['BA_SOP_ACK', 'Operational SOP acknowledged by the BA', { type: 'ack', owner: 'BA' }],
-    ['BA_DOCS_UPLOADED', 'Required onboarding documents received and uploaded', { type: 'system', owner: 'HR' }],
+    ['BA_DOCS_UPLOADED', 'Required onboarding documents completed', { type: 'system', owner: 'HR' }],
     ['BA_VERIFICATION', 'HR / Admin verification', { type: 'manual', owner: 'HR' }],
     ['BA_FINAL_APPROVAL', 'Final approval', { type: 'manual', owner: 'ADMIN', final: true }]
   ]
