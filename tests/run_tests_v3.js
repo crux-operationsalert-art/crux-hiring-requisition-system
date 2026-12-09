@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'StatutoryService', 'CharterService', 'GovernanceService', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_ };';
+  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state;
@@ -107,10 +107,20 @@ ok('G6a. Access: resolving needs evidence; Finance can preview salaries but not 
   !!call(fin, 'sal.preview', { input: { basis: 'GROSS', amount: 600000, state: 'KA' } }).reconciliation && /restricted to HR/.test(err(fin, 'gov.employee', { id: B.onb_id })) && /restricted to HR/.test(err(bm, 'gov.employee', { id: B.onb_id })));
 const pf2 = call(hr, 'gov.finalise', { id: B.onb_id, evidence: 'TEST decision', decisions: [{ key: 'JOINING_DATE_CONFLICT', value: '2026-11-12' }, { key: 'COMP_BASIS_CONFLICT', value: 'GROSS', amount: 1100000 },
   { key: 'PERSONAL_EMAIL_MISSING', value: 'avp.test@cruxindia.co.in' }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+const pfAsk = pf2.status;
+const pf2b = call(hr, 'gov.finalise', { id: B.onb_id, evidence: 'TEST decision', decisions: [{ key: 'PARTICULARS', value: { dob: '1991-04-15', aadhaar_last4: '4321', uan_na: true, mobile: '+91 90000 00000' } }, { key: 'TIME_SPLIT', value: 70 }] });
 const d2 = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num(b.version) - num(a.version))[0], salB = rows('Salary_Structures').filter(s => s.onb_id === B.onb_id && s.status === 'APPROVED');
+ok('G6b0. Missing employee particulars and the working-time split are asked for in the dialog (not left "to be completed"); a full Aadhaar number is refused',
+  pfAsk === 'BLOCKED' && pf2.decisions.some(d => d.key === 'PARTICULARS' && d.type === 'particulars') && pf2.decisions.some(d => d.key === 'TIME_SPLIT' && d.type === 'split') &&
+  /last four digits/.test(err(hr, 'gov.resolve', { id: B.onb_id, key: 'PARTICULARS', value: { aadhaar_last4: '123456789012' }, evidence: 'test' })));
 ok('G6b. One click in the dialog applies all decisions, creates and approves the salary version with PF/TDS = Yes, regenerates; audit 10/10; FINAL; READY to send',
-  pf2.status === 'READY' && pf2.audit.score === 10 && d2.status === 'FINAL' && num(d2.version) === 1 && salB.length === 1 && JSON.parse(salB[0].inputs).pf_applicable === 'YES' &&
-  !/\[PENDING/.test(d2.body) && /12 November 2026/.test(d2.body) && /Ms\./.test(d2.body) && /Provident Fund applicable \| Yes|<td>Provident Fund applicable<\/td><td>Yes/.test(d2.body.replace(/\s+/g, ' ')) && pf2.recipient === 'avp.test@cruxindia.co.in');
+  pf2b.status === 'READY' && pf2b.audit.score === 10 && pf2.audit.score === 8 && d2.status === 'FINAL' && num(d2.version) === 1 && salB.length === 1 && JSON.parse(salB[0].inputs).pf_applicable === 'YES' &&
+  !/\[PENDING/.test(d2.body) && /12 November 2026/.test(d2.body) && /Ms\./.test(d2.body) && /Provident Fund applicable \| Yes|<td>Provident Fund applicable<\/td><td>Yes/.test(d2.body.replace(/\s+/g, ' ')) && pf2b.recipient === 'avp.test@cruxindia.co.in');
+const bTxt = d2.body.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+ok('G6b2. Letter reads for the employee: signed by the reporting authority (MD) without Name/Date/Place tags; particulars printed; one scorecard with weights split 70/30 totalling 100; no internal charter jargon',
+  /For Crux/.test(bTxt) && /Virendra Pal Managing Director/.test(bTxt) && !/Name:|Place:|Date:\s/.test(bTxt) && /15 April 1991/.test(bTxt) && /XXXX XXXX 4321/.test(bTxt) &&
+  /Performance scorecard/.test(bTxt) && /Total 100%/.test(bTxt) && /70%/.test(bTxt) && !/Position Charter|PC-[0-9A-F]{6}|Indicative measures|AI analysis|to be completed/i.test(bTxt) && !/meal\/rest interval, with a lunch break/.test(bTxt) &&
+  (bTxt.match(/I have read, understood and accept/g) || []).length === 0 && /Signed at /.test(bTxt));
 S.relayFail = true; const failMsg = err(hr, 'gov.send', { id: B.onb_id }); S.relayFail = false;
 ok('G6c. A Gmail failure marks nothing as issued; retry is safe', /retry safely/.test(failMsg) && rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.issued_at).length === 0);
 const before = (S.relay || []).length; call(hr, 'gov.send', { id: B.onb_id });
@@ -142,7 +152,7 @@ ok('G8. Downloads: Word and PDF per document, package ZIP, combined ZIP; branch 
 const pA = call(hr, 'gov.preflight', { id: A.onb_id });
 ok('G9. Branch Manager: blocked until HR names the reporting authority and answers the branch-role question; decisions offered in the dialog; the other employee is unaffected',
   pA.status === 'BLOCKED' && pA.decisions.some(d => d.key === 'REPORTING_TO' && d.type === 'person') && pA.decisions.some(d => d.key === 'BRANCH_ROLE') && pA.recipient === 'bm.test.personal@example.com');
-const pA2 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST decision', decisions: [{ key: 'REPORTING_TO', value: 'Test Zonal Manager', email: 'zm.test@cruxindia.co.in' }, { key: 'BRANCH_ROLE', value: 'Additional branch head (test)' }], pf_applicable: 'YES', tds_deduct: 'NO', approve_salary: true });
+const pA2 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST decision', decisions: [{ key: 'REPORTING_TO', value: 'Test Zonal Manager', email: 'zm.test@cruxindia.co.in' }, { key: 'BRANCH_ROLE', value: 'Additional branch head (test)' }, { key: 'PARTICULARS', value: { dob: '1985-01-20', aadhaar_last4: '9876', uan: '100200300400' } }], pf_applicable: 'YES', tds_deduct: 'NO', approve_salary: true });
 S.relayOld = true; const pA3 = call(hr, 'gov.preflight', { id: A.onb_id });
 const blockedRelay = err(hr, 'gov.send', { id: A.onb_id });
 const am0 = (S.appMails || []).length; call(hr, 'gov.send', { id: A.onb_id, sender: 'APP' }); S.relayOld = false;
@@ -153,7 +163,18 @@ ok('G9b. With the HR relay not yet updated: the dialog says so truthfully; sendi
 const dA = rows('HR_Documents').filter(d => d.onb_id === A.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop();
 ok('G9c. TDS = No is stated in the letter; ₹10,000 authority and the branch target basis appear in Annexure B; no restrictive KRA clauses carried', /TDS\) \| No|<td>Income tax deducted at source \(TDS\)<\/td><td>No/.test(dA.body.replace(/\s+/g, ' ')) &&
   /₹10,000/.test(dA.body) && /Live Zonewise Tracker/.test(dA.body) && !/personal risk/i.test(dA.body) && /two working days/.test(dA.body));
+const pA4 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST change', decisions: [], tds_deduct: 'YES' });
+const dA4 = rows('HR_Documents').filter(d => d.onb_id === A.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(), salA = rows('Salary_Structures').filter(s => s.onb_id === A.onb_id && s.status === 'APPROVED');
+ok('G9d. Changing TDS in the dialog after the salary was approved reaches the letter at once (new approved structure, old one superseded)', salA.length === 1 && JSON.parse(salA[0].inputs).tds_deduct === 'YES' &&
+  /TDS\) \| Yes|<td>Income tax deducted at source \(TDS\)<\/td><td>Yes/.test(dA4.body.replace(/\s+/g, ' ')) && pA4.audit.score === 10 && (pA4.review || []).some(r => r.key === 'SAL_OPTIONS' && r.tds === 'YES'));
 
+const apA = rows('Salary_Structures').find(x => x.onb_id === A.onb_id && x.status === 'APPROVED'), drA = Object.assign({}, apA, { sal_id: 'SAL-TESTH', version: num(apA.version) + 1, status: 'DRAFT', approved_by: '', approved_at: '', created_by: 'hr.test@cruxindia.co.in',
+  inputs: JSON.stringify(Object.assign(JSON.parse(apA.inputs), { tds_deduct: 'NO' })) }); delete drA._row;
+const fixH = X.withLock_(() => { X.append_('Salary_Structures', drA); return X.govApplyPendingOptions_({ email: 'system', user: { name: 'System' } }); }); X.finish_();
+ok('G9e. Data fix: a PF/TDS choice left in a draft structure by the old dialog replaces the approved structure once', /1 structure/.test(fixH) && rows('Salary_Structures').find(x => x.sal_id === 'SAL-TESTH').status === 'APPROVED' &&
+  rows('Salary_Structures').find(x => x.sal_id === apA.sal_id).status === 'SUPERSEDED' && /0 structure/.test(X.withLock_(() => X.govApplyPendingOptions_({ email: 'system', user: { name: 'System' } }))));
+
+if (process.env.DUMP_DOCX) { const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }
 /* ---------- G10: statutory engine ---------- */
 const before15 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-09-01' }), after25 = X.salaryCompute_({ basis: 'GROSS', amount: 600000, state: 'KA', effective_from: '2026-12-01' });
 call(fin, 'stat.save', { code: 'LWF', jurisdiction: 'KA', label: 'LWF KA test revision', value: { ee: 60, er: 120, per_year: 1 }, effective_from: '2027-01-01', source_title: 'Test notification', source_url: 'https://example.gov.in/test' });

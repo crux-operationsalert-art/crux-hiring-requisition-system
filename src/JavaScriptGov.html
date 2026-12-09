@@ -152,7 +152,7 @@ async function govSendFlow(e, o, done) {
 }
 /** The issue dialog: decisions still needed (with their options), the 10-point audit, sender choice and the send button – all on one screen. */
 function govSendDialog(o, pf, done) {
-  const ans = {}, ev = h('input', { placeholder: 'Basis of these decisions – who confirmed and how (e.g. "MD by phone, 09-Dec-2026")' });
+  const ans = {}, dirty = new Set(), ev = h('input', { placeholder: 'Basis of these decisions – who confirmed and how (e.g. "MD by phone, 09-Dec-2026")' });
   const radio = (name, opts, cur, on) => h('div', {}, opts.map(op => h('label', { class: 'row', style: 'gap:6px;align-items:flex-start;margin:3px 0' },
     h('input', { type: 'radio', name: name, checked: cur === op.value || null, disabled: op.disabled || null, onchange: () => on(op.value) }), h('span', {}, h('b', {}, op.label), op.note ? h('div', { class: 'small muted' }, op.note) : null))));
   const decisionUi = d => {
@@ -164,18 +164,34 @@ function govSendDialog(o, pf, done) {
       const upd = () => { ans[d.key] = { key: d.key, value: nm.value.trim(), email: em.value.trim() }; }; nm.oninput = upd; em.oninput = upd; box.appendChild(nm); box.appendChild(em); }
     else if (d.type === 'confirm') { box.appendChild(h('pre', { class: 'small', style: 'white-space:pre-wrap;margin:0 0 6px' }, Object.keys(d.terms || {}).filter(k => k !== 'confirmed_by' && k !== 'confirmed_at').map(k => k + ': ' + d.terms[k]).join('\n')));
       box.appendChild(h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', onchange: x => { if (x.target.checked) ans[d.key] = { key: 'TERMS' }; else delete ans[d.key]; } }), 'Confirm these terms')); }
-    else if (d.type === 'sal_options') { ans.pf = d.pf; ans.tds = d.tds;
-      box.appendChild(h('div', { class: 'grid2' }, h('div', {}, h('b', {}, 'Provident Fund'), radio('pf', [{ value: 'YES', label: 'Yes' }, { value: 'NO', label: 'No', disabled: d.pf_mandatory, note: d.pf_mandatory ? 'Not allowed – PF is mandatory for this employee' : '' }], d.pf, v => { ans.pf = v; })),
-        h('div', {}, h('b', {}, 'TDS (income tax at source)'), radio('tds', [{ value: 'YES', label: 'Yes' }, { value: 'NO', label: 'No', note: 'Only if declarations bring tax to nil' }], d.tds, v => { ans.tds = v; })))); }
+    else if (d.type === 'sal_options') { ans.pf = d.pf; ans.tds = d.tds; const chk = () => { if (ans.pf !== d.pf || ans.tds !== d.tds) dirty.add('SAL_OPTIONS'); else dirty.delete('SAL_OPTIONS'); };
+      box.appendChild(h('div', { class: 'grid2' }, h('div', {}, h('b', {}, 'Provident Fund'), radio('pf', [{ value: 'YES', label: 'Yes' }, { value: 'NO', label: 'No', disabled: d.pf_mandatory, note: d.pf_mandatory ? 'Not allowed – PF is mandatory for this employee' : '' }], d.pf, v => { ans.pf = v; chk(); })),
+        h('div', {}, h('b', {}, 'TDS (income tax at source)'), radio('tds', [{ value: 'YES', label: 'Yes' }, { value: 'NO', label: 'No', note: 'Only if declarations bring tax to nil' }], d.tds, v => { ans.tds = v; chk(); })))); }
+    else if (d.type === 'particulars') { const v = Object.assign({}, d.values || {}), out = () => { ans[d.key] = { key: d.key, value: Object.assign({}, v) }; dirty.add(d.key); };
+      const fld = (k, label, attrs) => h('div', {}, h('label', { class: 'f' }, label), h('input', Object.assign({ value: v[k] || '', oninput: x => { v[k] = x.target.value.trim(); out(); } }, attrs || {})));
+      box.appendChild(h('div', { class: 'grid2' }, fld('dob', 'Date of birth *', { type: 'date' }), fld('aadhaar_last4', 'Aadhaar – last four digits only *', { maxlength: 4, inputmode: 'numeric', placeholder: 'e.g. 1234' }),
+        fld('uan', 'UAN' + (d.need_uan ? ' (had PF before) *' : ' (if any)'), { maxlength: 12, inputmode: 'numeric', placeholder: '12 digits' }), fld('mobile', 'Mobile'),
+        fld('perm_address', 'Permanent address'), fld('curr_address', 'Current address (printed under her/his name)'), fld('emergency', 'Emergency contact (name, relation, phone)'), fld('prev_employer', 'Previous employer and last working day')));
+      if (d.need_uan) box.appendChild(h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: v.uan_na || null, onchange: x => { v.uan_na = x.target.checked; out(); } }), 'UAN not available yet – the employee will give it at joining')); }
+    else if (d.type === 'split') { const n = h('input', { type: 'number', min: 1, max: 99, value: d.value || 70, style: 'width:90px' }), rest = h('b', {}, (100 - (d.value || 70)) + '%');
+      n.oninput = () => { const p = Math.round(Number(n.value) || 0); rest.textContent = (100 - p) + '%'; ans[d.key] = { key: d.key, value: p }; dirty.add(d.key); };
+      if (pf.decisions.indexOf(d) >= 0) ans[d.key] = { key: d.key, value: d.value || 70 };
+      box.appendChild(h('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap' }, h('span', {}, d.primary), n, h('span', {}, '%  ·  ' + (d.extras || []).join(', ')), rest)); }
+    else if (d.type === 'signatory') { const nm = h('input', { placeholder: 'Name' }), dg = h('input', { placeholder: 'Designation' }), other = () => { ans[d.key] = { key: d.key, value: { name: nm.value.trim(), designation: dg.value.trim() } }; dirty.add(d.key); };
+      nm.oninput = other; dg.oninput = other;
+      box.appendChild(radio(d.key, (d.options || []).concat([{ value: 'OTHER', label: 'Someone else', note: 'Must be authorised to sign for the Company' }]), d.value || null, v => { if (v === 'OTHER') return other(); ans[d.key] = { key: d.key, value: v }; dirty.add(d.key); }));
+      box.appendChild(h('div', { class: 'grid2' }, nm, dg)); }
     else if (d.type === 'sal_approve') { ans.approve = true; box.appendChild(h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: true, onchange: x => { ans.approve = x.target.checked; } }), 'Approve the salary structure (as Payroll/HR)')); }
     else box.appendChild(h('textarea', { placeholder: 'Your answer / decision', oninput: x => { ans[d.key] = { key: d.key, value: x.target.value.trim(), close: d.key }; } }));
-    return h('div', {}, h('b', {}, d.key.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())), box);
+    return h('div', {}, h('b', {}, ({ PARTICULARS: 'Employee particulars', TIME_SPLIT: 'Working-time split', SIGNATORY: 'Signatory', SAL_OPTIONS: 'PF and TDS', SAL_APPROVE: 'Salary approval' })[d.key] || d.key.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())), box);
   };
   const senderSel = { v: pf.relay_ready ? 'RELAY' : 'APP' }, reason = h('input', { placeholder: 'Reason for sending again (required)' });
   const body = h('div', {},
     h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'badge ' + (pf.audit.score === 10 ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, 'Audit ' + pf.audit.score + '/10'),
       h('b', {}, pf.status === 'READY' ? 'Ready to send.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.')),
-    pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi), h('label', { class: 'f' }, 'Basis of these decisions'), ev] : null,
+    pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi)] : null,
+    (pf.review || []).length ? h('details', { open: !pf.decisions.length || null }, h('summary', {}, h('b', {}, 'Check before sending – change anything that is wrong')), (pf.review || []).map(decisionUi)) : null,
+    h('label', { class: 'f' }, 'Basis of these decisions'), ev,
     !pf.decisions.length && pf.missing.length ? [h('h3', {}, 'Still blocking – click to fix'), h('ul', { class: 'small', style: 'color:#b3261e' },
       pf.audit.checks.filter(c => !c.ok).map(c => h('li', { class: 'gov-link', role: 'button', onclick: () => { const m = document.querySelector('.modal-bg'); if (m) m.remove(); govJump(o, c.key, done); } }, c.label.split(':')[0] + (c.note ? ' – ' + c.note : '') + '  → fix')),
       pf.missing.filter(x => !pf.audit.checks.some(c => !c.ok && x.indexOf(c.label.split(':')[0]) === 0) && !/is a draft/.test(x)).map(x => h('li', {}, x)))] : null,
@@ -184,11 +200,12 @@ function govSendDialog(o, pf, done) {
       { value: 'APP', label: 'App account ' + pf.app_sender.from + ' as "' + pf.app_sender.name + '"', note: 'Replies go to ' + pf.app_sender.reply_to + '. The record shows the real sender.' }], senderSel.v, v => { senderSel.v = v; })] : null,
     pf.status === 'ALREADY_SENT' ? reason : null, (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null);
   const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
-  if (pf.decisions.length) buttons.push({ label: 'Apply decisions and regenerate', cls: 'primary', fn: (x, c) => act(x.target, async () => {
+  if (pf.decisions.length || (pf.review || []).length) buttons.push({ label: pf.decisions.length ? 'Apply decisions and regenerate' : 'Apply changes and regenerate', cls: pf.decisions.length ? 'primary' : '', fn: (x, c) => act(x.target, async () => {
     const decisions = Object.keys(ans).filter(k => ans[k] && typeof ans[k] === 'object' && ans[k].key).map(k => ans[k]);
     const next = await call('gov.finalise', { id: o.onb_id, decisions: decisions, pf_applicable: ans.pf, tds_deduct: ans.tds, approve_salary: !!ans.approve, evidence: ev.value.trim() });
     c(); govSendDialog(o, next, done); }, 'Decisions recorded – documents regenerated') });
   if (pf.status === 'READY' || pf.status === 'ALREADY_SENT') buttons.push({ label: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send now', cls: 'primary', fn: (x, c) => act(x.target, async () => {
+    if (dirty.size) throw new Error('You changed something above – click "Apply changes and regenerate" first, then send.');
     await call('gov.send', { id: o.onb_id, sender: senderSel.v, resend_reason: reason.value.trim() || undefined }); c(); done(); }, 'Sent to ' + pf.recipient) });
   modal('Issue onboarding documents – ' + pf.employee, body, buttons);
 }

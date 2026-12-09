@@ -154,6 +154,10 @@ function govResolve_(ctx, onbId, a) {
     else if (key === 'RECORDS_DONE') { before.v = o.stage_records; patch.stage_records = 'DONE'; }
     else if (key === 'ISSUE_TO') { if (!isEmail_(a.value)) throw new Error('Not a valid email.'); before.v = o.issue_email; patch.issue_email = String(a.value).toLowerCase(); }
     else if (key === 'DEPARTMENT') { before.v = o.department; if (str_(a.value)) patch.department = str_(a.value, 120); }
+    else if (key === 'PARTICULARS') { before.v = 'particulars'; patch.particulars = JSON.stringify(govCleanParticulars_(o, a.value || {})); a = Object.assign({}, a, { value: 'employee particulars updated' }); }
+    else if (key === 'SIGNATORY') { const s = govSignatoryChoice_(o, a.value); before.v = govSignatory_(o).name; patch.signatory = JSON.stringify(s); a = Object.assign({}, a, { value: s.name + ', ' + s.designation }); }
+    else if (key === 'TIME_SPLIT') { const p = Math.round(num_(a.value)); if (!(p >= 1 && p <= 99)) throw new Error('Give the primary designation\'s share as a whole number between 1 and 99.');
+      before.v = JSON.stringify(govSplit_(o).pct || {}); govSetSplit_(ctx, o, p, evidence); a = Object.assign({}, a, { value: p + '% / ' + (100 - p) + '%' }); }
     disc.forEach(d => { if (d.key === key || (d.fields || []).indexOf(key) >= 0 || (key === 'JOINING_DATE' && d.key === 'JOINING_DATE_CONFLICT') || (key === 'COMP_BASIS' && d.key === 'COMP_BASIS_CONFLICT')
       || ((key === 'PERSONAL_EMAIL' || key === 'ISSUE_TO') && d.key === 'PERSONAL_EMAIL_MISSING') || (a.close && d.key === a.close)) { d.resolved = true; d.resolution = (a.value !== undefined ? String(a.value) + ' – ' : '') + evidence; d.resolved_by = ctx.email; d.resolved_at = now_(); } });
     patch.discrepancies = JSON.stringify(disc); patch.updated_at = now_();
@@ -180,12 +184,24 @@ function govReadiness_(o) {
     else if (d.key === 'TERMS') { x.type = 'confirm'; x.terms = govTerms_(o); }
     return x;
   });
-  if (sal && (!str_(inp.pf_applicable) || !str_(inp.tds_deduct))) decisions.push({ key: 'SAL_OPTIONS', type: 'sal_options', text: 'Confirm Provident Fund and TDS for this employee.', pf: (J_(sal.result, {}).pf || {}).applies ? 'YES' : 'NO', tds: 'YES',
-    pf_mandatory: !(J_(sal.result, {}).pf || {}).above_ceiling });
+  const salOpt = sal ? { key: 'SAL_OPTIONS', type: 'sal_options', text: 'Provident Fund and TDS for this employee.', pf: str_(inp.pf_applicable).toUpperCase() || ((J_(sal.result, {}).pf || {}).applies ? 'YES' : 'NO'),
+    tds: str_(inp.tds_deduct).toUpperCase() || 'YES', pf_mandatory: !(J_(sal.result, {}).pf || {}).above_ceiling } : null;
+  if (salOpt && (!str_(inp.pf_applicable) || !str_(inp.tds_deduct))) decisions.push(salOpt);
+  const pm = govPartMissing_(o), P = govPart_(o), split = govSplit_(o), asgs = asgFor_(o.onb_id), prim = asgs.find(a => a.asg_type === 'PRIMARY'), sg = govSignatory_(o), rp = govReportingPerson_(o), hs = govHrSignatory_();
+  const partD = { key: 'PARTICULARS', type: 'particulars', text: pm.length ? 'Employee particulars needed for the letter: ' + pm.join(', ') + '. The rest are optional; anything left blank is filled in by the employee on Annexure E.' : 'Employee particulars printed in Annexures C and E.',
+    values: P, need_uan: o.pf_prior_member === 'YES' };
+  if (pm.length) decisions.push(partD);
+  const splitD = split.needed ? { key: 'TIME_SPLIT', type: 'split', text: 'Share of working time between the designation and the additional responsibility. It sets the KPI weights in the single scorecard.',
+    primary: prim ? prim.title : 'Designation', extras: asgs.filter(a => a.asg_type !== 'PRIMARY').map(a => a.title), value: prim && split.pct[prim.asg_id] || 70 } : null;
+  if (splitD && !split.ok) decisions.push(splitD);
+  const review = [salOpt && decisions.indexOf(salOpt) < 0 ? salOpt : null,
+    { key: 'SIGNATORY', type: 'signatory', text: 'Signs the letter for the Company.', value: sg.source || '', current: sg.name ? sg.name + ', ' + sg.designation : '',
+      options: [rp && rp.designation ? { value: 'REPORTING', label: rp.name + ', ' + rp.designation, note: 'Reporting authority' } : null, hs && (!rp || hs.name !== rp.name) ? { value: 'HR', label: hs.name + ', ' + hs.designation, note: 'HR authorised signatory' } : null].filter(Boolean) },
+    pm.length ? null : partD, splitD && split.ok ? splitD : null].filter(Boolean);
   if (sal && sal.status !== 'APPROVED') decisions.push({ key: 'SAL_APPROVE', type: 'sal_approve', text: 'Approve the salary structure (Payroll/HR).', sal_id: sal.sal_id });
   if (!recipient && !decisions.some(d => d.key === 'PERSONAL_EMAIL_MISSING')) decisions.push({ key: 'ISSUE_TO', type: 'email', text: 'Email address to send the documents to.', options: o.official_email ? [{ value: o.official_email, label: 'Official email ' + o.official_email }] : [] });
   return { audit: audit, per_document: { APPOINTMENT_PACK: fails, INTERNAL_FILE: [] }, ready: fails.length ? [] : ['APPOINTMENT_PACK'], not_ready: fails.length ? ['APPOINTMENT_PACK'] : [],
-    send_blockers: (recipient ? [] : ['Recipient email not recorded']).concat(fails), decisions: decisions, recipient: recipient,
+    send_blockers: (recipient ? [] : ['Recipient email not recorded']).concat(fails), decisions: decisions, review: review, recipient: recipient,
     policies_available: readAll_('Policy_Library').filter(p => p.status === 'APPROVED' && p.file_id).map(p => p.name + ' v' + p.version), policies_missing: govCompanyPolicy_() ? [] : ['Company Policy'],
     warnings: govDisc_(o).filter(d => !d.resolved && !d.blocking).map(d => d.key + ': ' + d.text).concat(audit.warnings) };
 }
@@ -199,7 +215,8 @@ function govFinalise_(ctx, onbId, a) {
     govResolve_(ctx, onbId, { key: key, value: d.value, amount: d.amount, email: d.email, terms: d.terms, evidence: str_(d.evidence, 500) || ev, close: d.key });
   });
   let o = onbRow_(onbId), sal = salCurrent_(onbId);
-  if (sal && (a.pf_applicable || a.tds_deduct || (o.comp_basis && o.comp_basis !== 'CONFLICT' && o.comp_basis !== sal.basis))) {
+  const ci = sal ? J_(sal.inputs, {}) : {}, up = v => String(v || '').toUpperCase(), wasApproved = sal && sal.status === 'APPROVED';
+  if (sal && ((a.pf_applicable && up(a.pf_applicable) !== up(ci.pf_applicable)) || (a.tds_deduct && up(a.tds_deduct) !== up(ci.tds_deduct)) || (o.comp_basis && o.comp_basis !== 'CONFLICT' && o.comp_basis !== sal.basis))) {
     const base = readAll_('Salary_Structures').filter(s => s.onb_id === onbId && s.basis === o.comp_basis).sort((x, y) => num_(y.version) - num_(x.version))[0] || sal;
     const inp = Object.assign({}, J_(base.inputs, {}), { basis: o.comp_basis, amount: num_(o.comp_amount) || num_(base.amount), state: o.work_state, gender: o.gender,
       effective_from: o.joining_date || J_(base.inputs, {}).effective_from, pf_prior_member: o.pf_prior_member || '' });
@@ -208,7 +225,8 @@ function govFinalise_(ctx, onbId, a) {
     salSave_(ctx, { onb_id: onbId, input: inp }); sal = salCurrent_(onbId);
     sal = readAll_('Salary_Structures').filter(s => s.onb_id === onbId).sort((x, y) => num_(y.version) - num_(x.version))[0];
   }
-  if (a.approve_salary && sal && sal.status !== 'APPROVED') salApprove_(ctx, sal.sal_id, str_(a.approval_note, 300) || 'Approved in the issue dialog by ' + ctx.user.name);
+  // A PF/TDS choice made here must reach the letter: the new structure replaces an approved one at once (same pay, new option), otherwise it is approved only when HR ticks approval.
+  if (sal && sal.status !== 'APPROVED' && (a.approve_salary || wasApproved)) salApprove_(ctx, sal.sal_id, str_(a.approval_note, 300) || (wasApproved ? 'PF/TDS choice changed in the issue dialog by ' + ctx.user.name + '; replaces the approved structure' : 'Approved in the issue dialog by ' + ctx.user.name));
   govBuild_(ctx, onbId, 'EMPLOYEE'); govBuild_(ctx, onbId, 'INTERNAL');
   return govPreflight_(ctx, onbId);
 }
@@ -240,7 +258,7 @@ function govBuild_(ctx, onbId, audience) {
     const reuse = last && !last.issued_at && !last.accepted_at, ver = reuse ? num_(last.version) : (last ? num_(last.version) + 1 : 1);
     const lh = letterhead_(), fname = docFileNameGov_(o, key, ver, final);
     const markup = key === 'APPOINTMENT_PACK' ? govAppointmentMarkup_(o, final, ver) : govInternalMarkup_(o, audit);
-    const sigs = { COMPANY: { name: lh.signName, designation: lh.signDesig, date: final ? longDate_(today_()) : '', place: '' }, EMPLOYEE: { name: o.subject_name, date: '', place: '' } };
+    const sigs = govSigs_(o, final);
     const html = markupToHtml_(markup, { title: title + ' – ' + o.subject_name, sigs: sigs, watermark: final ? '' : 'DRAFT' });
     const docx = markupToDocx_(markup, fname, { title: title + ' – ' + o.subject_name, sigs: sigs });
     const pdf = docxToPdf_(docx, fname, html);
@@ -301,7 +319,7 @@ function govPreflight_(ctx, onbId) {
     relay_ready: !!(caps.ok && caps.attachments), relay_note: caps.note || '', app_sender: { from: appSender, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), reply_to: emails_(setting_('HR_EMAIL'))[0] || '' },
     package: pk ? { pkg_id: pk.pkg_id, version: num_(pk.version), status: pk.status, email_status: pk.email_status, sent_at: pk.sent_at } : null,
     attached: (doc ? [doc.title + ' (v' + doc.version + (doc.status === 'DRAFT' ? ', DRAFT' : '') + ', PDF)'] : []).concat(pol ? ['Company Policy v' + pol.version + ' (PDF)'] : []),
-    excluded: ['Internal HR File – internal, never emailed', 'Editable Word version – kept in the HR folder for HR use'], audit: rd.audit, decisions: rd.decisions, missing: missing,
+    excluded: ['Internal HR File – internal, never emailed', 'Editable Word version – kept in the HR folder for HR use'], audit: rd.audit, decisions: rd.decisions, review: rd.review, missing: missing,
     policies_missing: rd.policies_missing, warnings: rd.warnings, status: missing.length ? 'BLOCKED' : pk && pk.email_status === 'SENT' ? 'ALREADY_SENT' : 'READY' };
 }
 /**

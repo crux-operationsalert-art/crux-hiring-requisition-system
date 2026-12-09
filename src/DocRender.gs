@@ -58,6 +58,8 @@ function signHtml_(parties, sigs, ack) {
   sigs = sigs || {};
   return '<table class="sig"><tr>' + parties.map(p => {
     const s = sigs[p] || {};
+    if (s.lines) return '<td>' + (ack ? '<div class="ack">I have read, understood and accept the above.</div>' : '') + (s.head ? '<div><b>' + esc_(s.head) + '</b></div>' : '') + '<div class="sp"></div><div class="ln"></div>' +
+      s.lines.map((x, i) => '<div>' + (i ? esc_(x) : '<b>' + esc_(x) + '</b>') + '</div>').join('') + '</td>';
     return '<td>' + (ack ? '<div class="ack">I have read, understood and accept the above.</div>' : '') + '<div class="sp"></div><div class="ln"></div>' +
       '<div><b>' + esc_(PARTY_LABEL_[p] || p) + '</b></div><div>Name: ' + esc_(s.name || '') + '</div>' + (s.designation ? '<div>Designation: ' + esc_(s.designation) + '</div>' : '') +
       '<div>Date: ' + esc_(s.date || '') + '</div><div>Place: ' + esc_(s.place || '') + '</div></td>';
@@ -92,7 +94,7 @@ function markupToHtml_(markup, opts) {
     'h3{font-size:10.5pt;margin:10px 0 4px}p{margin:0 0 8px;text-align:justify}p.ol{padding-left:18px;text-indent:-18px}ul{margin:0 0 8px 0;padding-left:20px}li{margin:0 0 3px}' +
     'table.t{border-collapse:collapse;width:100%;margin:6px 0 10px;page-break-inside:avoid}table.t th{background:#' + B.navy + ';color:#fff;text-align:left;font-size:9.5pt}' +
     'table.t td,table.t th{border:1px solid #' + B.line + ';padding:4px 6px;vertical-align:top}table.t td.k{background:#F1F5FB;font-weight:bold;width:34%}table.sig{width:100%;margin-top:18px;page-break-inside:avoid}table.sig td{width:50%;vertical-align:bottom;padding-right:18px}' +
-    '.sig .sp{height:48px}.sig .ln{border-top:1px solid #' + B.ink + ';width:70%;margin-bottom:4px}.ack{font-style:italic;margin-bottom:6px}.pb{page-break-after:always;height:0}' +
+    '.sig .sp{height:48px}.sig .ln{border-top:1px solid #' + B.ink + ';width:70%;margin-bottom:4px}.ack{font-style:italic;margin-bottom:6px}.pb{page-break-after:always;height:0}.pb+h1,.pb+h2{margin-top:0}' +
     '.ft{border-top:1px solid #' + B.line + ';margin-top:22px;padding-top:6px;font-size:7.5pt;color:#5d6b86;text-align:center}' +
     '.wm{position:absolute;top:40%;left:0;right:0;text-align:center;font-size:72pt;color:rgba(179,0,0,.08);transform:rotate(-24deg);pointer-events:none;font-weight:bold}' +
     '@media print{body{background:#fff}.page{padding:0;max-width:none}}</style></head><body><div class="page">' +
@@ -112,22 +114,24 @@ function wRun_(text, o) {
 function wPara_(text, o) {
   o = o || {};
   const ppr = (o.style ? '<w:pStyle w:val="' + o.style + '"/>' : '') + (o.keepNext ? '<w:keepNext/>' : '') + (o.pageBreakBefore ? '<w:pageBreakBefore/>' : '') +
-    (o.numId ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="' + o.numId + '"/></w:numPr>' : '') + (o.ind ? '<w:ind w:left="' + o.ind + '" w:hanging="' + (o.hang || 0) + '"/>' : '') +
-    (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '') + (o.after !== undefined ? '<w:spacing w:after="' + o.after + '"/>' : '');
+    (o.numId ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="' + o.numId + '"/></w:numPr>' : '') + (o.after !== undefined ? '<w:spacing w:after="' + o.after + '"/>' : '') +
+    (o.ind ? '<w:ind w:left="' + o.ind + '" w:hanging="' + (o.hang || 0) + '"/>' : '') + (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '');
   const content = o.raw !== undefined ? o.raw : runs_(text).map(r => String(r.text).split('\n').map(seg => wRun_(seg, Object.assign({}, o.run || {}, { b: r.b || (o.run || {}).b }))).join('<w:r><w:br/></w:r>')).join('');
   return '<w:p>' + (ppr ? '<w:pPr>' + ppr + '</w:pPr>' : '') + content + '</w:p>';
 }
 function wTable_(rows, head) {
   if (head === undefined) head = true;
-  const cols = Math.max.apply(null, rows.map(r => r.length)), w = Math.floor(9360 / cols), bd = '<w:top w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:left w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:bottom w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:right w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideH w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideV w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/>';
+  const cols = Math.max.apply(null, rows.map(r => r.length)), bd = '<w:top w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:left w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:bottom w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:right w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideH w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/><w:insideV w:val="single" w:sz="4" w:color="' + DOC_BRAND_.line + '"/>';
+  const want = []; for (let c = 0; c < cols; c++) want.push(Math.min(36, Math.max(13, Math.max.apply(null, rows.map(r => String(r[c] || '').replace(/\*\*/g, '').length)))));
+  const sum = want.reduce((s, v) => s + v, 0), ws = want.map(v => Math.floor(9360 * v / sum)); ws[cols - 1] += 9360 - ws.reduce((s, v) => s + v, 0);
   let x = '<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>' + bd + '</w:tblBorders><w:tblCellMar><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>' +
-    Array(cols).fill('<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid>';
+    ws.map(v => '<w:gridCol w:w="' + v + '"/>').join('') + '</w:tblGrid>';
   rows.forEach((r, i) => {
     const hd = head && i === 0;
     x += '<w:tr>' + (hd ? '<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>' : '<w:trPr><w:cantSplit/></w:trPr>');
     for (let c = 0; c < cols; c++) {
       const key = !head && c === 0;
-      x += '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/>' + (hd ? '<w:shd w:val="clear" w:color="auto" w:fill="' + DOC_BRAND_.navy + '"/>' : key ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5FB"/>' : '') + '</w:tcPr>' +
+      x += '<w:tc><w:tcPr><w:tcW w:w="' + ws[c] + '" w:type="dxa"/>' + (hd ? '<w:shd w:val="clear" w:color="auto" w:fill="' + DOC_BRAND_.navy + '"/>' : key ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5FB"/>' : '') + '</w:tcPr>' +
         wPara_(r[c] || '', { after: 40, run: hd ? { b: true, color: 'FFFFFF', sz: 19 } : key ? { b: true, sz: 20 } : { sz: 20 } }) + '</w:tc>';
     }
     x += '</w:tr>';
@@ -141,6 +145,9 @@ function wSign_(parties, sigs, ack) {
     parties.map(() => '<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>';
   parties.forEach(p => {
     const s = sigs[p] || {};
+    if (s.lines) { x += '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + (ack ? wPara_('I have read, understood and accept the above.', { after: 120, run: { i: true } }) : '') +
+      wPara_(s.head || '', { after: 0, run: { b: true } }) + wPara_('', { after: 560 }) + wPara_('', { raw: '<w:r><w:t xml:space="preserve">______________________________</w:t></w:r>', after: 40 }) +
+      s.lines.map((l, i) => wPara_(l, { after: 20, run: { b: !i } })).join('') + '</w:tc>'; return; }
     x += '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + (ack ? wPara_('I have read, understood and accept the above.', { after: 120, run: { i: true } }) : '') +
       wPara_('', { after: 600 }) + wPara_('', { raw: '<w:r><w:t xml:space="preserve">______________________________</w:t></w:r>', after: 40 }) +
       wPara_(PARTY_LABEL_[p] || p, { after: 20, run: { b: true } }) + wPara_('Name: ' + (s.name || ''), { after: 20 }) + (s.designation ? wPara_('Designation: ' + s.designation, { after: 20 }) : '') +
@@ -149,18 +156,21 @@ function wSign_(parties, sigs, ack) {
   return x + '</w:tr></w:tbl>';
 }
 function markupToDocxXml_(markup, sigs) {
-  let x = '';
-  parseMarkup_(markup).forEach((b, i, arr) => {
-    if (b.t === 'title') x += wPara_(b.text, { style: 'Title', jc: 'center' });
-    else if (b.t === 'h2') x += wPara_(b.text, { style: 'Heading1', keepNext: true });
-    else if (b.t === 'h3') x += wPara_(b.text, { style: 'Heading2', keepNext: true });
-    else if (b.t === 'li') x += wPara_(b.text, { numId: 1, after: 60 });
-    else if (b.t === 'ol') x += wPara_(b.n + '.\t' + b.text, { ind: 360, hang: 360, after: 80 });
+  let x = '', pb = false;
+  parseMarkup_(markup).forEach(b => {
+    if (b.t === 'break') { pb = true; return; }
+    const para = ['title', 'h2', 'h3', 'li', 'ol', 'p'].indexOf(b.t) >= 0, pbb = pb && para;
+    if (pb && !para) x += wPara_('', { raw: '<w:r><w:br w:type="page"/></w:r>', after: 0 });
+    pb = false;
+    if (b.t === 'title') x += wPara_(b.text, { style: 'Title', jc: 'center', pageBreakBefore: pbb });
+    else if (b.t === 'h2') x += wPara_(b.text, { style: 'Heading1', keepNext: true, pageBreakBefore: pbb });
+    else if (b.t === 'h3') x += wPara_(b.text, { style: 'Heading2', keepNext: true, pageBreakBefore: pbb });
+    else if (b.t === 'li') x += wPara_(b.text, { numId: 1, after: 60, pageBreakBefore: pbb });
+    else if (b.t === 'ol') x += wPara_(b.n + '.\t' + b.text, { ind: 360, hang: 360, after: 80, pageBreakBefore: pbb });
     else if (b.t === 'table') x += wTable_(b.rows, b.head);
     else if (b.t === 'sign') x += wSign_(b.parties, sigs, false);
     else if (b.t === 'ack') x += wSign_(b.parties, sigs, true);
-    else if (b.t === 'break') x += wPara_('', { raw: '<w:r><w:br w:type="page"/></w:r>' });
-    else x += wPara_(b.text, { jc: /\n/.test(b.text) ? 'left' : 'both' });
+    else x += wPara_(b.text, { jc: /\n/.test(b.text) ? 'left' : 'both', pageBreakBefore: pbb });
   });
   return x;
 }

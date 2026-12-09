@@ -364,8 +364,25 @@ const DATA_FIXES_ = [
   { id: '2026-12-09-f', note: 'Salary structures simplified to company practice (no EPF admin/EDLI, no Labour Welfare Fund): draft structures recalculated as new versions',
     run: ctx => govRecalcSalaries_(ctx) },
   { id: '2026-12-09-g', note: 'Onboarding is a checklist only (no uploads, no documents generated): employee and BA checklists switched to "received / done" ticks',
-    run: ctx => onbChecklistTicksOnly_(ctx) }
+    run: ctx => onbChecklistTicksOnly_(ctx) },
+  { id: '2026-12-09-h', note: 'PF/TDS choices made in the issue dialog were saved as a draft structure and did not reach the letter: those drafts now replace the approved structure (same pay, new option)',
+    run: ctx => govApplyPendingOptions_(ctx) }
 ];
+function govApplyPendingOptions_(ctx) {
+  const out = [], by = {};
+  readAll_('Salary_Structures').forEach(s => { (by[s.onb_id] = by[s.onb_id] || []).push(s); });
+  Object.keys(by).forEach(id => {
+    const list = by[id].sort((a, b) => num_(b.version) - num_(a.version)), last = list[0], appr = list.find(s => s.status === 'APPROVED');
+    if (!last || !appr || last === appr || last.status !== 'DRAFT' || num_(last.version) < num_(appr.version)) return;
+    const li = J_(last.inputs, {}), ai = J_(appr.inputs, {});
+    if (last.basis !== appr.basis || num_(last.amount) !== num_(appr.amount) || !(li.tds_deduct || li.pf_applicable)) return;
+    if (String(li.tds_deduct || '') === String(ai.tds_deduct || '') && String(li.pf_applicable || '') === String(ai.pf_applicable || '')) return;
+    writeRow_('Salary_Structures', appr, { status: 'SUPERSEDED', superseded_by: last.sal_id });
+    writeRow_('Salary_Structures', last, { status: 'APPROVED', approved_by: 'Data fix 2026-12-09-h (choice made by ' + last.created_by + ')', approved_at: now_() });
+    out.push(last.employee_name + ' v' + last.version + ' (TDS ' + (li.tds_deduct || '-') + ', PF ' + (li.pf_applicable || '-') + ')');
+  });
+  return out.length + ' structure(s): ' + out.join('; ');
+}
 /** Deactivate document/upload checklist rows, add the tick rows and re-order to ONB_SEED. Existing ticks are kept. */
 function onbChecklistTicksOnly_(ctx) {
   const rows = readAll_('Lookup_Master'), out = [];

@@ -37,37 +37,104 @@ function kpiTarget_(k, desig) {
   return 'As notified in writing by the reporting authority for the review cycle';
 }
 
+/* ---------------- employee particulars, signatory, time split ---------------- */
+function govPart_(o) { return J_(o.particulars, {}) || {}; }
+function govAge_(dob, on) { const a = String(dob).split('-').map(Number), b = String(on || today_()).split('-').map(Number); let y = b[0] - a[0]; if (b[1] < a[1] || (b[1] === a[1] && b[2] < a[2])) y--; return y; }
+function govCleanParticulars_(o, v) {
+  const out = Object.assign({}, govPart_(o)); v = v || {};
+  if (v.dob !== undefined) { const d = str_(v.dob); if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error('Date of birth must be YYYY-MM-DD.');
+    if (d) { const age = govAge_(d, o.joining_date); if (age < 18 || age > 75) throw new Error('Date of birth gives an age of ' + age + ' at joining – check it.'); } out.dob = d; }
+  if (v.aadhaar_last4 !== undefined) { const x = String(v.aadhaar_last4).replace(/\s/g, ''); if (x && !/^\d{4}$/.test(x)) throw new Error('Enter only the last four digits of the Aadhaar number – the full number is never recorded.'); out.aadhaar_last4 = x; }
+  if (v.uan !== undefined) { const x = String(v.uan).replace(/\s/g, ''); if (x && !/^\d{12}$/.test(x)) throw new Error('UAN is a 12-digit number.'); out.uan = x; }
+  if (v.uan_na !== undefined) out.uan_na = v.uan_na === true || v.uan_na === 'true';
+  ['mobile', 'perm_address', 'curr_address', 'emergency', 'prev_employer'].forEach(k => { if (v[k] !== undefined) out[k] = str_(v[k], 300); });
+  if (out.mobile && !/^\+?[\d][\d\s-]{7,16}$/.test(out.mobile)) throw new Error('The mobile number looks wrong.');
+  return out;
+}
+/** Particulars the letter needs that HR has not recorded yet. */
+function govPartMissing_(o) {
+  const p = govPart_(o);
+  return [!p.dob && 'date of birth', !p.aadhaar_last4 && 'Aadhaar (last four digits)', o.pf_prior_member === 'YES' && !p.uan && !p.uan_na && 'existing UAN'].filter(Boolean);
+}
+function stripHon_(n) { return String(n || '').replace(/^(mr|ms|mrs|dr|shri|smt)\.?\s+/i, '').trim(); }
+function govReportingPerson_(o) { const t = str_(o.reporting_to); if (!t) return null; const i = t.indexOf(','); return { name: stripHon_(i > 0 ? t.slice(0, i) : t), designation: i > 0 ? t.slice(i + 1).trim() : '', email: o.reporting_to_email || '', source: 'REPORTING' }; }
+function govHrSignatory_() { const lh = letterhead_(); return lh.signName ? { name: stripHon_(lh.signName), designation: lh.signDesig || '', source: 'HR' } : null; }
+/** Who signs for the Company: the choice recorded for this employee, else the reporting authority, else the HR authorised signatory. */
+function govSignatory_(o) { const s = J_(o.signatory, {}); if (s && s.name) return s; const r = govReportingPerson_(o); return r && r.designation ? r : (govHrSignatory_() || { name: '', designation: '' }); }
+function govSignatoryChoice_(o, v) {
+  if (v === 'REPORTING') { const r = govReportingPerson_(o); if (!r || !r.designation) throw new Error('Record the reporting authority as "Name, Designation" first.'); return r; }
+  if (v === 'HR') { const r = govHrSignatory_(); if (!r) throw new Error('No HR authorised signatory in Settings.'); return r; }
+  if (v && typeof v === 'object' && str_(v.name) && str_(v.designation)) return { name: stripHon_(str_(v.name, 120)), designation: str_(v.designation, 120), source: 'OTHER' };
+  throw new Error('Choose who signs for the Company.');
+}
+function govPlace_(o) { return str_(o.location).split(',')[0].trim(); }
+/** Share of working time per assignment (needed only when there is an additional responsibility). */
+function govSplit_(o) {
+  const asg = asgFor_(o.onb_id), extra = asg.filter(a => a.asg_type !== 'PRIMARY'), pct = {};
+  asg.forEach(a => { const v = num_((a.time_share || {}).pct); if (v) pct[a.asg_id] = v; });
+  if (!extra.length) { asg.forEach(a => { pct[a.asg_id] = 100; }); return { needed: false, ok: true, pct: pct }; }
+  return { needed: true, ok: asg.every(a => pct[a.asg_id] > 0) && Math.abs(asg.reduce((s, a) => s + (pct[a.asg_id] || 0), 0) - 100) < 0.6, pct: pct };
+}
+function govSetSplit_(ctx, o, p, ev) {
+  const rows = readAll_('Role_Assignments').filter(a => a.onb_id === o.onb_id && a.status !== 'SUPERSEDED'), ex = rows.filter(a => a.asg_type !== 'PRIMARY');
+  if (!ex.length) throw new Error('There is no additional responsibility to split time with.');
+  const each = Math.round((100 - p) / ex.length * 10) / 10;
+  rows.forEach(r => { const ts = J_(r.time_share, {}) || {}, v = r.asg_type === 'PRIMARY' ? p : each;
+    Object.assign(ts, { pct: v, validated: v + '% of working time', validated_by: ctx.email, validated_evidence: ev, validated_at: now_() });
+    writeRow_('Role_Assignments', r, { time_share: JSON.stringify(ts), time_share_status: 'VALIDATED' }); });
+}
+
 /* ---------------- the employee document ---------------- */
+var GOV_SECTIONS_ = [['7', 'Purpose of the role'], ['8', 'Key responsibilities'], ['9', 'Limits of the role'], ['10', 'Decision rights'], ['11', 'Working relationships'], ['14', 'Reporting and review'], ['19', 'Escalation']];
+var GOV_BANDS_TEXT_ = 'Each KPI is scored from 1 to 5 against its target: 5 – Outstanding (110% of target or more); 4 – Exceeds (100–109%); 3 – Meets (90–99%); 2 – Needs improvement (75–89%); 1 – Unsatisfactory (below 75%). ' +
+  'Where a lower figure is better, the same bands apply the other way round. Your overall score is the weighted average of the KPI scores, using the weights above.';
+var GOV_PRECEDENCE_TEXT_ = 'If anything in the documents that make up your employment conflicts, this order applies: (1) applicable law; (2) this letter and its annexures; (3) Company policies and SOPs. ' +
+  'Your designation, compensation, probation, notice period and other terms of employment change only in writing by an authorised representative of the Company. The responsibilities and KPIs in Annexure B may be updated in writing as the role develops; such an update does not change your terms of employment.';
+function cleanSection_(no, body, d) {
+  let b = String(body || '').replace(/^Purpose:\s*/i, '').replace(/\s*Indicative measures:[^\n]*/g, '').replace(/^(\d+)\.(\S)/gm, '$1. $2');
+  const nine = String(((d.sections || []).find(s => s.no === '9') || {}).body || '').trim();
+  if (no === '10' && nine && b.indexOf(nine) >= 0) b = b.replace(nine, '').trim();
+  b = b.replace(/\b(?:the limits in |in )?section 9\b/gi, 'the limits of the role above').replace(/\(?Annexure\s*[–-]\s*KPI matrix\)?/gi, '');
+  let lines = b.split('\n').map(x => x.trim()).filter(Boolean);
+  if (no === '7') lines = lines.map(x => x.charAt(0).toUpperCase() + x.slice(1));
+  else if (lines.length > 1) lines = lines.map(x => /^\d+\.\s/.test(x) || /^-\s/.test(x) ? x : '- ' + x.replace(/^(KRA \d+ – [^:]{3,80}):/, '**$1:**').replace(/^(May decide|Requires prior written approval|No authority[^:]*|Financial limit):/, '**$1:**'));
+  return lines;
+}
 function govAppointmentMarkup_(o, final, ver) {
   const t0 = govTerms_(o), t = {}; Object.keys(t0).forEach(k => { t[k] = final && t0.confirmed_by && typeof t0[k] === 'string' ? t0[k].replace(/\s*\(proposed\)/gi, '') : t0[k]; });
-  const lh = letterhead_(), legal = lh.legal || 'Crux Risk Management Private Limited', issue = longDate_(today_()), doj = longDate_(o.joining_date);
-  const sal = salCurrent_(o.onb_id), r = sal ? J_(sal.result, {}) : null, inp = sal ? J_(sal.inputs, {}) : {};
+  const lh = letterhead_(), legal = lh.legal || 'Crux Risk Management Private Limited', issue = longDate_(today_()), doj = longDate_(o.joining_date), P = govPart_(o);
+  const sal = salCurrent_(o.onb_id), r = sal ? J_(sal.result, {}) : null;
   const asg = asgFor_(o.onb_id), prim = asg.find(a => a.asg_type === 'PRIMARY'), extra = asg.filter(a => a.asg_type !== 'PRIMARY');
-  const pc = prim && prim.charter_id ? findById_('Position_Charters', prim.charter_id) : null, pol = govCompanyPolicy_();
-  const past = o.joining_date && o.joining_date < today_(), F = o.gender === 'F', name = o.subject_name, sal_ = salut_(o);
+  const pc = prim && prim.charter_id ? findById_('Position_Charters', prim.charter_id) : null, pol = govCompanyPolicy_(), split = govSplit_(o);
+  const past = o.joining_date && o.joining_date < today_(), F = o.gender === 'F', name = o.subject_name, sal_ = salut_(o), place = govPlace_(o);
   const pfOn = r && r.pf && r.pf.applies, esiOn = r && r.esi && r.esi.covered, tdsOn = !r || (r.options || {}).tds_deduct !== 'NO';
   const basisWord = { CTC: 'annual Cost to Company (CTC)', GROSS: 'annual gross salary', NET: 'annual take-home' }[o.comp_basis] || 'annual compensation';
+  const probation = String(t.probation || '').split(';')[0].trim(), hours = String(t.hours || 'Monday to Saturday, 10:00 AM to 7:00 PM');
   const L = [];
   if (!final) L.push('**DRAFT – NOT FOR ISSUE.** Items marked [PENDING] must be completed and the document must pass the 10-point audit before issue.', '');
   L.push('| Reference | ' + govRef_(o, ver) + ' |', '| Date of issue | ' + issue + ' |', '| Effective date of joining | ' + pend_(doj, 'effective joining date', final) + ' |', '');
-  L.push('To,', '**' + (sal_ ? sal_ + ' ' : '') + name + '**', 'Email: ' + pend_(o.personal_email || o.official_email, 'email', final), '');
+  L.push('To,', '**' + (sal_ ? sal_ + ' ' : '') + name + '**');
+  if (P.curr_address || P.perm_address) L.push(gm_(P.curr_address || P.perm_address));
+  L.push('Email: ' + pend_(o.issue_email || o.personal_email || o.official_email, 'email', final), '');
   L.push('# Appointment Letter', '**Subject: Appointment as ' + o.designation + ', ' + (o.location || '') + '**', '');
   L.push('Dear ' + (sal_ ? sal_ + ' ' : '') + name + ',', '');
   L.push(past ? 'This letter records your appointment with ' + legal + ' (the "Company") as **' + o.designation + '** with effect from **' + pend_(doj, 'joining date', final) + '**, the date on which you joined. It is issued on ' + issue +
-    ' and records the terms of the employment that commenced on that date; it is not back-dated. The terms below, with Annexures A to F, form your complete terms of employment.'
+    ' and records the terms of the employment that began on that date. The terms below, with Annexures A to F, are your complete terms of employment.'
     : 'We are pleased to appoint you with ' + legal + ' (the "Company") as **' + o.designation + '** with effect from **' + pend_(doj, 'joining date', final) + '**, on the terms below. Annexures A to F form part of this letter.', '');
   L.push('## 1. Appointment and position');
   L.push('| Designation | ' + gm_(o.designation) + ' |', '| Department | ' + gm_(o.department) + ' |', '| Level | ' + gm_(pc ? pc.level : '') + ' |', '| Category of skill | Highly skilled (managerial / professional) |',
     '| Nature of employment | Regular (permanent), full-time' + (o.employment_type && !/full/i.test(o.employment_type) ? ' – ' + gm_(o.employment_type) : '') + ' |', '| Place of work | ' + gm_(o.location) + ' |',
     '| Reporting authority | ' + pend_(o.reporting_to, 'reporting authority', final) + ' |', '| Date of joining | ' + pend_(doj, 'joining date', final) + ' |', '');
-  if (extra.length) L.push('In addition to your designation you are assigned the following responsibility, which does not create a second designation or change your grade or compensation: **' + extra.map(a => a.title).join('; ') + '** (Schedule in Annexure B).', '');
+  if (extra.length) L.push('In addition to your designation you will handle the following responsibility. It is not a second designation and does not change your grade or compensation: **' + extra.map(a => a.title.replace(/\s*\(additional responsibility\)/i, '')).join('; ') + '**.', '');
   L.push('## 2. Duties and responsibilities');
-  L.push(gm_(charterSec_(pc, 7)) || 'Your role purpose, responsibilities, decision rights and KPIs are set out in Annexure B.', '');
-  L.push('Your detailed responsibilities, decision rights, KRAs/KPIs and review mechanism are set out in Annexure B, drawn from the Company\'s approved Position Charter for your designation. You will also carry out other duties of a similar nature that the Company reasonably assigns.', '');
+  const purpose = cleanSection_('7', charterSec_(pc, 7), {}).join(' ');
+  if (purpose) L.push('The purpose of your role is ' + purpose.replace(/^to\s/i, 'to ').replace(/\.$/, '') + '.', '');
+  L.push('Your responsibilities, decision rights and the KPIs on which your performance is reviewed are set out in Annexure B. You will also carry out other duties of a similar nature that the Company reasonably assigns.', '');
   L.push('## 3. Probation and confirmation');
-  L.push('You will be on probation for ' + pend_(t.probation, 'probation period', final) + '. The Company may extend probation in writing. Your employment is confirmed only by a written confirmation from the Company.', '');
+  L.push('You will be on probation for ' + pend_(probation, 'probation period', final) + '. The Company may extend probation in writing. Your employment is confirmed only by a written confirmation from the Company.', '');
   L.push('## 4. Compensation');
-  L.push('Your ' + basisWord + ' is **' + (o.comp_basis === 'CONFLICT' || !o.comp_amount ? pend_('', 'compensation basis and amount', final) : money_(o.comp_amount)) + '**' + (r ? ' (annual gross salary ' + money_(r.gross_annual) + '; CTC ' + money_(r.reconciliation.ctc_annual) + ')' : '') +
+  const others = r ? [o.comp_basis !== 'GROSS' ? 'annual gross salary ' + money_(r.gross_annual) : '', o.comp_basis !== 'CTC' ? 'annual CTC ' + money_(r.reconciliation.ctc_annual) : ''].filter(Boolean).join('; ') : '';
+  L.push('Your ' + basisWord + ' is **' + (o.comp_basis === 'CONFLICT' || !o.comp_amount ? pend_('', 'compensation basis and amount', final) : money_(o.comp_amount)) + '**' + (others ? ' (' + others + ')' : '') +
     '. The component-wise structure, employer contributions, deductions and estimated take-home are in Annexure A. Salary is paid monthly by bank transfer, before the expiry of the seventh day of the following month as required by the Code on Wages, 2019, after statutory and authorised deductions.', '');
   L.push('## 5. Statutory benefits and deductions');
   L.push('- **Provident Fund:** ' + (pfOn ? 'applicable. Employee and employer contributions are made as shown in Annexure A; both shares form part of your CTC.' : 'not applicable at joining (wages above the statutory ceiling and no earlier PF membership, as declared). You will be enrolled if the law requires it.'));
@@ -76,9 +143,9 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('- **Bonus:** under the Code on Wages, 2019 where you are eligible.');
   if (F) L.push('- **Maternity benefit:** you are entitled to maternity benefit under Chapter VI of the Code on Social Security, 2020, including paid maternity leave as provided there.');
   L.push('- **Professional Tax:** deducted as applicable in ' + ({ KA: 'Karnataka', MH: 'Maharashtra' }[o.work_state] || 'the State of work') + '.');
-  L.push('- **Income tax (TDS):** ' + (tdsOn ? 'deducted monthly on the basis of your declarations and the regime you choose.' : 'not deducted at present on the basis of your declarations; you must inform HR immediately if your tax position changes.'), '');
+  L.push('- **Income tax (TDS):** ' + (tdsOn ? 'deducted monthly on the basis of your declarations and the tax regime you choose.' : 'not deducted at source at present, on the basis of your declarations. You must inform HR immediately if your income or tax position changes, so that tax can be deducted as the law requires.'), '');
   L.push('## 6. Working hours, weekly off and attendance');
-  L.push((t.hours || 'Monday to Saturday, 10:00 AM to 7:00 PM') + ', with a lunch break, as set out in the Company Policy (Office Working Hours & Lunch Break). Weekly off: ' + (t.weekly_off || 'Sunday') + '. Attendance is recorded as per Company process; any deviation from working hours must be approved by your reporting authority.', '');
+  L.push(hours.replace(/\.$/, '') + (/(lunch|meal|rest)/i.test(hours) ? '' : ', with a lunch break') + ', as set out in the Company Policy (Office Working Hours & Lunch Break). Weekly off: ' + (t.weekly_off || 'Sunday') + '. Attendance is recorded as per Company process; any deviation from working hours must be approved by your reporting authority.', '');
   L.push('## 7. Leave and holidays');
   L.push('- Paid Leave: ' + (t.leave_el || '15 days per year; carry-forward up to 45 days; unavailed leave encashable at the end of service') + '.');
   L.push('- Casual Leave: ' + (t.leave_slcl || '7 days per year') + '.');
@@ -98,7 +165,7 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('## 14. Verification of documents');
   L.push('Your employment is subject to satisfactory verification of identity, qualifications, previous employment and the documents in Annexure E. Any material misrepresentation or concealment may lead to action, including termination, under the Company Policy and applicable law.', '');
   L.push('## 15. Notice period and separation');
-  L.push('During probation either party may end employment with ' + pend_(t.notice_probation, 'notice during probation', final) + '. After confirmation the notice period is ' + pend_(t.notice_confirmed, 'notice after confirmation', final) +
+  L.push('During probation either party may end employment with ' + pend_(t.notice_probation, 'notice during probation', final) + '. After confirmation the notice period is ' + pend_(String(t.notice_confirmed || '').replace(/^One/, 'one'), 'notice after confirmation', final) +
     '. The Company may accept salary in lieu of notice or relieve you earlier. You will complete a documented handover. Full and final settlement is paid within two working days of separation as required by the Code on Wages, 2019, subject to recovery of Company dues as permitted by law.', '');
   L.push('## 16. Conduct and disciplinary action');
   L.push('Misconduct, fraud, negligence or violation of Company policies may lead to disciplinary action, including termination, after a fair process under the Company Policy and applicable standing orders.', '');
@@ -107,14 +174,14 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('## 18. Non-solicitation');
   L.push('During your employment, and afterwards, you will not use the Company\'s confidential information to solicit its clients or employees. No restraint on your right to take up any lawful profession after separation is intended or imposed.', '');
   L.push('## 19. Order of precedence and changes');
-  L.push(DOC_PRECEDENCE_TEXT, '');
+  L.push(GOV_PRECEDENCE_TEXT_, '');
   L.push('## 20. Governing law and jurisdiction');
   L.push('This appointment is governed by the laws of India. Subject to any mandatory forum under labour law, courts having jurisdiction over your place of work will have jurisdiction. If any term conflicts with applicable law, the law prevails and the remaining terms continue.', '');
   L.push('## 21. Acceptance');
-  L.push('Please sign every page of this letter and its annexures and return a copy to HR within seven days, or confirm by reply email to ' + gm_(setting_('HR_EMAIL') || 'hr@cruxindia.co.in') + ' that you accept these terms.', '');
+  L.push('Please sign this letter and Annexure F, initial the other pages, and return a copy to HR within seven days, or confirm by reply email to ' + gm_(setting_('HR_EMAIL') || 'hr@cruxindia.co.in') + ' that you accept these terms.', '');
   L.push('We welcome you to ' + legal + ' and wish you success.', '');
   L.push('[[SIGN:COMPANY,EMPLOYEE]]', '');
-  L.push('**Enclosures:** Annexure A – Compensation Structure · Annexure B – Role, Responsibilities and Performance · Annexure C – Statutory Particulars of Employment · Annexure D – Undertakings and Policy Acknowledgement · Annexure E – Joining Documents and Nominations · Annexure F – Acceptance of Appointment · Company Policy' + (pol ? ' (v' + gm_(pol.version) + ')' : ''));
+  L.push('**Enclosures:** Annexure A – Compensation Structure · Annexure B – Role, Responsibilities and Performance · Annexure C – Statutory Particulars of Employment · Annexure D – Undertakings and Policy Acknowledgement · Annexure E – Joining Documents and Employee Information · Annexure F – Acceptance · Company Policy' + (pol ? ' (version ' + gm_(pol.version) + ')' : ''));
 
   /* Annexure A */
   L.push('[[PAGEBREAK]]', '# Annexure A – Compensation Structure', name + ' · ' + o.designation + ' · effective ' + pend_(doj, 'joining date', final), '');
@@ -133,47 +200,56 @@ function govAppointmentMarkup_(o, final, ver) {
     L.push('| **Estimated take-home (A − C)** | **' + money_(r.reconciliation.take_home_monthly) + '** | **' + money_(r.reconciliation.take_home_annual) + '** |', '');
     L.push('| Option | Selected |', '|---|---|', '| Provident Fund applicable | ' + (pfOn ? 'Yes' : 'No') + ' |', '| Income tax deducted at source (TDS) | ' + (tdsOn ? 'Yes' : 'No') + ' |',
       '| Gratuity provision within CTC | ' + (r.options && r.options.gratuity_in_ctc ? 'Yes' : 'No – paid on eligibility under law') + ' |', '');
-    L.push('Notes: (1) CTC = gross salary + employer PF contribution (and employer ESI where applicable); your PF, Professional Tax and income tax are deducted from gross salary – both PF shares form part of CTC. (2) Monthly deductions are averages; Professional Tax is higher in February where the State provides. (3) Income tax is an estimate under the new regime; actual TDS depends on your declarations. (4) Wages for statutory purposes are computed as defined in the Code on Wages, 2019.');
+    L.push('Notes: (1) CTC = gross salary + employer PF contribution' + (esiOn ? ' + employer ESI contribution' : '') + '. Your PF and Professional Tax' + (tdsOn ? ' and income tax' : '') + ' are deducted from gross salary; both PF shares form part of CTC. (2) Monthly deductions are averages; Professional Tax is higher in February where the State provides. ' +
+      (tdsOn ? '(3) Income tax is estimated under the new tax regime; actual TDS depends on your declarations. ' : '(3) Income tax is not deducted at source, as recorded above; you remain responsible for any tax payable on your income. ') + '(4) Wages for statutory purposes are computed as defined in the Code on Wages, 2019.');
   }
-  L.push('[[ACK:EMPLOYEE]]');
 
   /* Annexure B */
-  L.push('[[PAGEBREAK]]', '# Annexure B – Role, Responsibilities and Performance', 'Drawn from the approved Position Charter' + (pc ? ' (' + pc.charter_id + ', version ' + pc.version + (pc.effective_date ? ', effective ' + longDate_(pc.effective_date) : '') + ')' : '') + '. ' + KPI_BANDS_TEXT, '');
-  const block = (a, label) => {
-    const c = a.charter_id ? findById_('Position_Charters', a.charter_id) : null, d = c ? J_(c.content, {}) : {};
-    L.push('## ' + label + ': ' + gm_(a.title));
-    L.push('| Item | Detail |', '|---|---|', '| Reports to (for this portfolio) | ' + gm_(a.reports_to || o.reporting_to || '') + ' |', '| Charter | ' + (c ? gm_(c.charter_id + ' v' + c.version) : '—') + ' |',
-      '| Time share and priority | ' + gm_(a.time_share && (a.time_share.validated || a.time_share.proposal) ? (a.time_share.validated || a.time_share.proposal) + (a.time_share_status === 'VALIDATED' ? ' (validated)' : '') : (a.asg_type === 'PRIMARY' ? 'Primary – first priority unless the reporting authority directs otherwise' : '')) + ' |', '');
-    (d.sections || []).filter(s => ['3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '14', '15', '16', '19'].indexOf(s.no) >= 0 && str_(s.body)).forEach(s => {
-      L.push('### ' + s.no + '. ' + s.title); String(s.body).split('\n').filter(x => x.trim()).forEach(x => L.push(/^\d+\.\s/.test(x.trim()) ? x.trim() : x.trim())); L.push('');
-    });
-    const kp = (d.annexures || []).filter(x => x.kpis).reduce((acc, x) => acc.concat(x.kpis), []);
-    if (kp.length) {
-      L.push('### KRA / KPI scorecard', '| KRA – KPI | How it is measured | Source · frequency | Weight % | Target |', '|---|---|---|---|---|');
-      kp.forEach(k => L.push('| ' + ['**' + gm_(k.kra) + '** – ' + gm_(k.kpi), k.formula, gm_(k.source) + ' · ' + gm_(k.frequency), k.weight_proposed || k.weight || '', kpiTarget_(k, a.title)].map(x => String(x).replace(/\|/g, '/')).join(' | ') + ' |'));
-      L.push('');
-    }
+  L.push('[[PAGEBREAK]]', '# Annexure B – Role, Responsibilities and Performance');
+  L.push('This annexure sets out what your role is for, what you are responsible for, what you may decide, and how your performance is measured.' + (extra.length ? ' Part 1 covers your designation and Part 2 your additional responsibility; Part ' + (extra.length + 2) + ' is the single scorecard for both.' : ''), '');
+  const kpisOf = a => { const c = a.charter_id ? findById_('Position_Charters', a.charter_id) : null, d = c ? J_(c.content, {}) : {}; return { d: d, k: (d.annexures || []).filter(x => x.kpis).reduce((acc, x) => acc.concat(x.kpis), []) }; };
+  const parts = (prim ? [prim] : []).concat(extra);
+  parts.forEach((a, i) => {
+    const d = kpisOf(a).d, share = split.pct[a.asg_id];
+    L.push('## ' + (extra.length ? 'Part ' + (i + 1) + ' – ' : '') + (a === prim ? 'Designation: ' : 'Additional responsibility: ') + gm_(a.title.replace(/\s*\(additional responsibility\)/i, '')));
+    if (extra.length) L.push((a === prim ? 'Reports to ' : 'For this responsibility you work to ') + gm_(a.reports_to || o.reporting_to || 'your reporting authority') + '. ' + (share ? 'Share of working time: about ' + share + '%. ' : '') +
+      (a === prim ? 'This is your first priority unless your reporting authority directs otherwise.' : 'Where this responsibility competes for time with your designation, the priority set by your reporting authority applies.'), '');
+    GOV_SECTIONS_.forEach(sx => { const s = (d.sections || []).find(z => z.no === sx[0]); if (!s || !str_(s.body)) return; const lines = cleanSection_(sx[0], s.body, d); if (!lines.length) return;
+      L.push('### ' + sx[1]); lines.forEach(x => L.push(x)); L.push(''); });
+    (d.annexures || []).filter(x => x.rows && /authority/i.test(x.title)).forEach(x => { L.push('### Authority and approval limits'); x.rows.forEach((row, j) => { L.push('| ' + row.map(gm_).join(' | ') + ' |'); if (!j) L.push('|' + row.map(() => '---').join('|') + '|'); }); L.push(''); });
+    (d.annexures || []).filter(x => x.rows && /review|calendar/i.test(x.title)).forEach(x => { L.push('### Review calendar'); x.rows.forEach((row, j) => { L.push('| ' + row.map(gm_).join(' | ') + ' |'); if (!j) L.push('|' + row.map(() => '---').join('|') + '|'); }); L.push(''); });
     (d.annexures || []).filter(x => x.behavioural).forEach(x => { L.push('### Behavioural standards', '| Standard | Measure | Evidence |', '|---|---|---|'); x.behavioural.forEach(b => L.push('| ' + b.map(gm_).join(' | ') + ' |')); L.push(''); });
-    (d.annexures || []).filter(x => x.rows && /authority/i.test(x.title)).forEach(x => { L.push('### ' + gm_(x.title)); x.rows.forEach((row, i) => { L.push('| ' + row.map(gm_).join(' | ') + ' |'); if (!i) L.push('|' + row.map(() => '---').join('|') + '|'); }); L.push(''); });
-    (d.annexures || []).filter(x => x.rows && /review|calendar/i.test(x.title)).forEach(x => { L.push('### ' + gm_(x.title)); x.rows.forEach((row, i) => { L.push('| ' + row.map(gm_).join(' | ') + ' |'); if (!i) L.push('|' + row.map(() => '---').join('|') + '|'); }); L.push(''); });
-  };
-  if (prim) block(prim, 'Primary designation'); else L.push(final ? '' : '[PENDING: Position Charter]');
-  extra.forEach(a => block(a, 'Additional responsibility schedule (designation unchanged)'));
-  if (extra.length) L.push('### Consolidated performance view', 'Each portfolio is scored on its own KPIs. The overall rating is the average of the portfolio scores weighted by the time/priority split above; where portfolios compete for time, the priority rule set by the reporting authority applies.', '');
-  L.push('[[ACK:EMPLOYEE]]');
+  });
+  if (!prim) L.push(final ? '' : '[PENDING: designation]');
+  const sc = [];
+  parts.forEach(a => { const k = kpisOf(a).k; if (!k.length) return; const share = parts.length > 1 ? (split.pct[a.asg_id] || 0) : 100;
+    let w = k.map(x => num_(x.weight_proposed || x.weight)), tot = w.reduce((s, v) => s + v, 0); if (!tot) { w = k.map(() => 100 / k.length); tot = 100; }
+    k.forEach((x, j) => sc.push({ area: a === prim ? x.kra : a.title.replace(/\s*\(additional responsibility\)/i, ''), kpi: x.kpi, how: x.formula, src: gm_(x.source) + ' · ' + gm_(x.frequency), w: w[j] / tot * share, target: kpiTarget_(x, a.title) })); });
+  if (sc.length) {
+    const deflt = 'As notified in writing by the reporting authority for the review cycle', anyT = sc.filter(x => x.target !== deflt).length * 3 > sc.length, fw = v => String(Math.round(v * 10) / 10);
+    if (!anyT) sc.forEach(x => { if (x.target !== deflt && String(x.how).toLowerCase().indexOf(String(x.target).toLowerCase()) < 0) x.how = gm_(x.how) + ' (target: ' + gm_(x.target) + ')'; });
+    L.push('[[PAGEBREAK]]', '## ' + (extra.length ? 'Part ' + (extra.length + 2) + ' – ' : '') + 'Performance scorecard');
+    if (extra.length) L.push('All your KPIs are scored together. The weights reflect the share of your working time: ' + parts.map(a => gm_(a.title.replace(/\s*\(additional responsibility\)/i, '')) + ' ' + (split.pct[a.asg_id] || '—') + '%').join(', ') + '.' +
+      (extra.some(a => !kpisOf(a).k.some(x => num_(x.weight_proposed || x.weight))) ? ' Within the additional responsibility the KPIs carry equal weight.' : ''), '');
+    L.push('| Area – KPI | How it is measured | Source · frequency | Weight' + (anyT ? ' | Target' : '') + ' |', '|---|---|---|---' + (anyT ? '|---' : '') + '|');
+    sc.forEach(x => L.push('| ' + ['**' + gm_(x.area) + '** – ' + gm_(x.kpi), gm_(x.how), x.src, fw(x.w) + '%'].concat(anyT ? [gm_(x.target)] : []).join(' | ') + ' |'));
+    L.push('| **Total** | | | **' + fw(sc.reduce((s, x) => s + x.w, 0)) + '%**' + (anyT ? ' | ' : '') + ' |', '');
+    if (!anyT) L.push('Targets for each KPI are set in writing by your reporting authority at the start of each review cycle.', '');
+    L.push(GOV_BANDS_TEXT_, '');
+  }
 
   /* Annexure C */
   const soc = [pfOn ? 'Provident Fund' : '', esiOn ? 'ESI' : '', 'Gratuity (on eligibility)', 'Bonus (if eligible)', F ? 'Maternity benefit' : ''].filter(Boolean).join(', ');
-  L.push('[[PAGEBREAK]]', '# Annexure C – Statutory Particulars of Employment', 'Particulars required in a letter of appointment under the Occupational Safety, Health and Working Conditions Code, 2020 and the Central Rules, 2026.', '');
-  L.push('| Particular | Detail |', '|---|---|', '| Name of employee | ' + gm_(name) + ' |', '| Date of birth | (to be completed by the employee) |', '| Gender | ' + gm_({ F: 'Female', M: 'Male' }[o.gender] || '(to be completed)') + ' |',
-    '| Aadhaar (last four digits, given with consent) | (to be completed by the employee) |', '| UAN / ESI IP number | ' + gm_(o.pf_prior_member === 'YES' ? '(existing UAN – to be completed)' : '(allotted after enrolment, where applicable)') + ' |',
+  L.push('[[PAGEBREAK]]', '# Annexure C – Statutory Particulars of Employment', 'Particulars required in a letter of appointment under the Occupational Safety, Health and Working Conditions Code, 2020 and the Central Rules made under it.', '');
+  L.push('| Particular | Detail |', '|---|---|', '| Name of employee | ' + gm_(name) + ' |', '| Date of birth | ' + pend_(longDate_(P.dob), 'date of birth', final) + ' |', '| Gender | ' + pend_({ F: 'Female', M: 'Male' }[o.gender], 'gender', final) + ' |',
+    '| Aadhaar (last four digits) | ' + pend_(P.aadhaar_last4 ? 'XXXX XXXX ' + P.aadhaar_last4 : '', 'Aadhaar last four digits', final) + ' |',
+    '| UAN | ' + gm_(P.uan || (o.pf_prior_member === 'YES' ? (P.uan_na ? 'Existing UAN to be linked at joining' : pend_('', 'existing UAN', final)) : pfOn ? 'New UAN to be generated on PF enrolment' : 'Not applicable')) + ' |',
     '| Designation | ' + gm_(o.designation) + ' |', '| Category of skill | Highly skilled |', '| Nature of employment | Regular (permanent), full-time |', '| Date of joining | ' + pend_(doj, 'joining date', final) + ' |',
     '| Place of work | ' + gm_(o.location) + ' |', '| Wages | ' + (r ? 'Basic ' + money_(r.earnings[0].monthly) + ' per month; allowances ' + money_(r.gross_monthly - r.earnings[0].monthly) + ' per month; gross ' + money_(r.gross_monthly) + ' per month (details in Annexure A)' : pend_('', 'wages', final)) + ' |',
-    '| Social security applicable | ' + gm_(soc) + ' |', '| Nature of duties | ' + gm_((charterSec_(pc, 7) || o.designation).slice(0, 300)) + ' |',
+    '| Social security applicable | ' + gm_(soc) + ' |', '| Nature of duties | ' + gm_(purpose ? purpose.charAt(0).toUpperCase() + purpose.slice(1) : o.designation).slice(0, 300) + ' |',
     '| Employer | ' + gm_(legal) + (lh.cin ? ', CIN ' + gm_(lh.cin) : '') + ', ' + gm_(lh.address) + ' |');
   if (setting_('COMPANY_EST_REG')) L.push('| Establishment registration | ' + gm_(setting_('COMPANY_EST_REG')) + ' |');
   L.push('');
-  L.push('Consent: I consent to the Company recording my Aadhaar details for the purposes of my employment and statutory registrations, in accordance with law.', '[[ACK:EMPLOYEE]]');
 
   /* Annexure D */
   L.push('[[PAGEBREAK]]', '# Annexure D – Undertakings and Policy Acknowledgement', '');
@@ -183,24 +259,34 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('| Declaration | Details (write "None" if not applicable) |', '|---|---|', '| Outside employment or business interests | |', '| Relatives working in the Company, its clients or vendors | |', '| Other potential conflicts | |', '');
   L.push('## Company Policy acknowledgement', 'I have received the Company Policy' + (pol ? ' (version ' + gm_(pol.version) + ', effective ' + longDate_(pol.effective_date) + ')' : '') + ', which covers the following, and I will comply with it:', '');
   COMPANY_POLICY_SECTIONS_.forEach((s, i) => L.push((i + 1) + '. ' + s));
-  L.push('', '[[ACK:EMPLOYEE]]');
+  L.push('');
 
   /* Annexure E */
-  L.push('[[PAGEBREAK]]', '# Annexure E – Joining Documents, Nominations and Employee Information', '');
+  L.push('[[PAGEBREAK]]', '# Annexure E – Joining Documents and Employee Information', '');
   L.push('| Document / record | Submitted (Yes/No) | Verified by HR (name, date) |', '|---|---|---|');
   ['Proof of identity and date of birth', 'PAN card and income-tax regime declaration', 'Proof of address and emergency contact', 'Educational and professional certificates', 'Previous employment: relieving letter and last three salary slips',
     'Bank account proof (cancelled cheque) for salary credit', 'UAN and PF nomination (Form 2 / nomination under the Code on Social Security)', 'Gratuity nomination', 'Passport-size photograph', 'Signed appointment letter and annexures']
     .forEach(x => L.push('| ' + x + ' | | |'));
-  L.push('', '| Employee information | Entry |', '|---|---|', '| Full name as per ID | |', '| Date of birth | |', '| Permanent address | |', '| Current address | |', '| Mobile | |',
-    '| Personal email | ' + gm_(o.personal_email) + ' |', '| Emergency contact (name, relation, phone) | |', '| Previous employer and last working day | |', '');
+  L.push('', '| Employee information | Entry |', '|---|---|', '| Full name as per ID | ' + gm_(name) + ' |', '| Date of birth | ' + gm_(longDate_(P.dob)) + ' |', '| Permanent address | ' + gm_(P.perm_address) + ' |', '| Current address | ' + gm_(P.curr_address) + ' |', '| Mobile | ' + gm_(P.mobile) + ' |',
+    '| Personal email | ' + gm_(o.personal_email) + ' |', '| Emergency contact (name, relation, phone) | ' + gm_(P.emergency) + ' |', '| Previous employer and last working day | ' + gm_(P.prev_employer) + ' |', '');
   L.push('| Company asset / access issued | Identifier | Issued on | Employee initials |', '|---|---|---|---|', '| Laptop / device | | | |', '| ID / access card | | | |', '| Email and system accounts | ' + gm_(o.official_email) + ' | | |', '');
-  L.push('Copies are kept securely by HR with access limited to authorised personnel.', '[[ACK:EMPLOYEE]]');
+  L.push('Please complete any blank entries. Copies are kept securely by HR with access limited to authorised personnel.');
 
   /* Annexure F */
-  L.push('[[PAGEBREAK]]', '# Annexure F – Acceptance of Appointment', '');
-  L.push('I, ' + name + ', have read and understood this appointment letter (reference ' + govRef_(o, ver) + ') and Annexures A to E, and the Company Policy. I accept the appointment as ' + o.designation + ' on these terms with effect from ' + pend_(doj, 'joining date', final) + '.', '');
+  L.push('[[PAGEBREAK]]', '# Annexure F – Acceptance', '');
+  L.push('I, ' + name + ', confirm that:', '');
+  L.push('1. I have read and understood this appointment letter (reference ' + govRef_(o, ver) + '), Annexures A to E and the Company Policy, and I accept the appointment as ' + o.designation + ' on these terms with effect from ' + pend_(doj, 'joining date', final) + '.',
+    '2. My particulars in Annexures C and E are correct, and I will inform HR of any change.', '3. My declarations in Annexure D are complete and true.',
+    '4. I consent to the Company recording my personal details, including the last four digits of my Aadhaar number, for my employment and statutory registrations, as permitted by law.', '');
+  L.push('Signed at ' + (place || '____________') + ' on ____________________', '');
   L.push('[[SIGN:EMPLOYEE]]');
   return L.join('\n');
+}
+/** Signature captions for the appointment letter: the details themselves, without "Name:/Date:/Place:" labels. */
+function govSigs_(o, final) {
+  const s = govSignatory_(o), lh = letterhead_(), pl = govPlace_(o);
+  return { COMPANY: { head: 'For ' + (lh.legal || lh.brand), lines: [s.name, s.designation, final ? longDate_(today_()) + (pl ? ', ' + pl : '') : ''].filter(Boolean) },
+    EMPLOYEE: { lines: [o.subject_name, o.designation].filter(Boolean) } };
 }
 
 /* ---------------- the internal HR file ---------------- */
@@ -242,19 +328,19 @@ function govInternalMarkup_(o, audit) {
 function govAudit_(o) {
   const lh = letterhead_(), sal = salCurrent_(o.onb_id), r = sal ? J_(sal.result, {}) : null, inp = sal ? J_(sal.inputs, {}) : {}, rc = r ? r.reconciliation || {} : {};
   const asg = asgFor_(o.onb_id), prim = asg.find(a => a.asg_type === 'PRIMARY'), chs = asg.map(a => a.charter_id ? findById_('Position_Charters', a.charter_id) : null);
-  const terms = govTerms_(o), open = govDisc_(o).filter(d => !d.resolved && d.blocking), pol = govCompanyPolicy_();
+  const terms = govTerms_(o), open = govDisc_(o).filter(d => !d.resolved && d.blocking), pol = govCompanyPolicy_(), sg = govSignatory_(o), pm = govPartMissing_(o), split = govSplit_(o);
   const kpisOk = chs.filter(Boolean).every(c => (J_(c.content, {}).annexures || []).filter(x => x.kpis).reduce((a, x) => a.concat(x.kpis), []).every(k => str_(k.formula) && str_(k.source) && str_(k.frequency)));
   const C = [
-    ['Company identity: legal name, registered address, CIN, logo and authorised signatory', !!(lh.legal && lh.address && lh.cin && lh.logo && lh.signName && lh.signDesig), [!lh.cin && 'CIN', !lh.logo && 'logo', !(lh.signName && lh.signDesig) && 'signatory'].filter(Boolean).join(', ')],
+    ['Company identity: legal name, registered address, CIN, logo and the person signing for the Company', !!(lh.legal && lh.address && lh.cin && lh.logo && sg.name && sg.designation), [!lh.cin && 'CIN', !lh.logo && 'logo', !(sg.name && sg.designation) && 'signatory'].filter(Boolean).join(', ')],
     ['Reference number, date of issue and effective date of joining (distinct; joining date confirmed)', o.joining_date_status === 'CONFIRMED' && !!o.joining_date, o.joining_date ? '' : 'joining date not confirmed'],
-    ['Employee and position particulars: name, designation, department, place of work, reporting authority, recipient email', !!(o.subject_name && o.designation && o.department && o.location && o.reporting_to && (o.personal_email || o.official_email)),
-      [!o.reporting_to && 'reporting authority', !(o.personal_email || o.official_email) && 'email'].filter(Boolean).join(', ')],
+    ['Employee and position particulars: name, date of birth, Aadhaar (last four digits), designation, department, place of work, reporting authority, recipient email', !!(o.subject_name && o.designation && o.department && o.location && o.reporting_to && (o.personal_email || o.official_email)) && !pm.length,
+      [!o.reporting_to && 'reporting authority', !(o.personal_email || o.official_email) && 'email'].concat(pm).filter(Boolean).join(', ')],
     ['OSH Rule 6 particulars: skill category, nature of employment, wages, social security, nature of duties' + (o.gender === 'F' ? ', maternity benefit' : ''), !!r && !!prim, !r ? 'no salary structure' : !prim ? 'no designation' : ''],
     ['Compensation basis confirmed; structure approved by Payroll/HR; reconciliation checks pass', !!r && sal.status === 'APPROVED' && o.comp_status !== 'CONFLICT' && rc.check_ctc && rc.check_net && rc.check_components,
       !r ? 'no structure' : sal.status !== 'APPROVED' ? 'structure v' + sal.version + ' not approved' : o.comp_status === 'CONFLICT' ? 'basis not confirmed' : ''],
     ['Employment terms confirmed: probation, notice, hours, leave (consistent with Company Policy)', !!(terms.confirmed_by && terms.probation && terms.notice_probation && terms.notice_confirmed), terms.confirmed_by ? '' : 'terms not confirmed'],
-    ['Role: approved Position Charter(s); KPIs with formula, source and frequency; assignments validated', !!prim && chs.every(c => c && c.status === 'APPROVED') && kpisOk && asg.every(a => a.status === 'APPROVED'),
-      !prim ? 'no primary designation' : chs.some(c => !c || c.status !== 'APPROVED') ? 'charter not approved' : !kpisOk ? 'KPI definition incomplete' : asg.some(a => a.status !== 'APPROVED') ? 'assignment not validated' : ''],
+    ['Role: approved Position Charter(s); KPIs with formula, source and frequency; assignments validated; working-time split set for an additional responsibility', !!prim && chs.every(c => c && c.status === 'APPROVED') && kpisOk && asg.every(a => a.status === 'APPROVED') && split.ok,
+      !prim ? 'no primary designation' : chs.some(c => !c || c.status !== 'APPROVED') ? 'charter not approved' : !kpisOk ? 'KPI definition incomplete' : asg.some(a => a.status !== 'APPROVED') ? 'assignment not validated' : !split.ok ? 'working-time split not set' : ''],
     ['Statutory benefits and deductions declared with explicit PF and TDS choices', !!r && !!(r.options && r.options.pf_applicable && r.options.tds_deduct) && !!str_(inp.pf_applicable) && !!str_(inp.tds_deduct), 'PF/TDS choice not recorded'],
     ['Legal protections and policies: Company Policy approved and enclosed; confidentiality, DPDP, IP, conflict of interest, precedence, governing law; no post-employment non-compete', !!pol, pol ? '' : 'Company Policy not in the Policy Library'],
     ['No unresolved placeholders and no blocking open issues', !open.length, open.map(d => d.key).join(', ')]

@@ -110,7 +110,7 @@ var SCHEMA = {
     'updated_at', 'completed_at', 'notes', 'payroll', 'monthly_recovery', 'claim_ref', 'rec_id', 'payroll_by', 'payroll_at',
     'hiring_source', 'requesting_authority', 'override_reason', 'instruction_ref', 'reporting_to', 'reporting_to_email', 'official_email',
     'personal_email', 'gender', 'work_state', 'joining_date', 'joining_date_status', 'joining_date_evidence', 'comp_basis', 'comp_amount',
-    'comp_status', 'pf_prior_member', 'employee_code', 'discrepancies', 'stage_recruitment', 'stage_docs_issued', 'stage_onboarding', 'stage_records', 'terms', 'issue_email'],
+    'comp_status', 'pf_prior_member', 'employee_code', 'discrepancies', 'stage_recruitment', 'stage_docs_issued', 'stage_onboarding', 'stage_records', 'terms', 'issue_email', 'particulars', 'signatory'],
   // ---- HR governance (v3) ----
   Position_Charters: ['charter_id', 'root_id', 'designation', 'department', 'level', 'version', 'status', 'effective_date', 'content', 'open_points',
     'sources', 'created_by', 'created_at', 'updated_at', 'approved_by', 'approved_at', 'superseded_by', 'history'],
