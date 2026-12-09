@@ -370,7 +370,8 @@ const DATA_FIXES_ = [
   { id: '2026-12-10-i', note: 'JD Library: the two reference JDs supplied by HR (HR Talent Acquisition Intern, HR Operations Intern) with their one-page layout', run: ctx => jdSeedReference_(ctx) },
   { id: '2026-12-10-j', note: 'Every employee onboarding record joins the governed flow (role assignment and charter, standard terms, decisions for missing details)', run: ctx => govInitAll_(ctx) },
   { id: '2026-12-10-k', note: 'One-page PDFs of the reference JDs saved to 02_Job_Description_Library', run: ctx => jdSaveReferencePdfs_(ctx) },
-  { id: '2026-12-10-l', note: 'JD PDF engine comparison samples (HTML converter vs Google Docs import)', run: ctx => jdEngineSamples_(ctx) }
+  { id: '2026-12-10-l', note: 'JD PDF engine comparison samples (HTML converter vs Google Docs import)', run: ctx => jdEngineSamples_(ctx) },
+  { id: '2026-12-10-m', note: 'Reference JD PDFs regenerated in the final layout (old copies and engine samples removed)', run: ctx => jdRefreshReferencePdfs_(ctx) }
 ];
 function govApplyPendingOptions_(ctx) {
   const out = [], by = {};

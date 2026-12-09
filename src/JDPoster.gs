@@ -96,25 +96,25 @@ function jdPosterHtml_(p, mode) {
   html += (p.eyebrow ? '<div style="margin-top:12px;font-size:7.8pt;font-weight:bold;color:' + B.red + ';letter-spacing:1px">' + esc_(p.eyebrow) + '</div>' : '<div style="height:12px"></div>') +
     '<div style="font-size:24pt;font-weight:bold;color:' + B.navy + ';margin:2px 0 2px">' + esc_(p.title) + '</div>' + (tagline ? '<div style="font-size:11.5pt;margin-bottom:8px">' + tagline + '</div>' : '');
   // stats band
-  html += '<table style="width:100%;background:' + B.navy + ';color:#fff;margin:4px 0 10px"><tr>' + stats.map((s, i) => '<td style="background:' + B.navy + ';width:25%;padding:9px 10px;' + (i ? 'border-left:1px solid #2f4a9a' : '') + '">' +
-    '<div style="font-size:14pt;font-weight:bold;' + (i === 1 ? 'color:#ff6b7d' : '') + '">' + esc_(s[0]) + '</div><div style="font-size:6.8pt;color:#c9d4f2">' + esc_(s[1]) + '</div></td>').join('') + '</tr></table>';
+  html += '<table style="width:100%;border-top:3px solid ' + B.navy + ';border-bottom:1px solid ' + B.navy + ';margin:4px 0 10px"><tr>' + stats.map((s, i) => '<td style="width:25%;padding:7px 10px;' + (i ? 'border-left:1px solid ' + B.line : '') + '">' +
+    '<div style="font-size:14pt;font-weight:bold;color:' + (i === 1 ? B.red : B.navy) + '">' + esc_(s[0]) + '</div><div style="font-size:6.8pt;color:' + B.muted + '">' + esc_(s[1]) + '</div></td>').join('') + '</tr></table>';
   // two columns
   let left = h3('Who we are') + '<p>' + esc_(jdAbout_()) + '</p>';
   if (p.duties.length) left += h3(hiring ? 'What you\'ll actually do' : 'What you are responsible for') + '<table style="width:100%">' + p.duties.map(d => '<tr><td style="width:12px;color:' + B.red + ';font-size:8pt;padding-top:2px">&#9670;</td><td style="padding:0 0 5px;border-bottom:1px dotted ' + B.line + '">' +
     (d[0] ? '<b style="color:' + B.navy + '">' + esc_(d[0]) + '.</b> ' : '') + jdInline_(d[1]) + '</td></tr>').join('') + '</table>';
   if (p.context_text) left += h3(p.context_title || 'More than the job') + '<p>' + jdInline_(p.context_text) + '</p>';
   if (p.chips.length) left += '<div style="margin:2px 0 8px">' + p.chips.map(c => '<span style="display:inline-block;border:1px solid ' + B.navy + ';color:' + B.navy + ';border-radius:9px;padding:1px 7px;margin:0 4px 4px 0;font-size:7.4pt;font-weight:bold">' + esc_(c) + '</span>').join('') + '</div>';
-  if (p.callout_text) left += '<table style="width:100%;margin-top:4px"><tr><td style="border-left:3px solid ' + B.red + ';background:#fdecef;padding:7px 10px">' +
+  if (p.callout_text) left += '<table style="width:100%;margin-top:4px"><tr><td style="border-left:3px solid ' + B.red + ';padding:5px 10px">' +
     (p.callout_title ? '<div style="color:' + B.red + ';font-weight:bold;font-size:10pt;margin-bottom:2px">' + esc_(p.callout_title) + '</div>' : '') + jdInline_(p.callout_text) + '</td></tr></table>';
-  const box = (title, inner, dark) => '<table style="width:100%;margin-bottom:9px"><tr><td style="background:' + (dark ? B.navy : B.panel) + ';color:' + (dark ? '#fff' : B.ink) + ';padding:8px 10px">' +
-    '<div style="font-weight:bold;font-size:9pt;color:' + (dark ? '#fff' : B.navy) + ';margin-bottom:5px">' + esc_(title) + '</div>' + inner + '</td></tr></table>';
+  const box = (title, inner, dark) => '<table style="width:100%;margin-bottom:9px"><tr><td style="' + (dark ? 'border:2px solid ' + B.navy : 'border:1px solid ' + B.line + ';border-top:3px solid ' + B.navy) + ';color:' + B.ink + ';padding:7px 10px">' +
+    '<div style="font-weight:bold;font-size:9pt;color:' + B.navy + ';margin-bottom:5px">' + esc_(title) + '</div>' + inner + '</td></tr></table>';
   let right = '';
   if (p.role.length) right += box(hiring ? 'THE ROLE' : 'YOUR ROLE', '<table style="width:100%">' + p.role.map(r => '<tr><td style="width:36%;color:' + B.muted + ';padding:2px 4px 3px 0;font-size:8pt;border-bottom:1px solid ' + B.line + '">' + esc_(r[0]) + '</td>' +
     '<td style="font-weight:bold;padding:2px 0 3px;font-size:8pt;border-bottom:1px solid ' + B.line + '">' + jdInline_(r[1]).replace(/\s*\/\/\s*/g, '<br>') + '</td></tr>').join('') + '</table>');
   if (p.fit.length) right += box((p.fit_title || (hiring ? 'You\'ll fit if you' : 'What we expect')).toUpperCase(), p.fit.map(f => '<div style="margin:0 0 4px 8px;text-indent:-8px;font-size:8pt">&bull; ' + jdInline_(f) + '</div>').join(''));
-  if (hiring && p.process.length) right += box('HOW WE HIRE', '<table style="width:100%"><tr>' + p.process.map(s => '<td style="background:#fff;text-align:center;font-weight:bold;font-size:7.4pt;color:' + B.navy + ';padding:5px 2px;border:3px solid ' + B.panel + '">' + esc_(s) + '</td>').join('') + '</tr></table>');
+  if (hiring && p.process.length) right += box('HOW WE HIRE', '<table style="width:100%"><tr>' + p.process.map(s => '<td style="text-align:center;font-weight:bold;font-size:7.4pt;color:' + B.navy + ';padding:5px 2px;border:1px solid ' + B.line + '">' + esc_(s) + '</td>').join('') + '</tr></table>');
   if (hiring) right += box('Interested?', '<div style="font-size:8.5pt">Send your CV to</div><div style="font-size:11pt;font-weight:bold">' + esc_(p.apply_email || hr) + '</div>' +
-    (p.apply_subject ? '<div style="font-size:7.4pt;color:#c9d4f2;margin-top:3px">Subject: ' + esc_(p.apply_subject) + '</div>' : ''), true);
+    (p.apply_subject ? '<div style="font-size:7.4pt;color:' + B.muted + ';margin-top:3px">Subject: ' + esc_(p.apply_subject) + '</div>' : ''), true);
   else right += box('Questions?', '<div style="font-size:8pt">Your reporting authority or HR at <b>' + esc_(hr) + '</b>. This page summarises your role; your appointment letter and its annexures govern your terms of employment.</div>');
   html += '<table style="width:100%"><tr><td style="width:62%;padding-right:12px">' + left + '</td><td style="width:38%">' + right + '</td></tr></table>';
   html += '<div style="border-top:1px solid ' + B.line + ';margin-top:10px;padding-top:5px;font-size:6.8pt;color:' + B.muted + '">' +
@@ -127,7 +127,7 @@ function jdLogoSrc_() { try { const b = logoBytes_(); if (b) return 'data:' + (b
 /** PDF engine: HTML (Apps Script converter) or DOCS (import into Google Docs, export PDF). Setting JD_PDF_ENGINE. */
 function jdPosterPdf_(p, mode, name, engine) { return jdHtmlToPdf_(jdPosterHtml_(p, mode), name, engine); }
 function jdHtmlToPdf_(html, name, engine) {
-  engine = engine || setting_('JD_PDF_ENGINE') || 'HTML';
+  engine = engine || setting_('JD_PDF_ENGINE') || 'HTML'; // the HTML converter drops background colours, so the page uses borders and coloured text only
   if (engine === 'DOCS') {
     try {
       const boundary = 'crux' + Utilities.getUuid().replace(/-/g, ''), tok = ScriptApp.getOAuthToken();
@@ -243,4 +243,11 @@ function jdEngineSamples_(ctx) {
   const f = folder_('02_Job_Description_Library'), j = readAll_('JD_Library').find(x => bool_(x.is_current) && x.title === JD_REFERENCE_[0].title); if (!j) return 'no reference JD';
   const p = jdPosterFromJd_(j, null);
   return ['HTML', 'DOCS'].map(e => f.createFile(jdPosterPdf_(p, 'HIRING', 'ENGINE_TEST_' + e + '_' + jdFileName_(p.title, 'HIRING'), e)).getId()).join(', ');
+}
+
+/** Data fix: replace the earlier reference-JD PDFs and engine samples with the final layout. */
+function jdRefreshReferencePdfs_(ctx) {
+  const f = folder_('02_Job_Description_Library'), it = f.getFiles(); let n = 0;
+  while (it.hasNext()) { const x = it.next(), nm = x.getName(); if (/^ENGINE_TEST_/.test(nm) || JD_REFERENCE_.some(r => nm === jdFileName_(r.title, 'HIRING') + '.pdf')) { x.setTrashed(true); n++; } }
+  return 'Removed ' + n + ' old file(s). ' + jdSaveReferencePdfs_(ctx);
 }
