@@ -30,7 +30,7 @@ function sheet_(name) {
   return sh;
 }
 /** Tabs that may be created, and columns that may be appended, without running setup() (added in v3; data already there is untouched). */
-var SELF_HEAL_TABS_ = ['Position_Charters', 'Role_Assignments', 'Statutory_Rules', 'Salary_Structures', 'Doc_Packages', 'Policy_Library', 'Business_Metrics', 'Onboarding', 'HR_Documents'];
+var SELF_HEAL_TABS_ = ['Staff', 'Staff_Cases', 'Position_Charters', 'Role_Assignments', 'Statutory_Rules', 'Salary_Structures', 'Doc_Packages', 'Policy_Library', 'Business_Metrics', 'Onboarding', 'HR_Documents'];
 
 function headers_(name) {
   if (DB_.head[name] && DB_.head[name].length) return DB_.head[name];
@@ -133,7 +133,9 @@ function writeRows_(name, objs) {
   invalidate_(name);
 }
 
+var DB_WRITES_ = 0;   // bumped on every write – lets per-request memos (e.g. the joining-kit audit) know the data changed
 function append_(name, obj) {
+  DB_WRITES_++;
   if (BUFFER_[name]) { (DB_.pending[name] = DB_.pending[name] || []).push(obj); return obj; }
   writeRows_(name, [obj]);
   return obj;
@@ -182,6 +184,7 @@ function deleteRows_(name, rowNums) {
 }
 
 function writeRow_(name, rowObj, patch) {
+  DB_WRITES_++;
   const head = headers_(name);
   const merged = Object.assign({}, rowObj, patch);
   sheet_(name).getRange(rowObj._row, 1, 1, head.length).setValues([rowFromObj_(head, merged)]);

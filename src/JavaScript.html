@@ -49,8 +49,12 @@ async function act(btn, fn, okMsg) {
 }
 const quiet = p => p.catch(() => null);
 /** Screen data: show the last copy immediately, refresh in the background and repaint if it changed. */
+const RCT = {};
+/** Put data the server already sent (e.g. inside a page's single call) into the screen cache, so the sections render without calling again. */
+function seedRC(method, args, data) { if (data === undefined || data === null) return; const k = method + JSON.stringify(args || {}); RC[k] = data; RCT[k] = Date.now(); }
 function readCall(method, args) {
   const key = method + JSON.stringify(args || {}), view = S.view, params = S.params;
+  if (RCT[key] && Date.now() - RCT[key] < 8000 && RC[key] !== undefined) { delete RCT[key]; return Promise.resolve(RC[key]); }
   const fresh = call(method, args).then(d => { const changed = JSON.stringify(d) !== JSON.stringify(RC[key]); RC[key] = d; return { d: d, changed: changed }; });
   if (RC[key] !== undefined) {
     fresh.then(x => { if (x.changed && S.view === view && S.params === params && !S.w) go(view, params, true); }).catch(() => null);
@@ -170,7 +174,7 @@ function signOut() { const done = () => { signOutLocal(); try { location.reload(
 function navItems() {
   const q = S.queue || {}, n = (q.deptHead || []).length + (q.finance || []).length, items = [['dashboard', 'Dashboard', 'home'], ['new', 'New requisition', 'plus'], ['mine', 'My requisitions', 'list', (q.returned || []).length]];
   if (S.me.isDeptHead || has('FINANCE') || n) items.push(['approvals', 'My approvals', 'check', n]);
-  if (staff()) items.push(['hr', 'HR desk', 'brief']);
+  if (staff()) items.push(['hiring', 'Hiring', 'brief'], ['people', 'People', 'users']);
   items.push(['jd', 'JD library', 'book']);
   if (staff() || has('FINANCE')) items.push(['recv', 'BA receivables', 'rupee']);
   if (staff() || has('FINANCE')) items.push(['reports', 'Reports', 'chart']);
@@ -190,11 +194,11 @@ function topBar(withMenu) {
     h('button', { class: 'sm ghost', title: 'Sign out', onclick: signOut }, icon('out')));
 }
 function shell(content) {
-  const items = navItems(), main = ['dashboard', 'new', 'mine', 'approvals'], work = ['hr', 'jd', 'recv', 'reports', 'admin'], ops = ['gov', 'docs', 'docreview', 'onb', 'mydocs', 'charges', 'accounts'];
+  const items = navItems(), main = ['dashboard', 'new', 'mine', 'approvals'], work = ['hiring', 'people', 'gov', 'jd', 'reports', 'admin'], ops = ['recv', 'docs', 'docreview', 'onb', 'mydocs', 'charges', 'accounts'];
   const link = i => h('a', { class: S.view === i[0] || (i[0] === 'new' && S.view === 'wizard' && !S.params.id) ? 'on' : '', onclick: () => { $('#side').classList.remove('open'); go(i[0]); } }, icon(i[2]), i[1], i[3] ? h('span', { class: 'count' }, i[3]) : null);
   const side = h('nav', { class: 'side', id: 'side' }, h('div', { class: 'sec' }, 'Requisitions'), items.filter(i => main.indexOf(i[0]) >= 0).map(link),
     items.some(i => work.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, 'Workspace') : null, items.filter(i => work.indexOf(i[0]) >= 0).map(link),
-    items.some(i => ops.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, 'HR operations') : null, items.filter(i => ops.indexOf(i[0]) >= 0).map(link),
+    items.some(i => ops.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, staff() ? 'Finance & partners' : 'HR operations') : null, items.filter(i => ops.indexOf(i[0]) >= 0).map(link),
     h('div', { class: 'sec' }, 'Support'), items.filter(i => ['help', 'profile'].indexOf(i[0]) >= 0).map(link));
   return h('div', {}, topBar(true), h('div', { class: 'shell' }, side, h('main', { class: 'main' }, h('div', { id: 'main' }, content), footer())));
 }
@@ -207,6 +211,8 @@ async function go(view, params, silent) {
   // inside a hire's journey page, the request, employee record and onboarding views refresh the journey instead of leaving it
   if (S.view === 'journey' && S.jr && params && ['detail', 'govemp', 'onbDetail'].indexOf(view) >= 0 && [S.jr.req, S.jr.onb].indexOf(params.id) >= 0) {
     params = { req: S.jr.req, onb: S.jr.onb, jump: params.jump || (view === 'onbDetail' ? 'ONB' : undefined) }; view = 'journey'; silent = true; }
+  else if (view === 'govemp' && !(params && params.embedded)) { params = { onb: params && params.id, jump: params && params.jump }; view = 'journey'; }   // one page per hire
+  else if (view === 'hr' && staff()) view = 'hiring';
   if (view !== 'journey') S.jr = null;
   S.view = view; S.params = params || {};
   if (view === 'signup') return render(vSignup());
@@ -763,7 +769,7 @@ function hrPanel(r) {
       .map(c => h('span', { class: 'opt' + (checks[c[0]] ? ' on' : ''), onclick: e => { checks[c[0]] = !checks[c[0]]; e.target.classList.toggle('on'); } }, c[1]))),
     h('h3', {}, 'Recruitment'), h('div', { class: 'grid' }, field({ k: 'recruiter_email', l: 'Assigned recruiter', t: 'select', o: (S.L.HR_USERS || []).map(u => u.value) }, p), field({ k: 'hr_target_date', l: 'Internal target date', t: 'date' }, p),
       field({ k: 'sourcing_plan', l: 'Sourcing plan / channel', o: ['Job portals', 'Employee referrals', 'Agency', 'Social media', 'Walk-in drive', 'Internal movement', 'Campus'] }, p),
-      field({ k: 'candidate_name', l: 'Selected candidate(s)' }, p), field({ k: 'offer_date', l: 'Offer date', t: 'date' }, p),
+      field({ k: 'candidate_name', l: 'Selected candidate name(s) – separate with commas', ph: 'e.g. Pratiksha Chougule, Resham Khan' }, p), field({ k: 'offer_date', l: 'Offer date', t: 'date' }, p),
       field({ k: 'joining_date', l: 'Joining date', t: 'date' }, p), field({ k: 'positions_filled', l: 'Positions filled', t: 'number' }, p), field({ k: 'closure_outcome', l: 'Closure outcome' }, p),
       field({ k: 'hr_remarks', l: 'Remarks', t: 'textarea', full: 1 }, p))),
     h('div', { class: 'grid', style: 'margin-top:10px' }, closed ? null : h('div', {}, h('label', { class: 'f' }, 'Move status to'), stSel), field({ k: 'comment', l: 'Status change note (required for hold / cancel / going back)', full: 1 }, p)),

@@ -472,6 +472,7 @@ function hrUpdate_(ctx, id, p) {
     }
     const before = gates_(r0).every(g => g.met), after = gates_(Object.assign({}, r0, patch)).every(g => g.met);
     if (!before && after && RECRUITMENT_STATUSES.indexOf(r0.status) >= 0) { events.push(['HR_VERIFIED', {}]); convSystem_(ctx, r0, 'HR verification complete – all approvals and requirements received. Sourcing unlocked.'); }
+    if (patch.candidate_name !== undefined && str_(patch.candidate_name) && !/[a-z]{2}/i.test(patch.candidate_name)) throw new Error('"Selected candidate(s)" takes names (separate several with commas), not a number. Use "Positions filled" for the count.');
     if (patch.positions_filled !== undefined) { patch.positions_filled = patch.positions_filled === '' ? '' : Math.min(num_(r0.positions), Math.max(0, num_(patch.positions_filled))); }
     let r1 = null;
     if (p.status && p.status !== r0.status) {

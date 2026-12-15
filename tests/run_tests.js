@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, runDailyJobs, runHourlyJobs, readAll_, DB_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, addHours_, inWorkHours_, rateSuggest_ };';
 const quietConsole = { log: () => { }, error: () => { }, warn: () => { } };
@@ -32,7 +32,7 @@ const set = (adm, k, v) => call(adm, 'admin.settingSave', { key: k, value: v });
 // ---------- setup ----------
 S.props.GIS_CLIENT_ID = CID; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f,2026-12-09-g';
 const log = X.setup();
-ok('setup() creates folders, spreadsheet, 27 tabs (14 + 6 v2.0 + 7 governance v3)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 27, Object.keys(Object.values(S.ss)[0].sheets).join(','));
+ok('setup() creates folders, spreadsheet, 29 tabs (14 + 6 v2.0 + 7 governance v3 + 2 People)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 29, Object.keys(Object.values(S.ss)[0].sheets).join(','));
 ok('setup() seeds confirmed HR mailbox hr@cruxindia.co.in and Finance BA notices on', X.settings_().HR_EMAIL === 'hr@cruxindia.co.in' && X.settings_().FINANCE_NOTIFY_BA_INFO === 'TRUE');
 ok('setup() creates Conversation, Stage_Log, BA_Receivables tabs and TAT matrix', ['Conversation', 'Stage_Log', 'BA_Receivables'].every(t => Object.values(S.ss)[0].sheets[t]) && rows('Lookup_Master').filter(l => l.category === 'TAT').length >= 10);
 S.activeUser = ''; ok('setup() refuses to run for a web user', /script owner/.test((() => { try { X.setup(); } catch (e) { return e.message; } })())); S.activeUser = undefined;
@@ -190,7 +190,7 @@ ok('    Reinitiation links old ID, fresh approvals, closes old request', reSub.p
 let lc = call(hr, 'req.get', { id: assistId });
 ok('L1. HR sourcing locked until gates met (lists missing items)', /Sourcing is locked until: .*HR: form completeness verified.*Recruiter assigned/.test(callErr(hr, 'hr.update', { id: assistId, patch: { status: 'SOURCING' } }) || ''));
 ok('L2. Gates show approvals met, HR checks pending', lc.gates.find(g => g.key === 'dept').met && lc.gates.find(g => g.key === 'und').met && !lc.gates.find(g => g.key === 'complete').met);
-ok('L3. Invalid jump APPROVED → FILLED rejected by lifecycle', /cannot move/.test(callErr(hr, 'hr.update', { id: assistId, patch: { status: 'FILLED', joining_date: '2027-01-01', candidate_name: 'X' } }) || ''));
+ok('L3. Invalid jump APPROVED → FILLED rejected by lifecycle', /cannot move/.test(callErr(hr, 'hr.update', { id: assistId, patch: { status: 'FILLED', joining_date: '2027-01-01', candidate_name: 'Test Candidate' } }) || ''));
 ok('L4. Next statuses offered = lifecycle table', JSON.stringify(lc.next_statuses) === JSON.stringify(['SOURCING', 'ON_HOLD', 'CANCELLED', 'CLOSED_UNFILLED']));
 ok('L5. Receivable COMMITTED on undertaking acceptance (₹15,000×2 + 18%)', (() => { const x = rows('BA_Receivables').find(r => r.req_id === assistId); return x && x.status === 'COMMITTED' && Number(x.total) === 35400; })());
 ok('L6. Finance got receivable email (info only)', S.mails.some(m => /New BA receivable/.test(m.subject) && /finance@/.test(m.to) && m.subject.indexOf(assistId) > 0));

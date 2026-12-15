@@ -40,7 +40,7 @@ with sync_playwright() as p:
     # HR dashboard + nav
     open_as(page, 'hr')
     t = page.inner_text('body')
-    ok('HR sees HR operations nav; fee screens hidden while BA hiring fees are off', all(x in t for x in ['HR Document Centre', 'Onboarding']) and 'BA charge control' not in t and 'MIS & Accounts' not in t)
+    ok('HR sees one Hiring tab, People and HR setup (no separate Onboarding/Document Centre tabs); fee screens hidden while BA hiring fees are off', all(x in t for x in ['Hiring', 'People', 'HR setup']) and 'HR Document Centre' not in t and 'BA charge control' not in t and 'MIS & Accounts' not in t)
     ok('HR dashboard shows HR operations counters', 'HR operations' in t and 'Signatures pending' in t)
     shot(page, '01_hr_dashboard')
 

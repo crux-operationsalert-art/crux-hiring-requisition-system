@@ -33,14 +33,14 @@ function govJump(o, target, refresh) {
   };
   (map[target] || (() => sec('gov-sec-docs')))();
 }
-const govTabs = (cur) => h('div', { class: 'tabs' }, [['home', 'Dashboard'], ['emps', 'Employees'], ['charters', 'Position Charter Library'], ['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['policies', 'Policy library'], ['md', 'New MD-directed hire']]
-  .map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => go('gov', { tab: t[0] }) }, t[1])));
+const govTabs = (cur) => h('div', { class: 'tabs' }, [['charters', 'Role designs (KRAs, KPIs, SOP)'], ['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['policies', 'Policy library'], ['md', 'New MD-directed hire'], ['@docs', 'Letter templates'], ['@onb', 'BA onboarding']]
+  .map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => t[0][0] === '@' ? go(t[0].slice(1)) : go('gov', { tab: t[0] }) }, t[1])));
 const money = n => '₹ ' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const kvTable = rows => h('div', { class: 'tbl' }, h('table', {}, h('tbody', {}, rows.map(r => h('tr', {}, h('th', { style: 'width:38%;text-align:left' }, r[0]), h('td', {}, r[1] === '' || r[1] == null ? '—' : r[1]))))));
 
 VIEWS.gov = async p => {
-  const tab = p.tab || 'home', wrap = h('div', {}, h('h1', {}, 'HR Governance'), h('div', { class: 'muted small', style: 'margin:-6px 0 10px' },
-    'One record per employee: recruitment closure, versioned documents, standard Position Charters, statutory salary structure and acceptance – with a permanent audit trail.'), govTabs(tab));
+  const tab = ['home', 'emps'].indexOf(p.tab) >= 0 || !p.tab ? 'charters' : p.tab, wrap = h('div', {}, h('h1', {}, 'HR setup'), h('div', { class: 'muted small', style: 'margin:-6px 0 10px' },
+    'The standards the joining kit is built from. Day-to-day work happens in Hiring (new joiners) and People (current staff).'), govTabs(tab));
   const body = await ({ home: govHome, emps: govEmps, charters: govCharters, salary: govSalary, rules: govRules, policies: govPolicies, md: govMdForm }[tab] || govHome)(p);
   wrap.appendChild(body); return wrap;
 };
@@ -167,8 +167,7 @@ function govAcceptDlg(x, done) {
 }
 async function govSendFlow(e, o, done) {
   await act(e.target, async () => {
-    await call('gov.build', { id: o.onb_id, audience: 'EMPLOYEE' }); await call('gov.build', { id: o.onb_id, audience: 'INTERNAL' });
-    govSendDialog(o, await call('gov.preflight', { id: o.onb_id }), done);
+    govSendDialog(o, await call('gov.preflight', { id: o.onb_id }), done);   // opens at once; the kit is generated when decisions are applied or with the button in the dialog
   });
 }
 /** The issue dialog: decisions still needed (with their options), the 10-point audit, sender choice and the send button – all on one screen. */
@@ -232,6 +231,8 @@ function govSendDialog(o, pf, done) {
       { value: 'APP', label: 'App account ' + pf.app_sender.from + ' as "' + pf.app_sender.name + '"', note: 'Replies go to ' + pf.app_sender.reply_to + '. The record shows the real sender.' }], senderSel.v, v => { senderSel.v = v; })] : null,
     pf.status === 'ALREADY_SENT' ? reason : null, (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null);
   const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
+  if (pf.need_build && !pf.decisions.length) buttons.push({ label: pf.audit.score === pf.audit.max ? 'Generate the final joining kit' : 'Generate a draft to check', cls: 'primary', fn: (x, c) => act(x.target, async () => {
+    await call('gov.build', { id: o.onb_id, audience: 'EMPLOYEE' }); c(); govSendDialog(o, await call('gov.preflight', { id: o.onb_id }), done); }, 'Joining kit generated') });
   if (pf.decisions.length || (pf.review || []).length) buttons.push({ label: pf.decisions.length ? 'Apply decisions and regenerate' : 'Apply changes and regenerate', cls: pf.decisions.length ? 'primary' : '', fn: (x, c) => act(x.target, async () => {
     const decisions = Object.keys(ans).filter(k => ans[k] && typeof ans[k] === 'object' && ans[k].key).map(k => ans[k]);
     const next = await call('gov.finalise', { id: o.onb_id, decisions: decisions, pf_applicable: ans.pf, tds_deduct: ans.tds, approve_salary: !!ans.approve, evidence: ev.value.trim() });
@@ -364,33 +365,58 @@ VIEWS.govcharter = async p => {
 
 
 
+
+/* ================= Hiring: every hire in one list, one next step each; click → the hire's page ================= */
+VIEWS.hiring = async p => {
+  const d = await readCall('hiring.list'), f = Object.assign({ bucket: '', q: '' }, p.filters || {});
+  const rows = d.rows.filter(r => (!f.bucket || r.bucket === f.bucket) && (!f.q || (r.req_id + ' ' + r.designation + ' ' + r.location + ' ' + r.people.map(x => x.name).join(' ')).toLowerCase().indexOf(f.q.toLowerCase()) >= 0));
+  const set = (k, v) => go('hiring', { filters: Object.assign({}, f, { [k]: v }) }, true);
+  const q = h('input', { placeholder: 'Search name, role, branch or HR-2026-…', value: f.q, onkeydown: e => { if (e.key === 'Enter') set('q', e.target.value.trim()); } });
+  return h('div', {},
+    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'Hiring'), h('button', { class: 'sm', onclick: () => go('gov', { tab: 'md' }) }, '+ MD-directed hire')),
+    h('div', { class: 'muted small', style: 'margin:-6px 0 10px' }, 'Every hire from request to the end of onboarding. Click a row to open its page – all the steps are there, in order.'),
+    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:10px' }, h('span', { class: 'opt' + (!f.bucket ? ' on' : ''), onclick: () => set('bucket', '') }, 'All (' + d.rows.length + ')'),
+      d.buckets.filter(b => b.n || b.key === f.bucket).map(b => h('span', { class: 'opt' + (f.bucket === b.key ? ' on' : ''), onclick: () => set('bucket', b.key) }, b.label + ' (' + b.n + ')'))),
+    h('div', { class: 'row', style: 'gap:6px;margin-bottom:8px' }, q, h('button', { class: 'sm', onclick: () => set('q', q.value.trim()) }, 'Search'), f.q ? h('button', { class: 'sm ghost', onclick: () => set('q', '') }, 'Clear') : null),
+    table([{ l: 'Hire', f: r => [h('b', {}, r.designation), h('div', { class: 'small muted' }, r.req_id + ' · ' + r.location + (r.md ? ' · MD-directed' : ''))] },
+      { l: 'People', f: r => r.people.length ? h('div', {}, r.people.map(x => h('div', {}, h('a', { onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id }); } }, x.name), x.blocking ? h('a', { class: 'small', style: 'color:#c0392b;margin-left:6px', onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id, open: 1 }); } }, x.blocking + ' to decide') : null, x.percent ? h('span', { class: 'small muted' }, ' · ' + x.percent + '%') : null))) : h('span', { class: 'small muted' }, r.positions + ' to fill') },
+      { l: 'Next step', f: r => h('div', { class: 'small' }, h('span', { class: 'badge ' + ({ DONE: 'ok', CLOSED: 'grey', SEND: 'warn', APPROVAL: '' }[r.bucket] || 'warn') }, (d.buckets.find(b => b.key === r.bucket) || {}).label), h('div', { style: 'margin-top:3px' }, r.next)) }],
+      rows, r => go('journey', r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }), 'Nothing here.'));
+};
+
 /* ================= One HR journey per hire: request → approvals → recruitment → onboarding → joining kit → e-mail → checklist ================= */
 VIEWS.journey = async p => {
-  const jr = await call('journey.get', { req: p.req, onb: p.onb });
+  const jr = await call('journey.get', { req: p.req, onb: p.onb, with_data: true });
+  if (jr.data) { if (jr.req) seedRC('req.get', { id: jr.req.req_id }, jr.data.req); if (jr.onb) { seedRC('gov.employee', { id: jr.onb.onb_id }, jr.data.gov); seedRC('onb.get', { id: jr.onb.onb_id }, jr.data.onb); } }
   S.jr = { req: jr.req && jr.req.req_id, onb: jr.onb && jr.onb.onb_id };
   const scroll = id => { const el = document.getElementById(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); } };
   const chip = (st, i) => h('div', { class: 'jr-step ' + st.status.toLowerCase(), role: 'button', title: st.note || (st.status === 'DONE' ? 'Done' : 'Go to this step'), onclick: () => st.key === 'KIT' || st.key === 'SENT' ? (scroll('gov-sec-docs'), st.status !== 'DONE' && st.key === 'SENT' ? null : null) : scroll(st.where) },
     h('span', { class: 'n' }, st.status === 'DONE' ? '✓' : String(i + 1)), h('div', {}, h('b', {}, st.label), st.note ? h('div', { class: 'small' }, st.note) : null));
   const title = jr.onb ? jr.onb.subject_name + ' – ' + jr.onb.designation : (jr.req.designation + ' – ' + jr.req.req_id);
   const wrap = h('div', {},
-    h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go(jr.onb ? 'gov' : 'hr', jr.onb ? { tab: 'emps' } : {}) }, '← Back'), h('h1', { class: 'grow' }, title),
+    h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('hiring') }, '← Hiring'), h('h1', { class: 'grow' }, title),
       jr.onb && jr.onb.md ? h('span', { class: 'badge warn' }, 'MD-directed') : null),
     h('div', { class: 'muted small' }, [jr.req ? 'Requisition ' + jr.req.req_id : '', jr.onb ? 'Onboarding ' + jr.onb.onb_id : '', jr.onb ? jr.onb.location : jr.req.location].filter(Boolean).join(' · ')),
     h('div', { class: 'jr-steps' }, jr.steps.map(chip)),
-    jr.others.length ? h('div', { class: 'alert info' }, 'Other people hired on this requisition: ', jr.others.map(x => h('a', { style: 'margin-right:10px', onclick: () => go('journey', { onb: x.onb_id }) }, x.subject_name))) : null);
+    jr.others.length || (jr.req && jr.req.left > 0 && jr.onb) ? h('div', { class: 'alert info' }, jr.others.length ? 'Other people on this requisition: ' : '', jr.others.map(x => h('a', { style: 'margin-right:10px', onclick: () => go('journey', { onb: x.onb_id }) }, x.subject_name)),
+      jr.req && jr.req.left > 0 && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0 ? h('button', { class: 'sm primary', style: 'margin-left:8px', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: jr.req.req_id, employment_type: jr.req.employment_type }) }, '+ Start onboarding for the next candidate (' + jr.req.left + ' of ' + jr.req.positions + ' left)') : null) : null);
   const add = (id, label, node) => { wrap.appendChild(h('div', { id: id, class: 'jr-sec' }, h('div', { class: 'jr-h' }, label), node)); };
-  if (jr.req) { try { add('jr-req', '1–3 · Request, approvals and recruitment', await VIEWS.detail({ id: jr.req.req_id, embedded: true })); } catch (e) { add('jr-req', 'Request', h('div', { class: 'alert bad' }, e.message)); } }
+  const safe = pr => pr.catch(e => h('div', { class: 'alert bad' }, e.message));
+  const [nReq, nGov, nOnb] = await Promise.all([jr.req ? safe(VIEWS.detail({ id: jr.req.req_id, embedded: true })) : null,
+    jr.onb && jr.onb.payroll !== 'BA' ? safe(VIEWS.govemp({ id: jr.onb.onb_id, embedded: true, jump: p.jump && p.jump !== 'ONB' ? p.jump : undefined })) : null,
+    jr.onb ? safe(VIEWS.onbDetail({ id: jr.onb.onb_id, embedded: true })) : null]);
+  if (nReq) add('jr-req', '1–3 · Request, approvals and recruitment', nReq);
   if (!jr.onb) {
     const canStart = jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0;
     add('jr-start', '4 · Start onboarding', h('div', { class: 'card' }, canStart ? [h('p', {}, 'When the candidate is selected, start onboarding here. Everything after this – role, salary, particulars, the joining kit and the e-mail – happens on this page.'),
       h('button', { class: 'primary', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: jr.req.req_id, subject_name: jr.req.candidate || '', employment_type: jr.req.employment_type }) }, '+ Start onboarding for the selected candidate')]
       : h('div', { class: 'muted' }, 'Available once the request is approved.')));
   } else if (jr.onb.payroll !== 'BA') {
-    try { add('jr-gov', '5–8 · Joining details, role and KPIs, salary, joining kit and e-mail', await VIEWS.govemp({ id: jr.onb.onb_id, embedded: true, jump: p.jump && p.jump !== 'ONB' ? p.jump : undefined })); } catch (e) { add('jr-gov', 'Employee record', h('div', { class: 'alert bad' }, e.message)); }
+    add('jr-gov', '5–8 · Joining details, role and KPIs, salary, joining kit and e-mail', nGov);
   }
-  if (jr.onb) { try { add('jr-onb', '9 · Onboarding checklist (tick only – no employee documents are uploaded here)', await VIEWS.onbDetail({ id: jr.onb.onb_id, embedded: true })); } catch (e) { add('jr-onb', 'Onboarding', h('div', { class: 'alert bad' }, e.message)); } }
+  if (nOnb) add('jr-onb', '9 · Onboarding checklist (tick only – no employee documents are uploaded here)', nOnb);
   const target = p.jump === 'ONB' ? 'jr-onb' : !p.jump && p.step ? (jr.steps.find(x => x.key === p.step) || {}).where : !p.jump && jr.current ? (jr.steps.find(x => x.key === jr.current) || {}).where : '';
-  if (target) setTimeout(() => scroll(target), 400);
+  if (p.open) setTimeout(() => scroll('gov-sec-open'), 900); else if (target) setTimeout(() => scroll(target), 400);
   return wrap;
 };
 
@@ -475,6 +501,6 @@ async function govMdForm() {
         discrepancies: [].concat(m.joining_date ? [] : [{ key: 'JOINING_DATE_CONFLICT', text: 'Effective joining date not given.' }], m.personal_email ? [] : [{ key: 'PERSONAL_EMAIL_MISSING', text: 'Personal email not recorded.' }],
           m.reporting_to ? [] : [{ key: 'REPORTING_TO', text: 'Reporting authority not recorded.' }], m.comp_basis === 'CONFLICT' ? [{ key: 'COMP_BASIS_CONFLICT', text: 'Compensation basis not confirmed.' }] : [],
           [{ key: 'TERMS', text: 'Employment terms (probation, notice, leave, hours) to be confirmed by HR.' }]) });
-      go('govemp', { id: r.record.onb_id }); }, 'MD-directed record created – hiring closed') }, 'Create MD-directed record'));
+      go('journey', { onb: r.record.onb_id }); }, 'MD-directed record created – hiring closed') }, 'Create MD-directed record'));
 }
 </script>

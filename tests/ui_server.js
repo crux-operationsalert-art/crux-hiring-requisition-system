@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), http = require('http');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_ };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client';
@@ -21,7 +21,9 @@ if (process.argv.indexOf('--gov') > 0) { const put = (id, name, bytes, mime) => 
 S.props.GIS_CLIENT_ID = CID; S.props.GEMINI_API_KEY = 'TEST-KEY'; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c' + (process.argv.indexOf('--gov') > 0 ? '' : ',2026-12-09-e,2026-12-09-f,2026-12-09-g'); X.setup();
 login('admin', 'operations.alert@cruxindia.co.in', 'Ops Admin');
 const A = T.admin, set = (k, v) => call(A, 'admin.settingSave', { key: k, value: v });
-set('HR_EMAIL', 'hr@cruxindia.co.in'); if (process.argv.indexOf('--gov') > 0) { set('MAIL_RELAY_URL', 'https://script.google.com/macros/s/mail-relay/exec'); set('DOC_SIGNATORY_NAME', 'Test Signatory'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR (test)'); } set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
+set('HR_EMAIL', 'hr@cruxindia.co.in'); if (process.argv.indexOf('--gov') > 0) { set('MAIL_RELAY_URL', 'https://script.google.com/macros/s/mail-relay/exec'); set('DOC_SIGNATORY_NAME', 'Test Signatory'); set('DOC_SIGNATORY_DESIGNATION', 'Head – HR (test)');
+  X.withLock_(() => [['PUNE:T-1', 'T-1', 'Test Staff One', 'Pune', 'Back Office Executive', 'WORKING', 'F'], ['PUNE:T-2', 'T-2', 'Test Staff Two', 'Pune', 'Field Executive', 'WORKING', 'M'], ['PUNE:T-3', 'T-3', 'Test Staff Left', 'Pune', 'Field Executive', 'RESIGNED', 'M']]
+    .forEach(r => X.append_('Staff', { staff_id: r[0], emp_code: r[1], name: r[2], branch: r[3], designation: r[4], status: r[5], gender: r[6], doj: '2024-03-01', lwd: r[5] === 'RESIGNED' ? '2026-06-30' : '', created_at: new Date().toISOString() }))); X.finish_(); } set('HR_EMAIL_CONFIRMED', 'TRUE'); set('EMAIL_ENABLED', 'TRUE'); set('FINANCE_EMAILS', 'finance@cruxindia.co.in');
 call(A, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Operations', parent: '*', label: 'dh.ops@cruxindia.co.in', extra: 'alt.ops@cruxindia.co.in' } });
 call(A, 'admin.lookupSave', { row: { category: 'ROUTING', value: 'Business Associates', parent: '*', label: 'dh.ops@cruxindia.co.in' } });
 call(A, 'rate.save', { rate: { category: 'Executive', grade_slab: 'Slab A – Entry / Executive', fee: 15000, tax_pct: 18, effective_from: '2026-01-01', expenses: 'Ads at actuals', payment_terms: '15 days' } });

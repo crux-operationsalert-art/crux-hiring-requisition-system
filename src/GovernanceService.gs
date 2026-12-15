@@ -236,7 +236,7 @@ function govFinalise_(ctx, onbId, a) {
   }
   // A PF/TDS choice made here must reach the letter: the new structure replaces an approved one at once (same pay, new option), otherwise it is approved only when HR ticks approval.
   if (sal && sal.status !== 'APPROVED' && (a.approve_salary || wasApproved)) salApprove_(ctx, sal.sal_id, str_(a.approval_note, 300) || (wasApproved ? 'PF/TDS choice changed in the issue dialog by ' + ctx.user.name + '; replaces the approved structure' : 'Approved in the issue dialog by ' + ctx.user.name));
-  govBuild_(ctx, onbId, 'EMPLOYEE'); govBuild_(ctx, onbId, 'INTERNAL');
+  govBuild_(ctx, onbId, 'EMPLOYEE');   // the internal HR file is built when the kit is sent (it is never e-mailed)
   return govPreflight_(ctx, onbId);
 }
 /* ---------------- Document generation ---------------- */
@@ -268,13 +268,17 @@ function govBuild_(ctx, onbId, audience) {
     const k = govKit_(o, vers), sigs = govSigs_(o, final), folder = govFolder_(o, audience === 'INTERNAL' ? 'Internal HR Records' : 'Appointment & Employment');
     const titleOf = key => key === 'INTERNAL_FILE' ? GOV_DOC_TYPES.find(x => x[0] === key)[2] : key === 'SOP' ? k.sopTitle : key === 'CNDA' ? k.cndaTitle : (KIT_DOCS_.find(x => x[0] === key) || [])[1];
     const blobs = [], docIds = [], out = [];
-    keys.forEach(key => {
-      const last = lastOf(key), reuse = last && !last.issued_at && !last.accepted_at, ver = vers[key], title = titleOf(key), fname = kitFileName_(o, key, ver, final, k);
+    const built = keys.map(key => {
+      const ver = vers[key], title = titleOf(key), fname = kitFileName_(o, key, ver, final, k);
       const markup = key === 'INTERNAL_FILE' ? govInternalMarkup_(o, audit) : key === 'APPOINTMENT_PACK' ? govAppointmentMarkup_(o, final, ver, vers) : key === 'SOP' ? govSopMarkup_(o, final, ver, vers)
         : key === 'CNDA' ? govCndaMarkup_(o, final, ver, vers) : govAssetFormMarkup_(o, final, ver, vers);
       const initials = key === 'CNDA' ? 'BOTH' : key === 'ASSET_FORM' || key === 'INTERNAL_FILE' ? '' : 'EMPLOYEE', image = key === 'APPOINTMENT_PACK' || key === 'SOP';
       const ro = { title: title + ' – ' + o.subject_name, sigs: sigs, watermark: final ? '' : 'DRAFT', initials: initials, sigImage: image && final };
-      const html = markupToHtml_(markup, ro), docx = markupToDocx_(markup, fname, ro), pdf = docxToPdf_(docx, fname, html);
+      return { key: key, ver: ver, title: title, fname: fname, html: markupToHtml_(markup, ro), docx: markupToDocx_(markup, fname, ro) };
+    });
+    const pdfs = docxToPdfBatch_(built.map(b => ({ docx: b.docx, name: b.fname, html: b.html })));   // parallel conversion
+    built.forEach((b, bi) => {
+      const key = b.key, last = lastOf(key), reuse = last && !last.issued_at && !last.accepted_at, ver = b.ver, title = b.title, fname = b.fname, html = b.html, docx = b.docx, pdf = pdfs[bi];
       const pdfId = folder.createFile(pdf.setName(fname + '.pdf')).getId(), docxId = folder.createFile(docx.setName(fname + '.docx')).getId();
       let row;
       if (reuse) {
@@ -291,7 +295,7 @@ function govBuild_(ctx, onbId, audience) {
         append_('HR_Documents', row);
         if (last) writeRow_('HR_Documents', last, { superseded_by: id });
       }
-      docIds.push(row.doc_id); blobs.push(DriveApp.getFileById(pdfId).getBlob().setName(fname + '.pdf'), DriveApp.getFileById(docxId).getBlob().setName(fname + '.docx'));
+      docIds.push(row.doc_id); blobs.push(pdf.copyBlob().setName(fname + '.pdf'), docx.copyBlob().setName(fname + '.docx'));
       out.push({ key: key, title: title, doc_id: row.doc_id, version: ver, final: final, blockers: audit.checks.filter(c => !c.ok).map(c => c.label) });
     });
     const pol = govCompanyPolicy_();
@@ -350,13 +354,14 @@ function govPreflight_(ctx, onbId) {
   const doc = pk ? J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(Boolean)[0] : null;
   const cc = emails_(setting_('ONB_ISSUE_CC') || setting_('HR_EMAIL')).concat(bool_(setting_('ONB_ISSUE_CC_REPORTING', 'TRUE')) && o.reporting_to_email ? [o.reporting_to_email] : []);
   const appSender = Session.getEffectiveUser().getEmail();
-  const missing = [].concat(rd.send_blockers, !pk ? ['Generate the appointment letter first'] : [], pk && pk.status !== 'FINAL' ? ['The joining kit is a draft (checklist ' + rd.audit.score + '/' + rd.audit.max + ')'] : []);
+  const missing = [].concat(rd.send_blockers, !pk ? ['Generate the joining kit first'] : [], pk && pk.status !== 'FINAL' ? ['The joining kit is a draft (checklist ' + rd.audit.score + '/' + rd.audit.max + ')'] : []);
   return { employee: o.subject_name, recipient: rd.recipient, cc: cc.filter((v, i, a) => v && a.indexOf(v) === i), sender: caps.ok && caps.attachments ? caps.sender : '', sent_via: caps.via,
     relay_ready: !!(caps.ok && caps.attachments), relay_note: caps.note || '', app_sender: { from: appSender, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), reply_to: emails_(setting_('HR_EMAIL'))[0] || '' },
     package: pk ? { pkg_id: pk.pkg_id, version: num_(pk.version), status: pk.status, email_status: pk.email_status, sent_at: pk.sent_at } : null,
     attached: (pk ? J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(Boolean).map(d => d.title + ' (v' + d.version + (d.status === 'DRAFT' ? ', DRAFT' : '') + ', PDF)') : []).concat(pol ? ['Company Policy & Code of Conduct, version ' + pol.version + ' (PDF)'] : []),
     excluded: ['Internal HR File – internal, never emailed', 'Editable Word versions – kept in the HR folder for HR use'].concat(rd.audit.kit.indexOf('CNDA') >= 0 ? ['Confidentiality Agreement originals – signed in wet ink on stamp paper with two witnesses'] : []), audit: rd.audit, decisions: rd.decisions, review: rd.review, missing: missing,
-    policies_missing: rd.policies_missing, warnings: rd.warnings, status: missing.length ? 'BLOCKED' : pk && pk.email_status === 'SENT' ? 'ALREADY_SENT' : 'READY' };
+    policies_missing: rd.policies_missing, warnings: rd.warnings, status: missing.length ? 'BLOCKED' : pk && pk.email_status === 'SENT' ? 'ALREADY_SENT' : 'READY',
+    need_build: !pk || (rd.audit.score === rd.audit.max && pk.status !== 'FINAL') };
 }
 /**
  * One click: send the welcome email with the appointment letter (PDF) and the Company Policy to the employee.
@@ -402,6 +407,7 @@ function govSend_(ctx, onbId, a) {
       audit_(ctx, 'PACKAGE_SENT', 'Onboarding', onbId, o.req_id, 'email', '', to, 'Package v' + pk.version + ' (' + files.length + ' attachments) from ' + from + ', ref ' + ref);
       append_('Email_Log', { email_id: uid_('E'), at: now_(), event: 'ONB_PACKAGE', req_id: o.req_id, to: to, cc: pf.cc.join(','), subject: mail.subject, status: 'SENT', error: '', message_id: ref, thread_id: '', attempts: 1, payload: JSON.stringify({ pkg: pk.pkg_id, from: from }) });
     });
+    try { govBuild_(ctx, onbId, 'INTERNAL'); } catch (e2) { console.error('internal file after send', e2); }
     return govPreflight_(ctx, onbId);
   } catch (e) {
     withLock_(() => { const p2 = findById_('Doc_Packages', pk.pkg_id); writeRow_('Doc_Packages', p2, { email_status: 'FAILED', email_error: String(e.message || e).slice(0, 500) });
@@ -573,6 +579,7 @@ function govFirstCases_(ctx) {
 function journeyGet_(ctx, a) {
   govReq_(ctx);
   let req = a.req ? findById_('Requests', a.req) : null, onb = a.onb ? findById_('Onboarding', a.onb) : null;
+  if (a.onb && !onb) throw new Error('Onboarding record not found.');
   if (!req && !onb) throw new Error('Nothing to show.');
   if (onb && !req && onb.req_id) req = findById_('Requests', onb.req_id);
   const onbs = req ? readAll_('Onboarding').filter(o => o.req_id === req.req_id && o.kind === ONB_KIND.EMPLOYEE && o.status !== 'CANCELLED') : [];
@@ -594,7 +601,43 @@ function journeyGet_(ctx, a) {
     S('SENT', 'Joining kit e-mailed to the employee', sent, onb && !sent && audit && audit.score === audit.max, '', 'gov-sec-docs'),
     S('ONBOARDING', 'Onboarding checklist ticked off', onbDone, sent && !onbDone, onb ? (onb.percent || 0) + '% done' : '', 'jr-onb')
   ];
-  return { req: req ? { req_id: req.req_id, status: st, designation: req.designation, location: req.location, track: req.track, candidate: req.candidate_name || '', employment_type: req.employment_type } : null,
+  return { req: req ? { req_id: req.req_id, status: st, designation: req.designation, location: req.location, track: req.track, candidate: req.candidate_name || '', employment_type: req.employment_type, positions: num_(req.positions), left: Math.max(0, num_(req.positions) - onbs.length) } : null,
     onb: onb ? { onb_id: onb.onb_id, subject_name: onb.subject_name, designation: onb.designation, location: onb.location, kind: onb.kind, payroll: onb.payroll, status: onb.status, percent: num_(onb.percent), md: md } : null,
-    others: onbs.filter(o => !onb || o.onb_id !== onb.onb_id).map(o => ({ onb_id: o.onb_id, subject_name: o.subject_name })), steps: steps, current: (steps.find(x => x.status === 'CURRENT') || {}).key || '' };
+    others: onbs.filter(o => !onb || o.onb_id !== onb.onb_id).map(o => ({ onb_id: o.onb_id, subject_name: o.subject_name })), steps: steps, current: (steps.find(x => x.status === 'CURRENT') || {}).key || '',
+    // everything the page shows, in this one call (the browser no longer makes 4-5 calls one after another)
+    data: a.with_data ? { req: req ? fullView_(ctx, getReq_(ctx, req.req_id)) : null, gov: onb && onb.payroll !== 'BA' ? govEmployee_(ctx, onb.onb_id) : null, onb: onb ? onbGet_(ctx, onb.onb_id) : null } : null };
+}
+
+/**
+ * The Hiring list: every hire in one place with ONE next step each (replaces the HR desk, the governance employee list and the
+ * onboarding list for HR). Cheap per row – no document generation here.
+ */
+var HIRE_BUCKETS_ = [['APPROVAL', 'Waiting for approval'], ['RECRUIT', 'Recruiting'], ['DETAILS', 'Joining details & role to complete'], ['SEND', 'Joining kit to send'],
+  ['CHECKLIST', 'Onboarding checklist open'], ['DONE', 'Done'], ['CLOSED', 'Closed / cancelled']];
+function hiringList_(ctx) {
+  govReq_(ctx);
+  const reqs = readAll_('Requests').filter(r => r.status !== 'DRAFT'), onbs = readAll_('Onboarding').filter(o => o.kind === ONB_KIND.EMPLOYEE && o.status !== 'CANCELLED');
+  const pk = {}; readAll_('Doc_Packages').filter(p => p.audience === 'EMPLOYEE').forEach(p => { if (!pk[p.onb_id] || num_(p.version) > num_(pk[p.onb_id].version)) pk[p.onb_id] = p; });
+  const person = o => {
+    const p = pk[o.onb_id], blocking = govDisc_(o).filter(d => !d.resolved && d.blocking).length, ba = o.payroll === 'BA';
+    const sent = p && p.email_status === 'SENT', done = /^COMPLETED/.test(o.status);
+    const b = done ? 'DONE' : ba ? 'CHECKLIST' : sent ? 'CHECKLIST' : p && p.status === 'FINAL' ? 'SEND' : 'DETAILS';
+    const next = done ? 'Onboarding complete' : ba ? 'Tick off the onboarding checklist (' + num_(o.percent) + '%)' : sent ? 'Tick off the onboarding checklist (' + num_(o.percent) + '%)' :
+      p && p.status === 'FINAL' ? 'Send the joining kit' : blocking ? blocking + ' item(s) to decide, then generate the kit' : 'Complete role design and particulars, then generate the kit';
+    return { onb_id: o.onb_id, name: o.subject_name, bucket: b, next: next, blocking: blocking, percent: num_(o.percent), joining: o.joining_date || '', md: o.hiring_source === 'MD_DIRECT' };
+  };
+  const out = reqs.map(r => {
+    const ps = onbs.filter(o => o.req_id === r.req_id).map(person), closed = ['CANCELLED', 'REJECTED', 'CLOSED_UNFILLED'].indexOf(r.status) >= 0;
+    const approved = RECRUITMENT_STATUSES.indexOf(r.status) >= 0 && !closed, left = Math.max(0, num_(r.positions) - ps.length);
+    const order = HIRE_BUCKETS_.map(x => x[0]);
+    let bucket = closed ? 'CLOSED' : !approved ? (r.status === 'ON_HOLD' ? 'RECRUIT' : 'APPROVAL') : ps.length ? ps.map(x => x.bucket).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] : 'RECRUIT';
+    if (approved && left > 0 && bucket === 'DONE' && r.status !== 'FILLED') bucket = 'RECRUIT';
+    const next = closed ? ST_LABEL[r.status] : !approved ? (ST_LABEL[r.status] || r.status) + (r.pending_with ? ' – ' + r.pending_with : '') :
+      left > 0 && !ps.length ? 'Recruiting – start onboarding when the candidate is selected (' + left + ' to fill)' : ps.length ? ps.map(x => x.name + ': ' + x.next).join(' · ') + (left > 0 && r.status !== 'FILLED' ? ' · ' + left + ' more to fill' : '') : 'Done';
+    return { req_id: r.req_id, designation: r.designation, department: r.department, location: r.location, status: r.status, status_label: ST_LABEL[r.status] || r.status, positions: num_(r.positions), left: left,
+      requester: r.requester_name || r.requester_email, submitted_at: r.submitted_at, people: ps, bucket: bucket, next: next, md: ps.some(x => x.md) };
+  }).filter(x => x.bucket !== 'CLOSED' || (Date.now() - new Date(x.submitted_at || 0).getTime()) < 120 * 864e5);
+  const order = HIRE_BUCKETS_.map(x => x[0]);
+  out.sort((a, b) => order.indexOf(a.bucket) - order.indexOf(b.bucket) || String(b.submitted_at).localeCompare(String(a.submitted_at)));
+  return { buckets: HIRE_BUCKETS_.map(x => ({ key: x[0], label: x[1], n: out.filter(r => r.bucket === x[0]).length })), rows: out };
 }

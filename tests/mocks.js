@@ -49,7 +49,7 @@ function zipStore(files) {
 }
 function blob(bytes, mime, name) {
   const b = { getBytes: () => bytes, getContentType: () => mime, getName: () => name, setName: n => { name = n; return b; }, setContentType: m => { mime = m; return b; }, getDataAsString: () => Buffer.from(bytes.map(x => x & 0xff)).toString('utf8'),
-    getAs: m => blob(Array.from(Buffer.from('%PDF ' + Buffer.from(bytes).toString('utf8').length)), m, name) };
+    getAs: m => blob(Array.from(Buffer.from('%PDF ' + Buffer.from(bytes).toString('utf8').length)), m, name), copyBlob: () => blob(bytes.slice(), mime, name) };
   return b;
 }
 
@@ -155,4 +155,5 @@ const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
 const GmailApp = { getAliases: () => [], sendEmail: (to, subject, body, opts) => { if (state.mailFail) throw new Error('Service invoked too many times: email'); state.appMails = (state.appMails || []).concat([{ to: to, subject: subject, body: body, opts: opts || {} }]); state.mails.push({ to: to, subject: subject, body: body, opts: Object.assign({}, opts || {}, { from: OWNER }), app: true }); }, createDraft: (to, subject, body, opts) => ({ send: () => { if (state.mailFail) throw new Error('Service invoked too many times: email'); const id = nid('M'); state.mails.push({ to, subject, body, opts }); return { getId: () => id, getThread: () => ({ getId: () => 'TH' + id }) }; } }) };
 const HtmlService = { XFrameOptionsMode: { DEFAULT: 'D' }, createTemplateFromFile: () => ({ evaluate: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, setXFrameOptionsMode() { return this; } }) }), createHtmlOutputFromFile: () => ({ getContent: () => '' }) };
 
+UrlFetchApp.fetchAll = reqs => reqs.map(r => UrlFetchApp.fetch(r.url, r));
 module.exports = { state, OWNER, globals: { DriveApp, SpreadsheetApp, Utilities, MimeType, PropertiesService, CacheService, LockService, Session, ScriptApp, UrlFetchApp, GmailApp, HtmlService } };

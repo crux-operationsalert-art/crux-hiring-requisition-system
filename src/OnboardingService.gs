@@ -56,8 +56,9 @@ function onbCompute_(onb, docsByOnb) {
         else if (RECRUITMENT_STATUSES.indexOf(req.status) >= 0 && req.status !== 'CLOSED_UNFILLED') { it.status = 'DONE'; it.detail = req.req_id + ' – ' + (ST_LABEL[req.status] || req.status); }
         else it.detail = req.req_id + ' – ' + (ST_LABEL[req.status] || req.status);
       } else if (def.key === 'CANDIDATE_SELECTED') {
-        if (req && ['OFFER_RELEASED', 'FILLED'].indexOf(req.status) >= 0 && str_(onb.subject_name)) { it.status = 'DONE'; it.detail = onb.subject_name + ' – ' + ST_LABEL[req.status]; }
-        else it.detail = req ? 'HR marks "Offer made" on ' + req.req_id + ' when the candidate is selected' : 'Link the requisition';
+        // starting onboarding for a named person IS the selection – no separate status change is needed
+        if (/[a-z]/i.test(str_(onb.subject_name))) { it.status = 'DONE'; it.detail = onb.subject_name + (req ? ' – selected on ' + req.req_id : ''); }
+        else it.detail = 'Enter the selected candidate\'s name';
       } else if (def.key === 'BA_DETAILS') {
         const u = readAll_('Users').find(x => String(x.email).toLowerCase() === String(onb.subject_email).toLowerCase());
         const miss = !u ? ['BA has not signed up with ' + onb.subject_email] : [['ba_firm', 'firm name'], ['name', 'contact name'], ['mobile', 'mobile'], ['address', 'address']].filter(x => !str_(u[x[0]])).map(x => x[1]);
@@ -189,9 +190,11 @@ function onbCreate_(ctx, a) {
   if (kind === ONB_KIND.EMPLOYEE) {
     if (!req) throw new Error('Employee onboarding starts from an approved requisition. Choose the requisition.');
     if (RECRUITMENT_STATUSES.indexOf(req.status) < 0 || req.status === 'CLOSED_UNFILLED') throw new Error('The requisition must be approved before onboarding starts.');
-    Object.assign(row, { subject_name: str_(a.subject_name, 120) || str_(req.candidate_name, 120), subject_email: str_(a.subject_email, 120).toLowerCase(), subject_ref: str_(a.subject_ref, 60),
+    const reqName = str_(req.candidate_name, 120), oneName = /[a-z]/i.test(reqName) && !/[,;&\/]|\band\b/i.test(reqName) ? reqName : '';
+    Object.assign(row, { subject_name: str_(a.subject_name, 120) || oneName, subject_email: str_(a.subject_email, 120).toLowerCase(), subject_ref: str_(a.subject_ref, 60),
       employment_type: str_(a.employment_type, 40) || req.employment_type || 'Permanent', designation: req.designation, department: req.department, location: req.location });
     if (!row.subject_name) throw new Error('Enter the selected candidate\'s name.');
+    if (!/[a-z]{2}/i.test(row.subject_name)) throw new Error('"' + row.subject_name + '" is not a name – enter the selected candidate\'s full name.');
     if (row.subject_email && !isEmail_(row.subject_email)) throw new Error('Candidate email is not valid.');
     if (onbIsBaReq_(req)) {
       Object.assign(row, onbPayrollFields_(a), { ba_firm: J_(req.ba_details, {}).ba_firm || '', ba_code: J_(req.ba_details, {}).ba_code || '', payroll_by: ctx.email, payroll_at: now_() });

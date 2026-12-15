@@ -82,3 +82,34 @@ This repository is public. This file holds no employee names, salaries or person
   - the correct cross-references;
   - the jurisdiction text in every document.
 - From any pending item, HR reaches the exact place where it is fixed in one click.
+
+---
+
+## v5 — One Hiring tab, People (current staff), lag audit (15-Dec-2026)
+
+**Objective.** One place for every hire (request → approvals → recruitment → onboarding → joining kit e-mailed → checklist), one place for current staff (letters on request, exits by type), and no broken links or wrong data in the flow.
+
+**Issues reported and root cause**
+| # | Issue | Root cause | Fix |
+|---|---|---|---|
+| P1 | "3" shown as the candidate name when starting onboarding (HR-2026-0006, Pune BOE) | The free-text "Selected candidate(s)" field held the number of positions and was copied into the dialog | Field now takes names only (numbers refused); dialog never prefills a number or a list; shows positions / already onboarding / left and pick-chips for the names on the requisition |
+| P2 | Clicking a "pending" item for Pratiksha Chougule went nowhere | The onboarding "Pending" table had no links | Every pending item scrolls to the checklist line, the requisition or the document section; "Candidate selected" now completes itself once the record has a real name |
+| P3 | HR Governance, Onboarding and HR desk overlapped | Three entry points to one journey | One **Hiring** tab (list by next step → one journey page per hire); setup tools moved to **HR setup**; Onboarding and Document Centre removed from the HR menu |
+| P4 | Lag | Journey page made 4–5 calls one after another and computed the 12-check audit twice; kit PDFs converted one by one; send dialog rebuilt the kit | One composite call, results seeded to the page; audit memoised per write; PDFs converted in parallel; internal file built only after a successful send; send dialog opens without rebuilding |
+
+**People (current staff)** — decisions
+- D1. Register keyed by branch + employee code (codes repeat across branch sheets).
+- D2. Import from the PAN-India workbook in the app (every branch sheet; header row found by "Name" + "Designation"); fields edited in the app are kept; a status set by an exit is not overwritten by a later import.
+- D3. Privacy: last 4 Aadhaar digits only; PAN not imported; the workbook copy is deleted after reading. Nothing from the workbook is in the code repository.
+- D4. Letters: Bonafide (purpose: police verification, bank, address proof, loan, visa, other; optional addressee such as the SHO) and Experience certificate.
+- D5. Exits by type, each with a tick-only checklist (a note required per tick) and its documents:
+  - Resigned – serving notice: acceptance letter, exit undertaking, relieving letter, experience certificate.
+  - Resigned – without full notice: as above plus a recorded recover/waive decision for the shortfall.
+  - Absconded: absence notice (report or explain in 7 days) → final "treated as abandoned" letter only after 7 days; no relieving letter.
+  - Terminated: needs show-cause date, the recorded finding and the notice-pay decision; experience certificate on request, no relieving letter.
+  - All: handover, assets, access revocation, F&F within two working days (Code on Wages, 2019), PF/ESI/HRMS update. An exit closes only at 100 %, and closing updates the register.
+- D6. **No post-employment non-compete.** A restraint on working elsewhere after employment is void in India (Indian Contract Act, s.27), so the exit undertaking uses confidentiality without time limit plus a **6-month non-solicitation / non-dealing** covenant (clients dealt with in the last 12 months, staff, BAs, vendors) and states that it does not stop lawful employment.
+
+**Validation.** Node suites 133/133, 197/197, 61/61; UI suites 56/56, 42/42, 28/28 (People: list, bonafide, absconded exit). Letters rendered and checked visually (bonafide, exit undertaking, termination).
+
+**Open / risks.** The staff workbook must be loaded once by HR in People (it carries Aadhaar/PAN, so it is not loaded from here). Personal e-mail addresses are not in the workbook — HR adds them per person when sending. Banner Slides API not yet confirmed live.

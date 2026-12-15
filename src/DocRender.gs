@@ -286,3 +286,22 @@ function docxToPdf_(docxBlob, name, fallbackHtml) {
     return Utilities.newBlob(fallbackHtml, MimeType.HTML, name + '.html').getAs(MimeType.PDF).setName(name + '.pdf');
   }
 }
+
+/** Convert several .docx blobs to PDF at once (Drive uploads and exports run in parallel). items: [{docx, name, html}] → PDF blobs in the same order. */
+function docxToPdfBatch_(items) {
+  if (items.length < 2) return items.map(it => docxToPdf_(it.docx, it.name, it.html));
+  const tok = ScriptApp.getOAuthToken(), out = new Array(items.length);
+  try {
+    const ups = UrlFetchApp.fetchAll(items.map(it => {
+      const boundary = 'crux' + Utilities.getUuid().replace(/-/g, ''), meta = JSON.stringify({ name: it.name, mimeType: 'application/vnd.google-apps.document' });
+      const head = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta + '\r\n--' + boundary + '\r\nContent-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n\r\n';
+      return { url: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true', method: 'post', contentType: 'multipart/related; boundary=' + boundary,
+        payload: Utilities.newBlob(head).getBytes().concat(it.docx.getBytes()).concat(Utilities.newBlob('\r\n--' + boundary + '--').getBytes()), headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true };
+    }));
+    const ids = ups.map(r => r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).id : '');
+    const ex = UrlFetchApp.fetchAll(ids.map(id => ({ url: 'https://www.googleapis.com/drive/v3/files/' + (id || 'x') + '/export?mimeType=application/pdf', headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true })));
+    ex.forEach((r, i) => { if (ids[i] && r.getResponseCode() === 200) out[i] = r.getBlob().setName(items[i].name + '.pdf'); });
+    try { UrlFetchApp.fetchAll(ids.filter(Boolean).map(id => ({ url: 'https://www.googleapis.com/drive/v3/files/' + id, method: 'delete', headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true }))); } catch (e) { /* temp docs */ }
+  } catch (e) { console.error('docxToPdfBatch_', e && e.message); }
+  return out.map((b, i) => b || docxToPdf_(items[i].docx, items[i].name, items[i].html));
+}

@@ -108,7 +108,7 @@ with sync_playwright() as p:
     # HR desk → sourcing
     open_as(page, 'hr')
     ok('HR to-do shows "Start hiring"', page.locator('.todo .td', has_text='Start hiring for ' + req_id).count() == 1)
-    nav(page, 'HR desk')
+    nav(page, 'Hiring')
     page.screenshot(path=f'{SHOTS}/09_hr_desk.png', full_page=True)
     page.locator('tr.click', has_text=req_id).click(); wait_idle(page)
     ok('Sourcing option greyed until HR requirements met', page.locator('option[value=SOURCING][disabled]').count() == 1 and page.locator('.lockmsg', has_text='Sourcing unlocks').count() == 1)
@@ -156,7 +156,7 @@ with sync_playwright() as p:
     ba_id = page.locator('h1').first.inner_text().split(' ')[0]
     ok('BA request sent (' + ba_id + ')', ba_id.startswith('HR-'))
 
-    open_as(page, 'hr'); nav(page, 'HR desk'); page.locator('tr.click', has_text=ba_id).click(); wait_idle(page)
+    open_as(page, 'hr'); nav(page, 'Hiring'); page.locator('tr.click', has_text=ba_id).click(); wait_idle(page)
     ok('HR panel locked (greyed) while approvals pending', page.locator('.lockmsg', has_text='locked until all approvals').count() == 1 and page.locator('.locked').count() >= 1)
     page.screenshot(path=f'{SHOTS}/09b_hr_locked.png', full_page=True)
     ok('HR sees "record approval on their behalf" with evidence upload', page.locator('summary', has_text='Record it on their behalf').count() == 1)

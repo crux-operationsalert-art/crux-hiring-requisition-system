@@ -18,7 +18,7 @@ function sBadge(st, label) {
 }
 function bar(p) { return h('div', { class: 'pbar', title: p + '%' }, h('span', { style: 'width:' + Math.max(0, Math.min(100, p)) + '%' }), h('b', {}, p + '%')); }
 const ftable = (...a) => { const t = table(...a); if (t.classList) t.classList.add('full'); return t; };
-const dlFile = (e, fn) => act(e.target, async () => { const f = await fn(); download(f.name, f.mime, f.base64); });
+const dlFile = (e, fn) => act(e && e.target, async () => { const f = await fn(); download(f.name, f.mime, f.base64); });
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 function fileInput(onFile, label) {
   const inp = h('input', { type: 'file', accept: '.pdf,.doc,.docx,.jpg,.jpeg,.png', style: 'max-width:240px' });
@@ -28,11 +28,10 @@ function fileInput(onFile, label) {
 /* ---------- navigation & dashboard ---------- */
 function hrNavItems() {
   const out = [], q = S.hrq || {};
-  if (staff() || has('DOC_APPROVER')) out.push(['gov', 'HR Governance', 'shield']);
-  if (staff()) out.push(['docs', 'HR Document Centre', 'book', q.docs || 0]);
+  if (staff() || has('DOC_APPROVER')) out.push(['gov', 'HR setup', 'shield']);
   if (docApprover() && !staff()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);
   if (staff() && docApprover()) out.push(['docreview', 'Documents to approve', 'check', q.review || 0]);
-  if (staff() || (S.me && (S.me.user_type === 'CRUX_BM' || isBAUser()))) out.push(['onb', staff() ? 'Onboarding' : 'Onboarding status', 'users', q.onb || 0]);
+  if (!staff() && S.me && (S.me.user_type === 'CRUX_BM' || isBAUser())) out.push(['onb', 'Onboarding status', 'users', q.onb || 0]);
   else if (has('FINANCE')) out.push(['onb', 'BA claim deductions', 'users', q.onb || 0]);
   if (isBAUser()) out.push(['mydocs', 'My documents', 'book']);
   if (S.L.BA_FEE && (has('ADMIN') || has('FINANCE') || has('HR'))) out.push(['charges', 'BA charge control', 'shield']);
@@ -52,7 +51,7 @@ async function hrOpsDash() {
       ['Signatures pending', ds.signatures + ds.to_receive, () => go('docs', { tracker: 'SIGNATURE' })], ['HRMS upload / verify', ds.to_hrms + ds.to_verify, () => go('docs', { tracker: 'HRMS' })]);
   }
   if (os) {
-    if (staff()) { cards.push(['Onboarding incomplete', os.incomplete, () => go('onb', { filters: { status: 'INCOMPLETE' } })]); if (os.exceptions && has('ADMIN')) todo.push({ ic: 'alert', t: os.exceptions + ' onboarding exception(s) need Admin decision', s: 'Approve or reject with a comment', b: [['Open', 'primary', () => go('onb', { filters: { status: 'INCOMPLETE' } })]] }); }
+    if (staff()) { cards.push(['Onboarding incomplete', os.incomplete, () => go('hiring', { filters: { bucket: 'CHECKLIST' } })]); if (os.exceptions && has('ADMIN')) todo.push({ ic: 'alert', t: os.exceptions + ' onboarding exception(s) need Admin decision', s: 'Approve or reject with a comment', b: [['Open', 'primary', () => go('onb', { filters: { status: 'INCOMPLETE' } })]] }); }
     else if (os.my_actions) todo.push({ ic: 'users', t: os.my_actions + ' onboarding item(s) waiting for you', s: has('FINANCE') ? 'Confirm the salary deduction in BA claims for hires on Crux payroll' : 'Upload or acknowledge the requested documents', b: [['Open', 'primary', () => go('onb', has('FINANCE') ? { filters: { owner: 'FINANCE', status: 'INCOMPLETE' } } : {})]] });
   }
   const node = cards.length ? h('div', { class: 'card' }, h('h2', {}, 'HR operations'), h('div', { class: 'stats' }, cards.map(c => h('div', { class: 'stat', onclick: c[2] }, h('div', {}, h('b', {}, c[1]), h('span', {}, c[0])))))) : null;
@@ -76,6 +75,96 @@ function hrReqHook(r) {
   }).catch(e => { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert bad' }, e.message)); });
   return box;
 }
+
+
+/* ================= People: current staff – letters on request and exits by type ================= */
+const STAFF_TONE = { WORKING: 'ok', ON_LEAVE: 'warn', NOTICE: 'warn', RESIGNED: 'grey', ABSCONDED: 'bad', TERMINATED: 'bad', LEFT: 'grey' };
+VIEWS.people = async p => {
+  const d = await readCall('staff.list'), f = Object.assign({ status: 'WORKING', branch: '', q: '' }, p.filters || {});
+  const set = (k, v) => go('people', { filters: Object.assign({}, f, { [k]: v }) }, true);
+  const rows = d.rows.filter(r => (!f.status || r.status === f.status) && (!f.branch || r.branch === f.branch) && (!f.q || (r.name + ' ' + r.emp_code + ' ' + r.designation).toLowerCase().indexOf(f.q.toLowerCase()) >= 0));
+  const q = h('input', { placeholder: 'Search name, employee code or designation', value: f.q, onkeydown: e => { if (e.key === 'Enter') set('q', e.target.value.trim()); } });
+  const imp = h('input', { type: 'file', accept: '.xlsx', style: 'display:none', onchange: e => { const fl = e.target.files[0]; if (!fl) return; act(null, async () => { const r = await call('staff.import', { file: await fileToPayload(fl) }); toast('Staff list loaded: ' + r.total + ' people (' + r.added + ' new, ' + r.updated + ' updated)'); go('people', p); }); } });
+  return h('div', {},
+    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'People'), imp, h('button', { class: 'sm', onclick: () => imp.click() }, d.rows.length ? 'Refresh from the staff workbook (.xlsx)' : 'Load the staff workbook (.xlsx)')),
+    h('div', { class: 'muted small', style: 'margin:-6px 0 10px' }, 'Current and past staff. Use "Letter" for a bonafide or experience certificate, and "Exit" to run a resignation, absconding or termination step by step. Only the last four Aadhaar digits are kept; PAN is not stored.'),
+    !d.rows.length ? h('div', { class: 'alert info' }, 'No staff loaded yet. Click "Load the staff workbook" and choose the PAN-India staff Excel file (one sheet per branch).') : null,
+    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:8px' }, h('span', { class: 'opt' + (!f.status ? ' on' : ''), onclick: () => set('status', '') }, 'All (' + d.rows.length + ')'),
+      d.statuses.map(x => h('span', { class: 'opt' + (f.status === x.key ? ' on' : ''), onclick: () => set('status', x.key) }, x.label + ' (' + x.n + ')'))),
+    h('div', { class: 'row', style: 'gap:6px;margin-bottom:8px;flex-wrap:wrap' }, h('select', { onchange: e => set('branch', e.target.value) }, h('option', { value: '' }, 'All branches'), d.branches.map(b => h('option', { value: b, selected: b === f.branch || null }, b))),
+      q, h('button', { class: 'sm', onclick: () => set('q', q.value.trim()) }, 'Search')),
+    table([{ l: 'Person', f: r => [h('b', {}, r.name), h('div', { class: 'small muted' }, r.emp_code + ' · ' + r.branch)] }, { l: 'Designation', k: 'designation' },
+      { l: 'Joined', f: r => r.doj ? fmtD(r.doj) : h('span', { class: 'small' }, r.doj_text || '—') }, { l: 'Status', f: r => [h('span', { class: 'badge ' + (STAFF_TONE[r.status] || '') }, r.status_label), r.open.length ? h('div', { class: 'small muted' }, r.open.length + ' open') : null] },
+      { l: '', f: r => h('div', { class: 'row', style: 'gap:4px' }, h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffLetterDlg(r); } }, 'Letter'),
+        ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(r.status) >= 0 && !r.open.some(x => x.kind === 'EXIT') ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffExitDlg(r); } }, 'Exit') : null) }],
+      rows.slice(0, 300), r => go('person', { id: r.staff_id }), 'Nobody matches.'), rows.length > 300 ? h('div', { class: 'small muted' }, 'Showing 300 of ' + rows.length + ' – search to narrow.') : null);
+};
+function staffLetterDlg(r) {
+  const exited = ['RESIGNED', 'ABSCONDED', 'TERMINATED', 'LEFT'].indexOf(r.status) >= 0, m = { subtype: exited ? 'EXPERIENCE' : 'BONAFIDE', purpose: 'POLICE', gender: r.gender || '', email: r.email || '' };
+  const body = h('div', {}), draw = () => { body.innerHTML = '';
+    body.appendChild(field({ k: 'subtype', l: 'Letter', t: 'opts', o: [['BONAFIDE', 'Bonafide certificate'], ['EXPERIENCE', 'Experience certificate']] }, m, () => draw()));
+    if (m.subtype === 'BONAFIDE') { body.appendChild(field({ k: 'purpose', l: 'Purpose', t: 'select', o: [['POLICE', 'Police verification'], ['BANK', 'Bank account / bank requirement'], ['ADDRESS', 'Address proof'], ['LOAN', 'Loan / credit application'], ['VISA', 'Visa / travel'], ['OTHER', 'Other']] }, m, () => draw()));
+      if (m.purpose === 'OTHER') body.appendChild(field({ k: 'purpose_text', l: 'Purpose (as it should read)', req: 1 }, m));
+      body.appendChild(field({ k: 'address', l: m.purpose === 'POLICE' || m.purpose === 'ADDRESS' ? 'Residential address (printed on the certificate)' : 'Residential address (optional)' }, m));
+      body.appendChild(field({ k: 'addressee', l: 'Addressed to (optional – e.g. The Station House Officer, Kothrud Police Station, Pune)' }, m)); }
+    else body.appendChild(h('div', { class: 'small muted' }, 'States the period ' + r.name + ' worked with the Company' + (r.lwd ? ' (last working day ' + fmtD(r.lwd) + ')' : ' – record the last working day first') + '.'));
+    body.appendChild(h('div', { class: 'grid' }, field({ k: 'gender', l: 'Salutation', t: 'select', o: [['', '–'], ['F', 'Ms.'], ['M', 'Mr.']] }, m), field({ k: 'email', l: 'E-mail it to (optional)', t: 'email' }, m)));
+  }; draw();
+  const run = (e, c, email) => act(e.target, async () => { const x = await call('staff.case', { staff_id: r.staff_id, kind: 'LETTER', subtype: m.subtype, data: m });
+    const cs = x.cases[0]; const y = await call('staff.doc', { case_id: cs.case_id, type: m.subtype, email: email, to: m.email }); c();
+    dlFile(null, () => call('staff.file', { case_id: cs.case_id, file_id: y.last.pdf })); go('person', { id: r.staff_id }); }, email ? 'Letter e-mailed' : 'Letter ready');
+  modal('Letter for ' + r.name, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Create PDF', fn: (e, c) => run(e, c, false) }, { label: 'Create and e-mail', cls: 'primary', fn: (e, c) => run(e, c, true) }]);
+}
+function staffExitDlg(r) {
+  const m = { subtype: 'RESIGN_NOTICE', email: r.email || '', gender: r.gender || '' }, body = h('div', {});
+  const draw = () => { body.innerHTML = '';
+    body.appendChild(field({ k: 'subtype', l: 'Type of exit', t: 'opts', o: [['RESIGN_NOTICE', 'Resigned – serving notice'], ['RESIGN_SHORT', 'Resigned – leaving without full notice'], ['ABSCONDED', 'Absconded'], ['TERMINATED', 'Terminated']] }, m, () => draw()));
+    const g = [];
+    if (m.subtype === 'RESIGN_NOTICE' || m.subtype === 'RESIGN_SHORT') g.push(field({ k: 'resign_date', l: 'Date of resignation', t: 'date', req: 1 }, m), field({ k: 'lwd', l: 'Last working day', t: 'date', req: 1, help: 'Notice: 15 days in probation, one month after confirmation (or as in the appointment letter).' }, m));
+    if (m.subtype === 'RESIGN_SHORT') g.push(field({ k: 'shortfall', l: 'Notice shortfall', t: 'select', req: 1, o: [['', '– choose –'], ['RECOVER', 'Recover salary for the shortfall (as permitted by law)'], ['WAIVE', 'Waive (approved)']] }, m));
+    if (m.subtype === 'ABSCONDED') g.push(field({ k: 'absent_from', l: 'Absent from (first day of absence)', t: 'date', req: 1, help: 'Send the absence notice after 8 or more days of absence. If there is no reply in 7 days, send the final letter.' }, m), field({ k: 'address', l: 'Last known address (for the notice by post)' }, m));
+    if (m.subtype === 'TERMINATED') g.push(field({ k: 'showcause_date', l: 'Show-cause notice date', t: 'date', req: 1 }, m), field({ k: 'showcause_ref', l: 'Show-cause reference (optional)' }, m),
+      field({ k: 'reason', l: 'Finding / reason, as recorded in the inquiry or decision', t: 'textarea', req: 1, full: 1, help: 'Printed in the letter as: "the Company has found that …"' }, m), field({ k: 'lwd', l: 'Effective date', t: 'date', req: 1 }, m),
+      field({ k: 'notice_pay', l: 'Notice pay', t: 'select', req: 1, o: [['', '– choose –'], ['PAID', 'Salary in lieu of notice is paid'], ['NOT_PAID', 'No notice pay – serious misconduct proved after inquiry']] }, m));
+    g.push(field({ k: 'email', l: 'Personal e-mail (letters are sent here)', t: 'email' }, m), field({ k: 'gender', l: 'Salutation', t: 'select', o: [['', '–'], ['F', 'Ms.'], ['M', 'Mr.']] }, m));
+    body.appendChild(h('div', { class: 'grid' }, g));
+  }; draw();
+  modal('Start exit – ' + r.name, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start exit', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('staff.case', { staff_id: r.staff_id, kind: 'EXIT', subtype: m.subtype, data: m }); c(); go('person', { id: r.staff_id }); }, 'Exit started – follow the checklist') }]);
+}
+VIEWS.person = async p => {
+  const d = await call('staff.get', { id: p.id }), s = d.staff, reload = x => go('person', { id: p.id }, true), m = { email: s.email || '', gender: s.gender || '', address: s.address || '', phone: s.phone || '' };
+  const caseCard = c => {
+    const done = c.checklist.filter(x => x.done).length, types = { RESIGN_NOTICE: ['RESIGN_ACCEPT', 'EXIT_UNDERTAKING', 'RELIEVING', 'EXPERIENCE'], RESIGN_SHORT: ['RESIGN_ACCEPT', 'EXIT_UNDERTAKING', 'RELIEVING', 'EXPERIENCE'],
+      ABSCONDED: ['ABSENCE_NOTICE', 'ABANDON_LETTER'], TERMINATED: ['TERMINATION', 'EXIT_UNDERTAKING', 'EXPERIENCE'] }[c.subtype] || [c.subtype];
+    const LBL = { BONAFIDE: 'Bonafide certificate', EXPERIENCE: 'Experience certificate', RESIGN_ACCEPT: 'Resignation acceptance letter', EXIT_UNDERTAKING: 'Exit undertaking (to sign)', RELIEVING: 'Relieving letter', ABSENCE_NOTICE: 'Absence notice – report within 7 days', ABANDON_LETTER: 'Final letter – employment treated as abandoned', TERMINATION: 'Termination letter' };
+    const docBtns = c.status === 'OPEN' && c.kind === 'EXIT' ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:6px 0' }, types.map(t => h('span', { class: 'row', style: 'gap:2px;border:1px solid #dfe6f1;border-radius:8px;padding:3px 6px' }, h('span', { class: 'small' }, LBL[t]),
+      h('button', { class: 'sm ghost', onclick: e => act(e.target, async () => { const y = await call('staff.doc', { case_id: c.case_id, type: t }); dlFile(null, () => call('staff.file', { case_id: c.case_id, file_id: y.last.pdf })); reload(); }, 'Created') }, 'PDF'),
+      h('button', { class: 'sm', onclick: e => act(e.target, async () => { const to = await ask('E-mail ' + LBL[t], 'Send to', { input: true, value: c.data.email || s.email || '' }); if (!to) return; await call('staff.doc', { case_id: c.case_id, type: t, email: true, to: to }); reload(); }, 'E-mailed') }, 'E-mail')))) : null;
+    return h('div', { class: 'card', style: 'border-left:4px solid ' + (c.status === 'OPEN' ? '#0a9bff' : '#9aa6b8') },
+      h('div', { class: 'row' }, h('h2', { class: 'grow' }, (c.kind === 'EXIT' ? d.exit_types[c.subtype] : LBL[c.subtype]) + (c.status === 'OPEN' ? '' : ' – closed')), h('span', { class: 'small muted' }, 'Started ' + fmtDT(c.created_at) + ' · ' + c.created_by)),
+      c.kind === 'EXIT' ? h('div', { class: 'small muted' }, [c.data.resign_date && 'Resigned ' + fmtD(c.data.resign_date), c.data.lwd && 'Last working day ' + fmtD(c.data.lwd), c.data.absent_from && 'Absent from ' + fmtD(c.data.absent_from)].filter(Boolean).join(' · ')) : null,
+      docBtns,
+      c.checklist.length ? [h('div', { class: 'small', style: 'margin:6px 0' }, h('b', {}, 'Checklist ' + done + '/' + c.checklist.length), ' – tick each step with a note (date, who, reference).'),
+        h('div', {}, c.checklist.map(it => h('div', { class: 'row', style: 'gap:8px;padding:6px 0;border-bottom:1px solid #eef1f6;align-items:flex-start' },
+          h('span', { style: 'width:22px;font-weight:700;color:' + (it.done ? '#1e8e3e' : '#9aa6b8') }, it.done ? '✓' : '○'), h('div', { class: 'grow' }, h('div', {}, it.label), it.done ? h('div', { class: 'small muted' }, it.note + ' · ' + it.by + ' · ' + fmtDT(it.at)) : null),
+          c.status === 'OPEN' ? (it.done ? h('button', { class: 'sm ghost', onclick: e => act(e.target, () => call('staff.tick', { case_id: c.case_id, key: it.key, done: false }).then(reload)) }, 'Undo')
+            : h('button', { class: 'sm ok', onclick: async e => { const n = await ask('Done – ' + it.label.split(' – ')[0], 'Note (date, who, reference)', { input: true }); if (n) act(e.target, () => call('staff.tick', { case_id: c.case_id, key: it.key, done: true, note: n }).then(reload), 'Ticked'); } }, 'Done')) : null)))] : null,
+      c.docs.length ? h('div', { style: 'margin-top:8px' }, h('b', { class: 'small' }, 'Documents'), table([{ l: 'Document', f: x => [x.label, h('div', { class: 'small muted' }, x.ref)] }, { l: 'When', f: x => fmtDT(x.at) }, { l: 'E-mailed to', k: 'emailed_to' },
+        { l: '', f: x => h('div', { class: 'row', style: 'gap:4px' }, h('button', { class: 'sm ghost', onclick: e => dlFile(e, () => call('staff.file', { case_id: c.case_id, file_id: x.pdf })) }, 'PDF'), h('button', { class: 'sm ghost', onclick: e => dlFile(e, () => call('staff.file', { case_id: c.case_id, file_id: x.docx })) }, 'Word')) }], c.docs)) : null,
+      c.status === 'OPEN' && c.kind === 'EXIT' ? h('button', { class: done === c.checklist.length ? 'primary' : '', style: 'margin-top:8px', disabled: done < c.checklist.length || null, onclick: e => act(e.target, async () => { const n = await ask('Close exit', 'Closing note', { required: false }); if (n !== null) { await call('staff.close', { case_id: c.case_id, note: n }); reload(); } }, 'Exit closed – register updated') },
+        done === c.checklist.length ? 'Close the exit' : 'Close the exit (' + (c.checklist.length - done) + ' step(s) left)') : null);
+  };
+  return h('div', {},
+    h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('people') }, '← People'), h('h1', { class: 'grow' }, s.name), h('span', { class: 'badge ' + (STAFF_TONE[s.status] || '') }, s.status_label)),
+    h('div', { class: 'muted' }, s.emp_code + ' · ' + s.designation + ' · ' + s.branch + (s.client ? ' · ' + s.client : '')),
+    h('div', { class: 'row', style: 'gap:6px;margin:10px 0' }, h('button', { class: 'primary', onclick: () => staffLetterDlg(s) }, 'Letter (bonafide / experience)'),
+      ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(s.status) >= 0 && !d.cases.some(c => c.kind === 'EXIT' && c.status === 'OPEN') ? h('button', { onclick: () => staffExitDlg(s) }, 'Start exit') : null),
+    d.cases.filter(c => c.status === 'OPEN').map(caseCard),
+    h('div', { class: 'card' }, h('h2', {}, 'Details'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Personal e-mail', t: 'email' }, m), field({ k: 'phone', l: 'Mobile' }, m), field({ k: 'gender', l: 'Salutation', t: 'select', o: [['', '–'], ['F', 'Ms.'], ['M', 'Mr.']] }, m),
+      field({ k: 'address', l: 'Residential address', full: 1 }, m)), h('div', { class: 'small muted', style: 'margin-top:6px' }, 'Joined ' + (s.doj ? fmtD(s.doj) : s.doj_text || '—') + (s.lwd ? ' · last working day ' + fmtD(s.lwd) : '') + (s.aadhaar_last4 ? ' · Aadhaar XXXX ' + s.aadhaar_last4 : '') + ' · ' + (s.source || '')),
+      h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => act(e.target, () => call('staff.save', Object.assign({ id: s.staff_id }, m)).then(reload), 'Saved') }, 'Save details')),
+    d.cases.filter(c => c.status !== 'OPEN').length ? h('details', { open: true }, h('summary', {}, 'Letters issued and earlier exits (' + d.cases.filter(c => c.status !== 'OPEN').length + ')'), d.cases.filter(c => c.status !== 'OPEN').map(caseCard)) : null);
+};
 
 /* ================= HR Document Centre ================= */
 async function docMeta() { if (!S.docMeta) S.docMeta = await call('doc.types'); return S.docMeta; }
@@ -271,7 +360,9 @@ VIEWS.onb = async p => {
 };
 async function onbStartModal(pre) {
   const m = Object.assign({ kind: 'EMPLOYEE', req_id: '', subject_name: '', subject_email: '', subject_ref: '', employment_type: 'Permanent', ba_firm: '', ba_code: '', location: '' }, pre);
-  const reqs = await call('req.list', { filters: { status: 'OPEN' } }).catch(() => []);
+  const namesOf = t => String(t || '').split(/\s*(?:,|;|&|\/|\band\b)\s*/i).map(x => x.trim()).filter(x => /[a-z]{2}/i.test(x));
+  if (!/[a-z]{2}/i.test(m.subject_name) || namesOf(m.subject_name).length > 1) m.subject_name = '';   // the requisition field may hold several names or a number – never prefill those
+  const [reqs, onbs] = await Promise.all([call('req.list', { filters: { status: 'OPEN' } }).catch(() => []), call('onb.list', {}).catch(() => [])]);
   const okReq = reqs.filter(r => ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(r.status) >= 0);
   const body = h('div', {});
   const baReqSel = () => { const r = reqs.find(x => x.req_id === m.req_id); return m.kind === 'EMPLOYEE' && !!r && r.track !== 'COMPANY'; };
@@ -288,13 +379,20 @@ async function onbStartModal(pre) {
           m.payroll === 'CRUX' ? [field({ k: 'monthly_recovery', l: 'Monthly amount to adjust / deduct from BA claims (₹)', t: 'number', req: 1, help: 'Salary + employer PF / ESIC / gratuity. Finance is emailed to confirm the deduction.' }, m),
             field({ k: 'claim_ref', l: 'Claim reference / project code (optional)' }, m)] : m.payroll === 'BA' ? h('div', { class: 'alert info full' }, 'The BA pays this person directly. Nothing is adjusted in claims and Finance is not notified. Crux offer, appointment and compensation letters and the HRMS upload are not required.') : null] : [])
         : [field({ k: 'subject_email', l: 'BA email (their sign-in account)', t: 'email', req: 1 }, m), field({ k: 'ba_firm', l: 'BA firm name', req: 1 }, m), field({ k: 'ba_code', l: 'BA code' }, m), field({ k: 'location', l: 'BA location', o: 'LOCATION' }, m)]));
-    body.appendChild(h('div', { class: 'help' }, m.kind === 'EMPLOYEE' ? 'The checklist covers JD, KRA/KPI, offer, appointment, compensation, policy and code-of-conduct acknowledgements, joining documents, HRMS upload and HR verification.' : 'The checklist covers BA details, commercial terms, agreement, scope, SLA, undertakings, KYC, SOP acknowledgement, verification and Admin final approval.'));
+    const rSel = reqs.find(x => x.req_id === m.req_id);
+    if (m.kind === 'EMPLOYEE' && rSel) {
+      const done = onbs.filter(o => o.req_id === rSel.req_id && o.kind === 'EMPLOYEE' && o.status !== 'CANCELLED'), left = Math.max(0, Number(rSel.positions || 1) - done.length);
+      const picks = namesOf(rSel.candidate_name).filter(n => !done.some(o => String(o.subject_name).toLowerCase() === n.toLowerCase()));
+      body.insertBefore(h('div', { class: 'alert ' + (left ? 'info' : 'bad') }, rSel.req_id + ': ' + (rSel.positions || 1) + ' position(s) · already onboarding: ' + (done.map(o => o.subject_name).join(', ') || 'none') + ' · remaining: ' + left + '.',
+        picks.length ? h('div', { style: 'margin-top:6px' }, 'Selected on the requisition: ', picks.map(n => h('button', { class: 'sm', style: 'margin:2px', onclick: () => { m.subject_name = n; draw(); } }, n))) : null), body.children[1] || null);
+    }
+    body.appendChild(h('div', { class: 'help' }, m.kind === 'EMPLOYEE' ? 'After Start, the hire\'s page takes you step by step: joining details, role and KPIs, salary, the joining kit and its e-mail, then a short tick-only checklist.' : 'The checklist covers BA details, commercial terms, agreement, scope, SLA, undertakings, KYC, SOP acknowledgement, verification and Admin final approval.'));
   };
   draw();
   modal('Start onboarding', body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start', cls: 'primary', fn: (e, c) => act(e.target, () => call('onb.create', m), 'Onboarding started').then(o => { c(); m.kind === 'EMPLOYEE' && staff() ? go('journey', { onb: o.onb_id }) : go('onbDetail', { id: o.onb_id }); }) }]);
 }
 VIEWS.onbDetail = async p => {
-  const o = await call('onb.get', { id: p.id }), hr = staff(), reload = () => go('onbDetail', { id: o.onb_id });
+  const o = await readCall('onb.get', { id: p.id }), hr = staff(), reload = () => go('onbDetail', { id: o.onb_id });
   const itemActions = it => {
     const b = [];
     if (it.can.tick) b.push(h('button', { class: 'sm ok', onclick: async e => {
@@ -320,12 +418,19 @@ VIEWS.onbDetail = async p => {
     h('div', { class: 'card onbhead' }, h('div', {}, h('div', { class: 'small muted' }, 'HRMS Onboarding Status'), h('div', { class: 'big' }, sBadge(o.status, o.status_label))), h('div', { class: 'grow' }, bar(o.percent)),
       hr && packTypes.length ? h('button', { class: 'primary sm', onclick: e => act(e.target, () => call('doc.pack', { onb_id: o.onb_id, doc_types: packTypes }), '').then(x => { toast(x.created.length + ' draft(s) created' + (x.skipped.length ? '; ' + x.skipped.length + ' skipped' : '')); reload(); }) }, '✨ Generate document pack (' + packTypes.length + ')') : null,
       o.can.cancel ? h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Cancel onboarding', 'Reason'); if (n) act(e.target, () => call('onb.cancel', { id: o.onb_id, reason: n }), 'Cancelled').then(reload); } }, 'Cancel onboarding') : null),
-    o.pending.length ? h('div', { class: 'card' }, h('h2', {}, 'Pending (' + o.pending.length + ')'), ftable([{ l: 'Item', k: 'label' }, { l: 'Owner', f: x => OWNER[x.owner] + (hr && x.owner_email ? ' · ' + x.owner_email : '') }, { l: 'Status', f: x => sBadge(x.status) }, { l: 'Detail', f: x => h('span', { class: 'small' }, x.detail) }], o.pending)) : null,
-    h('div', { class: 'card' }, h('h2', {}, 'Checklist'), ftable([{ l: 'Item', f: i => [h('b', {}, i.label), h('div', { class: 'small muted' }, (i.owner === 'FINANCE' ? 'Finance confirms' : i.owner === 'ADMIN' && i.type === 'manual' ? 'Admin confirms' : { system: 'Automatic', doc: 'Document', manual: 'HR confirms', upload: 'Upload + HR verifies', ack: 'Acknowledgement' }[i.type]) + ' · ' + OWNER[i.owner] + (i.mandatory ? '' : ' · optional') + (i.final ? ' · final step' : ''))] },
+    o.pending.length ? h('div', { class: 'card' }, h('h2', {}, 'Pending (' + o.pending.length + ')'), h('div', { class: 'small muted' }, 'Click an item to go to where it is done.'), ftable([{ l: 'Item', f: x => h('a', { class: 'gov-link', role: 'button', onclick: () => onbGoItem(o, x) }, x.label + ' →') }, { l: 'Owner', f: x => OWNER[x.owner] + (hr && x.owner_email ? ' · ' + x.owner_email : '') }, { l: 'Status', f: x => sBadge(x.status) }, { l: 'Detail', f: x => h('span', { class: 'small' }, x.detail) }], o.pending)) : null,
+    h('div', { class: 'card' }, h('h2', {}, 'Checklist'), ftable([{ l: 'Item', f: i => [h('b', { id: 'onb-it-' + i.key }, i.label), h('div', { class: 'small muted' }, (i.owner === 'FINANCE' ? 'Finance confirms' : i.owner === 'ADMIN' && i.type === 'manual' ? 'Admin confirms' : { system: 'Automatic', doc: 'Document', manual: 'HR confirms', upload: 'Upload + HR verifies', ack: 'Acknowledgement' }[i.type]) + ' · ' + OWNER[i.owner] + (i.mandatory ? '' : ' · optional') + (i.final ? ' · final step' : ''))] },
       { l: 'Status', f: i => [sBadge(i.status), i.doc_status ? h('div', { class: 'small muted' }, DOCST[i.doc_status]) : null] }, { l: 'Detail', f: i => h('div', { class: 'small' }, i.detail, i.note && i.note !== i.detail ? h('div', { class: 'muted' }, i.note) : null, i.exception ? h('div', { class: 'muted' }, 'Exception ' + i.exception.status.toLowerCase() + ': ' + i.exception.reason + (i.exception.decided_by ? ' · ' + i.exception.decided_by : '')) : null, i.at ? h('div', { class: 'muted' }, fmtDT(i.at) + (i.by ? ' · ' + i.by : '')) : null) },
       { l: '', f: itemActions }], o.items)),
     hr && o.documents ? h('div', { class: 'card' }, h('h2', {}, 'Documents'), table(docCols, o.documents, d => go('doc', { id: d.doc_id }), 'No documents yet – use “Generate document pack”.')) : null);
 };
+/** Go to the place where a pending onboarding item is done: the checklist row (with its button), the requisition, or the joining kit. */
+function onbGoItem(o, x) {
+  const flash = el => { if (!el) return false; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); return true; };
+  if (x.key === 'REQ_APPROVED' || x.key === 'BA_REQ_APPROVED') return o.req_id ? (document.getElementById('jr-req') ? flash(document.getElementById('jr-req')) : go('journey', { req: o.req_id })) : null;
+  if ((x.key === 'APPT_ISSUED' || x.key === 'SIGNED_ACCEPTANCE') && o.kind === 'EMPLOYEE' && o.payroll !== 'BA') return document.getElementById('gov-sec-docs') ? flash(document.getElementById('gov-sec-docs')) : go('journey', { onb: o.onb_id, step: 'KIT' });
+  if (!flash(document.getElementById('onb-it-' + x.key))) toast('Scroll down to "' + x.label + '" in the checklist', false);
+}
 function onbPayrollModal(o, done) {
   const m = { payroll: o.payroll === 'BA' ? 'BA' : 'CRUX', monthly_recovery: o.monthly_recovery || o.suggested_recovery || '', claim_ref: o.claim_ref || '', reason: '' };
   const body = h('div', {}), draw = () => { body.innerHTML = '';

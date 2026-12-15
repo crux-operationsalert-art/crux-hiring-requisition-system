@@ -665,7 +665,14 @@ function kitTextProblems_(name, text, k, opts) {
  * The issue gate: spec §13 (12 checks). A kit is FINAL only when every check passes.
  * Keys route each failure to the place where it is fixed (see govJump in the browser).
  */
+var GOV_AUDIT_MEMO_ = {};
+/** Memoised within one request (until the next write): the audit generates the documents' text, so it is the costly part of a page. */
 function govAudit_(o) {
+  const mk = o.onb_id + '|' + DB_WRITES_ + '|' + (o.updated_at || '');
+  if (GOV_AUDIT_MEMO_[mk]) return GOV_AUDIT_MEMO_[mk];
+  return (GOV_AUDIT_MEMO_[mk] = govAuditRun_(o));
+}
+function govAuditRun_(o) {
   const k = govKit_(o, {}), lh = k.lh, P = k.P, r = k.r, sal = k.sal, rc = r ? r.reconciliation || {} : {}, inp = sal ? J_(sal.inputs, {}) : {};
   const asg = asgFor_(o.onb_id), chs = asg.map(a => a.charter_id ? findById_('Position_Charters', a.charter_id) : null);
   const open = govDisc_(o).filter(x => !x.resolved && x.blocking), sg = k.sg, card = govScorecard_(o), em = kitEmailProblem_(o.issue_email || o.personal_email || o.official_email);
