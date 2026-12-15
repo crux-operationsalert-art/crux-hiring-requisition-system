@@ -136,6 +136,7 @@ function govScorecard_(o) {
 var GOV_SECTIONS_ = [['7', 'Purpose of the role'], ['8', 'Key responsibilities'], ['9', 'Limits of the role'], ['10', 'Decision rights'], ['11', 'Working relationships'], ['14', 'Reporting and review'], ['19', 'Escalation']];
 var GOV_BANDS_TEXT_ = 'Each KPI is scored from 1 to 5 against its target: 5 – Outstanding (110% of target or more); 4 – Exceeds (100–109%); 3 – Meets (90–99%); 2 – Needs improvement (75–89%); 1 – Unsatisfactory (below 75%). ' +
   'Where a lower figure is better, the same bands apply the other way round. Your overall score is the weighted average of the KPI scores, using the weights above.';
+var GOV_JURISDICTION_TEXT_ = 'This document is governed by the laws of India. Subject only to any forum that labour law makes mandatory, the courts at Thane and/or Mumbai, Maharashtra alone shall have exclusive jurisdiction over any matter arising out of or in connection with it.';
 var GOV_PRECEDENCE_TEXT_ = 'If anything in the documents that make up your employment conflicts, this order applies: (1) applicable law; (2) this letter and its annexures; (3) Company policies and SOPs. ' +
   'Your designation, compensation, probation, notice period and other terms of employment change only in writing by an authorised representative of the Company. The responsibilities and KPIs in Annexure B may be updated in writing as the role develops; such an update does not change your terms of employment.';
 function cleanSection_(no, body, d) {
@@ -177,7 +178,7 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('## 2. Duties and responsibilities');
   const purpose = cleanSection_('7', charterSec_(pc, 7), {}).join(' ');
   if (purpose) L.push('The purpose of your role is ' + purpose.replace(/^to\s/i, 'to ').replace(/\.$/, '') + '.', '');
-  L.push('Your responsibilities, decision rights and the KPIs on which your performance is reviewed are set out in Annexure B. You will also carry out other duties of a similar nature that the Company reasonably assigns.', '');
+  L.push('Your responsibilities, decision rights and the KPIs on which your performance is reviewed are set out in Annexure B. They are the standard expectations of the designation of ' + o.designation + ', may change as business requirements change, and will be updated in writing by your reporting manager. You will also carry out other duties of a similar nature that the Company reasonably assigns.', '');
   L.push('## 3. Probation and confirmation');
   L.push('You will be on probation for ' + pend_(probation, 'probation period', final) + '. The Company may extend probation in writing. Your employment is confirmed only by a written confirmation from the Company.', '');
   L.push('## 4. Compensation');
@@ -209,7 +210,12 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('## 12. Conflict of interest and outside engagement');
   L.push('You will work exclusively for the Company and will not take up other employment, business or paid engagement without written approval. You will declare any actual or potential conflict of interest (Annexure D) and will not offer or accept bribes, kickbacks or improper gifts.', '');
   L.push('## 13. Company property, IT systems and AI tools');
-  L.push('Company assets, devices, systems and accounts are for official use. You will protect passwords, use only approved systems, and not enter confidential, personal or client data into public AI tools without written approval. All assets are returned on separation.', '');
+  L.push('Company assets, devices, systems and accounts are for official use. You will protect passwords, use only approved systems, and not enter confidential, personal or client data into public AI tools without written approval.', '');
+  L.push('Assets issued to you – for example a laptop or other device, ID or access card, SIM, data card, documents, files, tools and any other Company property – are recorded by HR/Administration when they are handed over and remain the property of the Company. You will:');
+  L.push('- keep them safe and in good working order, use them only for official work and as per Company policy, and not lend, transfer, alter, repair or install unapproved software on them;');
+  L.push('- report any loss, theft or damage to your reporting manager and HR immediately, in writing (and to the police where theft is involved);');
+  L.push('- return every asset, with its accessories, data, passwords and access, in the condition in which it was issued (normal wear and tear excepted) whenever the Company asks, on transfer, and in any case on or before your last working day.');
+  L.push('Your no-dues clearance and full and final settlement are completed only after all assets are returned. The cost of an asset that is not returned, or that is lost or damaged through your negligence or default, may be recovered from you, including by deduction from wages where the Code on Wages, 2019 permits and after you have been given an opportunity to explain.', '');
   L.push('## 14. Verification of documents');
   L.push('Your employment is subject to satisfactory verification of identity, qualifications, previous employment and the documents in Annexure E. Any material misrepresentation or concealment may lead to action, including termination, under the Company Policy and applicable law.', '');
   L.push('## 15. Notice period and separation');
@@ -224,12 +230,12 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('## 19. Order of precedence and changes');
   L.push(GOV_PRECEDENCE_TEXT_, '');
   L.push('## 20. Governing law and jurisdiction');
-  L.push('This appointment is governed by the laws of India. Subject to any mandatory forum under labour law, courts having jurisdiction over your place of work will have jurisdiction. If any term conflicts with applicable law, the law prevails and the remaining terms continue.', '');
+  L.push(GOV_JURISDICTION_TEXT_.replace('This document is', 'This appointment, its annexures and the Company Policies, SOPs and Code of Conduct as they apply to you are').replace('in connection with it.', 'in connection with them.') + ' If any term conflicts with applicable law, the law prevails and the remaining terms continue.', '');
   L.push('## 21. Acceptance');
   L.push('Please sign this letter and Annexure F, initial the other pages, and return a copy to HR within seven days, or confirm by reply email to ' + gm_(setting_('HR_EMAIL') || 'hr@cruxindia.co.in') + ' that you accept these terms.', '');
+  L.push('**Enclosures:** Annexure A – Compensation Structure · Annexure B – Role, Responsibilities and Performance · Annexure C – Statutory Particulars of Employment · Annexure D – Undertakings and Policy Acknowledgement · Annexure E – Joining Documents and Employee Information · Annexure F – Acceptance · Company Policy' + (pol ? ' (version ' + gm_(pol.version) + ')' : ''), '');
   L.push('We welcome you to ' + legal + ' and wish you success.', '');
   L.push('[[SIGN:COMPANY,EMPLOYEE]]', '');
-  L.push('**Enclosures:** Annexure A – Compensation Structure · Annexure B – Role, Responsibilities and Performance · Annexure C – Statutory Particulars of Employment · Annexure D – Undertakings and Policy Acknowledgement · Annexure E – Joining Documents and Employee Information · Annexure F – Acceptance · Company Policy' + (pol ? ' (version ' + gm_(pol.version) + ')' : ''));
 
   /* Annexure A */
   L.push('[[PAGEBREAK]]', '# Annexure A – Compensation Structure', name + ' · ' + o.designation + ' · effective ' + pend_(doj, 'joining date', final), '');
@@ -254,6 +260,7 @@ function govAppointmentMarkup_(o, final, ver) {
 
   /* Annexure B */
   L.push('[[PAGEBREAK]]', '# Annexure B – Role, Responsibilities and Performance');
+  L.push('The responsibilities, KRAs and KPIs in this annexure are fundamentally the standard expectations of the designation of **' + o.designation + '**' + (extra.length ? ' and of the additional responsibility named below' : '') + '. They may change as business requirements change and will be updated in writing by your reporting manager; such an update does not change your designation, salary or other terms of employment.', '');
   L.push('This annexure sets out what your role is for, what you are responsible for, what you may decide, and how your performance is measured.' + (extra.length ? ' Part 1 covers your designation and Part 2 your additional responsibility; Part ' + (extra.length + 2) + ' is the single scorecard for both.' : ''), '');
   const kpisOf = a => { const c = a.charter_id ? findById_('Position_Charters', a.charter_id) : null, d = c ? J_(c.content, {}) : {}; return { d: d, k: (d.annexures || []).filter(x => x.kpis).reduce((acc, x) => acc.concat(x.kpis), []) }; };
   const parts = (prim ? [prim] : []).concat(extra);
@@ -306,11 +313,12 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('[[PAGEBREAK]]', '# Annexure D – Undertakings and Policy Acknowledgement', '');
   L.push('## Undertakings', '1. **Confidentiality and data protection.** I will protect all confidential information and personal data as set out in clauses 10 and 13 of my appointment letter, during and after my employment.',
     '2. **Intellectual property.** I accept clause 11 and will hand over all work product and records on request and on separation.', '3. **IT, devices and AI tools.** I will use only approved systems and will not place confidential, personal or client data in public AI tools without written approval.',
-    '4. **External communication.** I will not speak or post on behalf of the Company, or use its name or brand on social media, without authorisation.', '5. **Conflict of interest.** I declare below any actual or potential conflict and will update this declaration if anything changes.', '');
+    '4. **External communication.** I will not speak or post on behalf of the Company, or use its name or brand on social media, without authorisation.', '5. **Company assets.** I will take care of every Company asset issued to me, use it only for official work, report any loss or damage at once, and return it with its accessories, data and access in the condition in which it was issued whenever asked and on or before my last working day, as set out in clause 13.',
+    '6. **Conflict of interest.** I declare below any actual or potential conflict and will update this declaration if anything changes.', '');
   L.push('| Declaration | Details (write "None" if not applicable) |', '|---|---|', '| Outside employment or business interests | |', '| Relatives working in the Company, its clients or vendors | |', '| Other potential conflicts | |', '');
   L.push('## Company Policy acknowledgement', 'I have received the Company Policy' + (pol ? ' (version ' + gm_(pol.version) + ', effective ' + longDate_(pol.effective_date) + ')' : '') + ', which covers the following, and I will comply with it:', '');
-  COMPANY_POLICY_SECTIONS_.forEach((s, i) => L.push((i + 1) + '. ' + s));
-  L.push('');
+  L.push(COMPANY_POLICY_SECTIONS_.map((x, i) => (i + 1) + '. ' + x).join(' · '), '');
+  L.push('I also accept the Company SOPs and the Code of Conduct, and I understand that the Company Policies, SOPs and Code of Conduct may be amended from time to time and that the latest version communicated by the Company applies to me. ' + GOV_JURISDICTION_TEXT_.replace('This document', 'This acknowledgement'), '');
 
   /* Annexure E */
   L.push('[[PAGEBREAK]]', '# Annexure E – Joining Documents and Employee Information', '');
@@ -320,7 +328,7 @@ function govAppointmentMarkup_(o, final, ver) {
     .forEach(x => L.push('| ' + x + ' | | |'));
   L.push('', '| Employee information | Entry |', '|---|---|', '| Full name as per ID | ' + gm_(name) + ' |', '| Date of birth | ' + gm_(longDate_(P.dob)) + ' |', '| Permanent address | ' + gm_(P.perm_address) + ' |', '| Current address | ' + gm_(P.curr_address) + ' |', '| Mobile | ' + gm_(P.mobile) + ' |',
     '| Personal email | ' + gm_(o.personal_email) + ' |', '| Emergency contact (name, relation, phone) | ' + gm_(P.emergency) + ' |', '| Previous employer and last working day | ' + gm_(P.prev_employer) + ' |', '');
-  L.push('| Company asset / access issued | Identifier | Issued on | Employee initials |', '|---|---|---|---|', '| Laptop / device | | | |', '| ID / access card | | | |', '| Email and system accounts | ' + gm_(o.official_email) + ' | | |', '');
+  L.push('Company assets (laptop, ID card, SIM and the like) are recorded by HR/Administration on the asset register when they are handed over; you acknowledge each one at that time. Clause 13 of the appointment letter sets out your responsibilities for them.', '');
   L.push('Please complete any blank entries. Copies are kept securely by HR with access limited to authorised personnel.');
 
   /* Annexure F */
@@ -328,7 +336,8 @@ function govAppointmentMarkup_(o, final, ver) {
   L.push('I, ' + name + ', confirm that:', '');
   L.push('1. I have read and understood this appointment letter (reference ' + govRef_(o, ver) + '), Annexures A to E and the Company Policy, and I accept the appointment as ' + o.designation + ' on these terms with effect from ' + pend_(doj, 'joining date', final) + '.',
     '2. My particulars in Annexures C and E are correct, and I will inform HR of any change.', '3. My declarations in Annexure D are complete and true.',
-    '4. I consent to the Company recording my personal details, including the last four digits of my Aadhaar number, for my employment and statutory registrations, as permitted by law.', '');
+    '4. I consent to the Company recording my personal details, including the last four digits of my Aadhaar number, for my employment and statutory registrations, as permitted by law.',
+    '5. I accept the Company Policies, SOPs and Code of Conduct as amended from time to time, and the exclusive jurisdiction of the courts at Thane and/or Mumbai, Maharashtra, as set out in clause 20.', '');
   L.push('Signed at ' + (place || '____________') + ' on ____________________', '');
   L.push('[[SIGN:EMPLOYEE]]');
   return L.join('\n');

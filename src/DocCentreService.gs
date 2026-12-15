@@ -686,3 +686,19 @@ function docStats_(ctx) {
     drafts: c(['DRAFT', 'CHANGES_REQUESTED']), in_review: c(['SUBMITTED']), to_issue: c(['APPROVED']), signatures: c(['PENDING_SIGNATURE', 'PARTIALLY_SIGNED']),
     to_receive: c(['FULLY_EXECUTED']), to_hrms: c(['RECEIVED']) + rows.filter(d => d.status === 'ISSUED' && !docParties_(d.body).length).length, to_verify: c(['UPLOADED_HRMS']) };
 }
+
+/** Data fix: HR's instruction of 10 Dec 2026 – Thane/Mumbai exclusive jurisdiction and policy/SOP/Code of Conduct acceptance in every letter. New approved clause versions. */
+function clauseApplyHrWording_(ctx) {
+  const out = [];
+  ['GOVERNING_LAW', 'POLICY_ACKNOWLEDGEMENT'].forEach(k => {
+    const seed = CLAUSE_SEED.find(c => c[0] === k), cur = clauseCurrent_(k); if (!seed) return;
+    if (cur && String(cur.text).trim() === seed[3]) return;
+    const ver = cur ? num_(cur.version) + 1 : 1;
+    if (cur) writeRow_('Doc_Clauses', cur, { is_current: 'FALSE' });
+    append_('Doc_Clauses', { clause_key: k + '@v' + ver, version: ver, library: seed[1], title: seed[2], text: seed[3], status: 'APPROVED', is_current: 'TRUE', created_by: ctx.email || 'setup', created_at: now_(),
+      approved_by: 'HR instruction 10-Dec-2026 (National Head, HR)', approved_at: now_(), notes: 'Wording set on HR instruction: exclusive jurisdiction Thane and/or Mumbai; acceptance covers Policies, SOPs and Code of Conduct.' });
+    audit_(ctx, 'DOC_CLAUSE_APPROVED', 'Doc_Clauses', k, '', 'version', cur ? cur.version : '', ver, 'HR instruction 10-Dec-2026');
+    out.push(k + ' v' + ver);
+  });
+  return out.length ? 'Updated ' + out.join(', ') : 'Clauses already current';
+}

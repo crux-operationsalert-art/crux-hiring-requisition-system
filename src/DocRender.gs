@@ -157,7 +157,10 @@ function wSign_(parties, sigs, ack) {
 }
 function markupToDocxXml_(markup, sigs) {
   let x = '', pb = false;
-  parseMarkup_(markup).forEach(b => {
+  const blocks = parseMarkup_(markup);
+  blocks.forEach((b, bi) => {
+    // keep the paragraph(s) just before a signature block on the same page as the signatures
+    const nx = blocks[bi + 1], nx2 = blocks[bi + 2], sigNext = nx && (nx.t === 'sign' || nx.t === 'ack' || (nx2 && (nx2.t === 'sign' || nx2.t === 'ack') && ['p', 'h2', 'h3'].indexOf(nx.t) >= 0));
     if (b.t === 'break') { pb = true; return; }
     const para = ['title', 'h2', 'h3', 'li', 'ol', 'p'].indexOf(b.t) >= 0, pbb = pb && para;
     if (pb && !para) x += wPara_('', { raw: '<w:r><w:br w:type="page"/></w:r>', after: 0 });
@@ -170,7 +173,7 @@ function markupToDocxXml_(markup, sigs) {
     else if (b.t === 'table') x += wTable_(b.rows, b.head);
     else if (b.t === 'sign') x += wSign_(b.parties, sigs, false);
     else if (b.t === 'ack') x += wSign_(b.parties, sigs, true);
-    else x += wPara_(b.text, { jc: /\n/.test(b.text) ? 'left' : 'both', pageBreakBefore: pbb });
+    else x += wPara_(b.text, { jc: /\n/.test(b.text) ? 'left' : 'both', pageBreakBefore: pbb, keepNext: sigNext });
   });
   return x;
 }

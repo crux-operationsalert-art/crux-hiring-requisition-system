@@ -124,6 +124,10 @@ ok('G6b2. Letter reads for the employee: signed by the reporting authority (MD) 
   /For Crux/.test(bTxt) && /Virendra Pal Managing Director/.test(bTxt) && !/Name:|Place:|Date:\s/.test(bTxt) && /15 April 1991/.test(bTxt) && /XXXX XXXX 4321/.test(bTxt) &&
   /Performance scorecard/.test(bTxt) && /Total 100%/.test(bTxt) && /70%/.test(bTxt) && !/Position Charter|PC-[0-9A-F]{6}|Indicative measures|AI analysis|to be completed/i.test(bTxt) && !/meal\/rest interval, with a lunch break/.test(bTxt) &&
   (bTxt.match(/I have read, understood and accept/g) || []).length === 0 && /Signed at /.test(bTxt));
+ok('G6b3. HR instructions of 10 Dec: no asset table in Annexure E but clear asset-return terms; exclusive jurisdiction Thane and/or Mumbai; acceptance covers Policies, SOPs and Code of Conduct; KRAs/KPIs stated as the standard expectations of the designation, updated by the reporting manager',
+  !/Company asset \/ access issued/.test(bTxt) && /condition in which it was issued/.test(bTxt) && /no-dues clearance/.test(bTxt) && (bTxt.match(/Thane and\/or Mumbai/g) || []).length >= 3 &&
+  /Policies, SOPs and Code of Conduct/.test(bTxt) && /standard expectations of the designation of AVP/.test(bTxt) && /updated in writing by your reporting manager/.test(bTxt) &&
+  rows('Doc_Clauses').some(c => /^GOVERNING_LAW/.test(c.clause_key) && c.is_current === 'TRUE' && c.status === 'APPROVED' && /Thane and\/or Mumbai/.test(c.text)));
 S.relayFail = true; const failMsg = err(hr, 'gov.send', { id: B.onb_id }); S.relayFail = false;
 ok('G6c. A Gmail failure marks nothing as issued; retry is safe', /retry safely/.test(failMsg) && rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.issued_at).length === 0);
 const before = (S.relay || []).length; call(hr, 'gov.send', { id: B.onb_id });
