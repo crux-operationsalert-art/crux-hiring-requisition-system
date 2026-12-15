@@ -105,6 +105,11 @@
     "file": "PeopleService.gs"
   },
   {
+    "name": "HireSync",
+    "type": "SERVER_JS",
+    "file": "HireSync.gs"
+  },
+  {
     "name": "RoleDesign",
     "type": "SERVER_JS",
     "file": "RoleDesign.gs"

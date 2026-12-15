@@ -139,8 +139,7 @@ function govEmployee_(ctx, onbId) {
 /** Resolve or update a discrepancy/field with evidence (audited). key: JOINING_DATE | COMP_BASIS | PERSONAL_EMAIL | REPORTING_TO | GENDER | PF_PRIOR | TERMS | <any discrepancy key> */
 function govResolve_(ctx, onbId, a) {
   govReq_(ctx);
-  const key = str_(a.key, 40), evidence = str_(a.evidence, 1000);
-  if (!evidence) throw new Error('Record the evidence or authority for this decision (who confirmed it and how).');
+  const key = str_(a.key, 40), evidence = str_(a.evidence, 1000) || ('Entered by ' + (ctx.user && ctx.user.name || ctx.email) + ' in the app on ' + d_(now_()));
   return withLock_(() => {
     const o = onbRow_(onbId), patch = {}, disc = govDisc_(o), before = {};
     if (key === 'JOINING_DATE') { if (!/^\d{4}-\d{2}-\d{2}$/.test(str_(a.value))) throw new Error('Date must be YYYY-MM-DD.'); before.v = o.joining_date; Object.assign(patch, { joining_date: a.value, joining_date_status: 'CONFIRMED' }); }
@@ -165,6 +164,7 @@ function govResolve_(ctx, onbId, a) {
       || ((key === 'PERSONAL_EMAIL' || key === 'ISSUE_TO') && d.key === 'PERSONAL_EMAIL_MISSING') || (a.close && d.key === a.close)) { d.resolved = true; d.resolution = (a.value !== undefined ? String(a.value) + ' – ' : '') + evidence; d.resolved_by = ctx.email; d.resolved_at = now_(); } });
     patch.discrepancies = JSON.stringify(disc); patch.updated_at = now_();
     writeRow_('Onboarding', o, patch);
+    if (key === 'JOINING_DATE') { try { reqSyncFromOnb_(ctx, o.req_id); } catch (e) { console.error('req sync', e); } }
     if (key === 'COMP' || (key === 'WORK_STATE' && !salCurrent_(onbId))) { try { if (num_(onbRow_(onbId).comp_amount)) govSalFromRecord_(ctx, onbId); } catch (e) { console.error('salary', e); } }
     audit_(ctx, 'GOV_RESOLVED', 'Onboarding', onbId, o.req_id, key, String(before.v === undefined ? '' : before.v).slice(0, 200), String(a.value === undefined ? 'resolved' : a.value).slice(0, 200), evidence);
     return govEmployee_(ctx, onbId);
@@ -408,6 +408,7 @@ function govSend_(ctx, onbId, a) {
       append_('Email_Log', { email_id: uid_('E'), at: now_(), event: 'ONB_PACKAGE', req_id: o.req_id, to: to, cc: pf.cc.join(','), subject: mail.subject, status: 'SENT', error: '', message_id: ref, thread_id: '', attempts: 1, payload: JSON.stringify({ pkg: pk.pkg_id, from: from }) });
     });
     try { govBuild_(ctx, onbId, 'INTERNAL'); } catch (e2) { console.error('internal file after send', e2); }
+    try { withLock_(() => { staffFromOnb_(ctx, onbId); reqSyncFromOnb_(ctx, o.req_id); }); } catch (e3) { console.error('sync after send', e3); }
     return govPreflight_(ctx, onbId);
   } catch (e) {
     withLock_(() => { const p2 = findById_('Doc_Packages', pk.pkg_id); writeRow_('Doc_Packages', p2, { email_status: 'FAILED', email_error: String(e.message || e).slice(0, 500) });
@@ -586,7 +587,7 @@ function journeyGet_(ctx, a) {
   if (!onb && onbs.length === 1) onb = onbs[0];
   const md = onb && onb.hiring_source === 'MD_DIRECT', st = req ? req.status : '';
   const approved = md || RECRUITMENT_STATUSES.indexOf(st) >= 0, recruited = md || ['OFFER_RELEASED', 'FILLED'].indexOf(st) >= 0 || !!onb;
-  const audit = onb && onb.payroll !== 'BA' ? govAudit_(onb) : null, ok = k => audit && audit.checks.some(c => c.key === k && c.ok), note = ks => audit ? audit.checks.filter(c => ks.indexOf(c.key) >= 0 && !c.ok).map(c => c.note || c.label).join('; ') : '';
+  const audit = onb && onb.payroll !== 'BA' ? govAudit_(onb) : null, ok = k => audit && audit.checks.some(c => c.key === k && c.ok), note = ks => { if (!audit) return ''; const n = audit.checks.filter(c => ks.indexOf(c.key) >= 0 && !c.ok).map(c => c.note || c.label).join('; ').split(/;\s*|,\s*/).filter(x => x && !/^[A-Z_]{4,}$/.test(x.trim())); return n.length ? n.length + ' to fill in – click here' : ''; };
   const pk = onb ? govLatestPkg_(onb.onb_id, 'EMPLOYEE') : null, sent = pk && pk.email_status === 'SENT', onbDone = onb && /^COMPLETED/.test(onb.status);
   const S = (key, label, done, cur, nt, where) => ({ key: key, label: label, status: done ? 'DONE' : cur ? 'CURRENT' : 'PENDING', note: done ? '' : nt || '', where: where });
   const detailsOk = audit && ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'TERMS', 'OPEN'].every(ok), roleOk = audit && ok('ROLE') && ok('KPI');

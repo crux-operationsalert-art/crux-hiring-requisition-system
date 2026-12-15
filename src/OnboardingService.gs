@@ -120,6 +120,7 @@ function onbRecalc_(ctx, id) {
     if (c.status !== 'COMPLETED' && c.status !== 'COMPLETED_WITH_EXCEPTIONS' && o.completed_at) patch.completed_at = '';
     if (String(o.status) !== c.status) audit_(ctx, 'ONB_STATUS', 'Onboarding', id, o.req_id, 'status', o.status, c.status, c.percent + '%');
     writeRow_('Onboarding', o, patch);
+    if (patch.completed_at && o.kind === ONB_KIND.EMPLOYEE) { try { staffFromOnb_(ctx, id); reqSyncFromOnb_(ctx, o.req_id); } catch (e) { console.error('staff/req sync', e); } }
     return c;
   });
 }
@@ -223,6 +224,7 @@ function onbCreate_(ctx, a) {
     if (kind === ONB_KIND.EMPLOYEE) { try { govInitOnb_(ctx, row.onb_id, a); } catch (e) { console.error('gov init', e); audit_(ctx, 'GOV_INIT_FAILED', 'Onboarding', row.onb_id, row.req_id, 'init', '', 'FAILED', String(e.message || e).slice(0, 300)); } }
     if (req) convSystem_(ctx, req, (kind === 'BA' ? 'Business Associate' : 'Employee') + ' onboarding ' + row.onb_id + ' started for ' + row.subject_name + '.' + onbPayrollNote_(row));
     onbRecalc_(ctx, row.onb_id);
+    if (kind === ONB_KIND.EMPLOYEE && req) { try { reqSyncFromOnb_(ctx, req.req_id); } catch (e) { console.error('req sync', e); } }
     if (row.payroll === 'CRUX') onbNotifyFinance_(row, req);
     return onbView_(ctx, findById_('Onboarding', row.onb_id));
   });

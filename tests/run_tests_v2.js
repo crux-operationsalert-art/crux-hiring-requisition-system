@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -96,6 +96,11 @@ ok('O3. Duplicate onboarding for the same candidate is refused; position cap enf
   /already have an onboarding/.test(err(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqA, subject_name: 'Second Person' })));
 ok('O4. Parent status is calculated: In progress with % and pending items with owners', onb.status === 'IN_PROGRESS' && onb.percent > 0 && onb.percent < 30 && onb.pending.some(p => p.label === 'Offer acceptance' && p.owner === 'HR') &&
   onb.items.find(i => i.key === 'REQ_APPROVED').status === 'DONE' && onb.items.find(i => i.key === 'CANDIDATE_SELECTED').status === 'DONE');
+const reqS = companyReq(bm, false), sBefore = rows('Requests').find(r => r.req_id === reqS).status, onbS = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: reqS, subject_name: 'Seema Rao' }), rS = rows('Requests').find(r => r.req_id === reqS);
+ok('O5. Starting onboarding on an approved requisition moves it to "Offer made" by itself: candidate named, HR checks verified from the approval records, no "start hiring" task left',
+  sBefore === 'APPROVED' && rS.status === 'OFFER_RELEASED' && rS.candidate_name === 'Seema Rao' && JSON.parse(rS.hr_checks).auto_verified && JSON.parse(rS.hr_checks).dept_verified &&
+  JSON.stringify(call(hr, 'req.queue', {})).indexOf('Start hiring for ' + reqS) < 0);
+X.withLock_(() => { X.writeRow_('Onboarding', rows('Onboarding').find(o => o.onb_id === onbS.onb_id), { status: 'CANCELLED' }); X.writeRow_('Requests', rows('Requests').find(r => r.req_id === reqS), { status: 'CANCELLED' }); }); X.finish_();
 const gE = call(hr, 'gov.employee', { id: onb.onb_id }), gD = gE.readiness.decisions.map(d => d.key + ':' + d.type);
 const gCh = rows('Position_Charters').find(c => c.charter_id === (gE.assignments[0] || {}).charter_id) || {};
 ok('O2b. A requisition hire joins the governed flow: primary role assignment against a draft Position Charter built from the JD (KPIs proposed), standard terms proposed, and the dialog asks for joining date, compensation, gender, terms and charter approval',
@@ -109,7 +114,7 @@ ok('O2c. Answering the dialog records the details, creates the salary structure 
 ok('O5. System items cannot be ticked; final HR verification blocked while items pending', /calculated by the system/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'REQ_APPROVED' })) &&
   /Complete these first/.test(err(hr, 'onb.tick', { id: onb.onb_id, key: 'HR_VERIFICATION', note: 'ok' })));
 ok('O6. There is no API to set the onboarding status directly', !Object.keys(X.API_).some(k => /^onb\.(set|status|complete)/.test(k)));
-ok('O7. Branch requester sees their onboarding (statuses only, no document ids or HR notes)', (() => { const v = call(bm, 'onb.get', { id: onb.onb_id }); return v.items.every(i => !i.doc_id && !i.note) && !v.documents && call(bm, 'onb.list').length === 1; })());
+ok('O7. Branch requester sees their onboarding (statuses only, no document ids or HR notes)', (() => { const v = call(bm, 'onb.get', { id: onb.onb_id }); return v.items.every(i => !i.doc_id && !i.note) && !v.documents && call(bm, 'onb.list').filter(x => x.status !== 'CANCELLED').length === 1; })());
 ok('O8. Another branch cannot see it (cross-location isolation)', call(bm2, 'onb.list').length === 0 && /access denied/.test(err(bm2, 'onb.get', { id: onb.onb_id })));
 ok('O9. BA user cannot see employee onboarding', call(ba, 'onb.list').length === 0 && /access denied/.test(err(ba, 'onb.get', { id: onb.onb_id })));
 
@@ -342,7 +347,7 @@ if (keep > 0) { const dir = process.argv[keep + 1];
   fs.writeFileSync(path.join(dir, 'comp_annexure.docx'), Buffer.from(call(hr, 'doc.download', { id: docOf('COMP_ANNEXURE').doc_id, kind: 'docx' }).base64, 'base64'));
   fs.writeFileSync(path.join(dir, 'invoice_statement.html'), ctx.markupToHtml_ ? '' : ''); }
 // dashboards & regression
-ok('X1. Dashboard counters for HR and approver', call(hr, 'doc.stats').to_issue >= 0 && call(appr, 'doc.stats').review_mine === 0 && call(hr, 'onb.stats').total === 2);
+ok('X1. Dashboard counters for HR and approver', call(hr, 'doc.stats').to_issue >= 0 && call(appr, 'doc.stats').review_mine === 0 && call(hr, 'onb.stats').total === 3);
 ok('X2. Existing APIs unchanged (requisition list, receivables, reports still work)', call(bm, 'req.listMine').length >= 2 && call(fin, 'recv.list').length >= 3 && !!call(hr, 'report.dashboard', {}));
 ok('X3. No new record deletes: requisitions only grew', rows('Requests').length >= reqBefore);
 
@@ -505,7 +510,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment (the later spec-v1.0 fix makes the MD the authorised signatory)', X.settings_().DOC_SIGNATORY_NAME === 'Virendra Pal' && X.settings_().DOC_SIGNATORY_DESIGNATION === 'Managing Director' &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  rows('Activity_Log').filter(l => l.action === 'DATA_FIX').length === 14 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 15 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&

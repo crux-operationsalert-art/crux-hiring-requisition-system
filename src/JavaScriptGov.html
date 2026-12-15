@@ -4,23 +4,100 @@
 const GSTAGE = { DONE: 'ok', PARTIAL: 'warn', PENDING: '' };
 const gStage = (s, onGo) => h('span', { class: 'badge ' + (GSTAGE[s.status] || '') + (onGo ? ' gov-link' : ''), title: onGo ? (s.status === 'DONE' ? 'Open' : 'Click to go where this is done') : (s.note || ''), role: onGo ? 'button' : null,
   onclick: onGo ? (e => { e.stopPropagation(); onGo('STAGE_' + s.key); }) : null }, (s.status === 'DONE' ? '✓ ' : s.status === 'PARTIAL' ? '◐ ' : '○ ') + s.label + (s.note ? ' · ' + s.note : '') + (onGo && s.status !== 'DONE' ? ' →' : ''));
-async function bannerDialog(o) {
-  const f = await call('banner.draft', { id: o.onb_id }), inp = (k, ta) => h(ta ? 'textarea' : 'input', { value: f[k] || '', style: 'width:100%', oninput: e => { f[k] = e.target.value; } });
-  const body = h('div', {}, h('div', { class: 'small muted' }, 'A 16:9 people-announcement image in the Crux style. Edit the wording, then create it. The editable Google Slides file is kept in the employee\'s Welcome folder (add a photo there if you wish).'),
-    h('label', { class: 'f' }, 'Name'), inp('name'), h('label', { class: 'f' }, 'Designation line'), inp('designation'), h('label', { class: 'f' }, 'Introduction'), inp('intro', true),
-    (f.cards || []).map((c, i) => h('div', { class: 'grid2' }, h('div', {}, h('label', { class: 'f' }, 'Responsibility ' + (i + 1) + ' – title'), h('input', { value: c.title, oninput: e => { c.title = e.target.value; } })),
-      h('div', {}, h('label', { class: 'f' }, 'Text'), h('input', { value: c.text, oninput: e => { c.text = e.target.value; } })))),
-    h('label', { class: 'f' }, 'Closing line'), inp('closing'), h('div', { class: 'grid2' }, h('div', {}, h('label', { class: 'f' }, 'Effective line'), inp('effective')), h('div', {}, h('label', { class: 'f' }, 'Initials in the circle'), inp('initials'))));
-  modal('Welcome announcement – ' + o.subject_name, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Create banner', cls: 'primary', fn: (e, c) => act(e.target, async () => {
-    const r = await call('banner.make', { id: o.onb_id, fields: f }); c();
-    const a = document.createElement('a'); a.href = 'data:image/png;base64,' + r.base64; a.download = r.name; a.click();
-    modal('Banner ready', h('div', {}, h('img', { src: 'data:image/png;base64,' + r.base64, style: 'width:100%;border:1px solid #ddd' }), h('p', {}, h('a', { href: r.slides_url, target: '_blank' }, 'Open the editable Slides file'))), [{ label: 'Close', fn: (x, cc) => cc() }]); }, 'Banner created') }]);
+/* ---------- Viewing documents inside the app (pop-ups are blocked in the app frame, so nothing opens in a new window) ---------- */
+const wideModal = (title, body, buttons) => { const c = modal(title, body, buttons); const m = document.querySelectorAll('#modal-root .modal'); const el = m[m.length - 1]; if (el) { el.style.maxWidth = '980px'; el.style.width = '96vw'; } return c; };
+let PDFJS_P = null;
+function pdfjs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!PDFJS_P) PDFJS_P = new Promise((res, rej) => { const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/', sc = document.createElement('script'); sc.src = base + 'pdf.min.js';
+    sc.onload = () => { try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js'; res(window.pdfjsLib); } catch (e) { rej(e); } }; sc.onerror = () => { PDFJS_P = null; rej(new Error('viewer not available')); };
+    document.head.appendChild(sc); setTimeout(() => rej(new Error('viewer timed out')), 9000); });
+  return PDFJS_P;
 }
-async function govKitPreview(o, doc) { const r = await call('gov.kitPreview', { id: o.onb_id, doc: doc }); const w = window.open('', '_blank'); if (w) { w.document.write(r.html); w.document.close(); } else toast('Allow pop-ups to see the preview', true); }
-/** Where each pending item is handled: scroll to the section (highlighted) or open the dialog that resolves it. */
+async function pdfInto(box, b64) {
+  box.innerHTML = ''; box.appendChild(h('div', { class: 'muted small' }, 'Opening…'));
+  try {
+    const lib = await pdfjs(), bin = atob(b64), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    const pdf = await lib.getDocument({ data: arr }).promise; box.innerHTML = '';
+    for (let n = 1; n <= pdf.numPages; n++) { const pg = await pdf.getPage(n), w = Math.min(900, box.clientWidth || 860), vp0 = pg.getViewport({ scale: 1 }), sc = (w / vp0.width) * (window.devicePixelRatio || 1), vp = pg.getViewport({ scale: sc });
+      const c = h('canvas', { style: 'width:100%;display:block;margin:0 auto 10px;box-shadow:0 1px 4px rgba(0,0,0,.18);background:#fff' }); c.width = vp.width; c.height = vp.height; box.appendChild(c);
+      await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; }
+  } catch (e) {   // fallback: the browser's own PDF viewer
+    const bin = atob(b64), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    box.innerHTML = ''; box.appendChild(h('iframe', { src: URL.createObjectURL(new Blob([arr], { type: 'application/pdf' })), style: 'width:100%;height:72vh;border:1px solid #dfe6f1' }));
+  }
+}
+/** docs: [{ label, get: async () => ({name, mime, base64}) }] – one viewer with a tab per document and a download button. */
+function docViewer(title, docs, startAt) {
+  const box = h('div', { style: 'max-height:72vh;overflow:auto;background:#f2f4f8;padding:10px;border-radius:8px' }), cur = { i: startAt || 0, f: null };
+  const tabs = h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:8px' });
+  const show = async i => { cur.i = i; Array.from(tabs.children).forEach((t, k) => t.className = 'opt' + (k === i ? ' on' : '')); box.innerHTML = '<div class="muted small">Loading…</div>';
+    try { cur.f = await docs[i].get(); if (/html/.test(cur.f.mime)) { box.innerHTML = ''; box.appendChild(h('iframe', { srcdoc: cur.f.html || atob(cur.f.base64), style: 'width:100%;height:70vh;border:0;background:#fff' })); } else await pdfInto(box, cur.f.base64); }
+    catch (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert bad' }, e.message)); } };
+  docs.forEach((d, i) => tabs.appendChild(h('span', { class: 'opt', onclick: () => show(i) }, d.label)));
+  wideModal(title, h('div', {}, docs.length > 1 ? tabs : null, box), [{ label: 'Download this document', fn: e => { if (cur.f && cur.f.base64 && !/html/.test(cur.f.mime)) download(cur.f.name, cur.f.mime, cur.f.base64); else toast('Generate the kit first to download it.'); } }, { label: 'Close', cls: 'primary', fn: (e, c) => c() }]);
+  show(cur.i);
+}
+const KIT_LABEL = { APPOINTMENT_PACK: 'Appointment letter', SOP: 'SOP', CNDA: 'Confidentiality Agreement', ASSET_FORM: 'Asset Issue Form', INTERNAL_FILE: 'Internal HR file', JOB_DESCRIPTION: 'Job description' };
+/** Live preview of the kit as it would be issued now (no file is created). */
+function govKitPreview(o, doc, kit) {
+  const list = (kit && kit.length ? kit : ['APPOINTMENT_PACK', 'SOP', 'ASSET_FORM']);
+  docViewer('Preview – ' + o.subject_name + ' (not saved)', list.map(k => ({ label: KIT_LABEL[k] || k, get: async () => { const r = await call('gov.kitPreview', { id: o.onb_id, doc: k }); return { mime: 'text/html', html: r.html, name: k }; } })), Math.max(0, list.indexOf(doc)));
+}
+/** The generated kit (PDFs) of the latest employee package. */
+function govKitView(o, docs, start) {
+  docViewer('Joining kit – ' + o.subject_name, docs.map(d => ({ label: (KIT_LABEL[d.type] || d.title) + (d.status === 'DRAFT' ? ' (draft)' : ''), get: () => call('gov.download', { doc_id: d.doc_id }) })), start || 0);
+}
+
+/* ---------- Welcome banner: drawn in the browser (no Slides API), optional photo, saved to the employee's folder ---------- */
+function bannerDraw(cv, f, logo, photo) {
+  const W = 1920, H = 1080, x = cv.getContext('2d'); cv.width = W; cv.height = H;
+  const navy = '#253271', blue = '#2e7dd1', red = '#d9262b', grey = '#545e72', F = 'Inter, "Segoe UI", Arial, sans-serif', FS = 'Sora, Inter, "Segoe UI", Arial, sans-serif';
+  const wrapText = (t, X, Y, w, lh, maxLines) => { const words = String(t || '').split(/\s+/); let line = '', n = 0; for (let i = 0; i < words.length; i++) { const test = line ? line + ' ' + words[i] : words[i];
+      if (x.measureText(test).width > w && line) { x.fillText(line, X, Y + n * lh); n++; line = words[i]; if (maxLines && n >= maxLines) return n; } else line = test; } if (line) { x.fillText(line, X, Y + n * lh); n++; } return n; };
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  x.fillStyle = navy; x.beginPath(); x.moveTo(1300, 0); x.lineTo(W, 0); x.lineTo(W, H); x.lineTo(1100, H); x.closePath(); x.fill();
+  x.globalAlpha = .35; x.fillStyle = '#2e4a8c'; x.beginPath(); x.moveTo(1580, 640); x.lineTo(1800, 860); x.lineTo(1580, 1080); x.lineTo(1500, 1080); x.lineTo(1720, 860); x.lineTo(1500, 640); x.fill(); x.globalAlpha = 1;
+  x.fillStyle = '#eef2fa'; x.font = '700 22px ' + F; x.textAlign = 'right'; x.fillText('PEOPLE ANNOUNCEMENT', 1860, 76); x.textAlign = 'left';
+  const cx = 1560, cy = 400, r = 200; x.fillStyle = '#4a8cd6'; x.beginPath(); x.arc(cx, cy, r + 18, 0, 7); x.fill(); x.fillStyle = '#fff'; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
+  if (photo) { x.save(); x.beginPath(); x.arc(cx, cy, r - 6, 0, 7); x.clip(); const s = Math.max((2 * r) / photo.width, (2 * r) / photo.height); x.drawImage(photo, cx - photo.width * s / 2, cy - photo.height * s / 2, photo.width * s, photo.height * s); x.restore(); }
+  else { x.fillStyle = navy; x.font = '700 120px ' + FS; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(f.initials || '', cx, cy + 6); x.textAlign = 'left'; x.textBaseline = 'alphabetic'; }
+  x.fillStyle = red; x.beginPath(); x.arc(cx + 165, cy - 125, 14, 0, 7); x.fill();
+  if (f.effective) { x.strokeStyle = '#eef2fa'; x.lineWidth = 2; x.beginPath(); x.roundRect ? x.roundRect(1330, 860, 460, 64, 32) : x.rect(1330, 860, 460, 64); x.stroke(); x.fillStyle = '#fff'; x.font = '700 28px ' + FS; x.textAlign = 'center'; x.fillText(f.effective, 1560, 902); x.textAlign = 'left'; }
+  if (logo) { const lh = 64, lw = logo.width * lh / logo.height; x.drawImage(logo, 115, 70, lw, lh); }
+  x.fillStyle = red; x.fillRect(115, 220, 48, 6);
+  x.fillStyle = grey; x.font = '400 34px ' + F; x.fillText(f.lead || 'Please join us in welcoming', 110, 280);
+  x.fillStyle = navy; x.font = '700 ' + (String(f.name || '').length > 18 ? 80 : 100) + 'px ' + FS; x.fillText(f.name || '', 106, 390);
+  x.fillStyle = blue; x.font = '700 38px ' + FS; wrapText(f.designation || '', 110, 450, 1050, 46, 1);
+  x.fillStyle = grey; x.font = '400 26px ' + F; const il = wrapText(f.intro || '', 110, 510, 1060, 38, 3);
+  const ky = 520 + il * 38 + 30; x.fillStyle = grey; x.font = '700 18px ' + F; x.fillText('KEY RESPONSIBILITIES', 115, ky); x.fillStyle = '#d2d9e6'; x.fillRect(400, ky - 6, 680, 2);
+  (f.cards || []).slice(0, 3).forEach((c, i) => { const X = 115 + i * 330; x.fillStyle = blue; x.font = '400 48px ' + FS; x.fillText('0' + (i + 1), X, ky + 70); x.fillStyle = navy; x.font = '700 24px ' + FS; const tl = wrapText(c.title, X, ky + 110, 300, 30, 2);
+    x.fillStyle = grey; x.font = '400 20px ' + F; wrapText(c.text, X, ky + 115 + tl * 30, 300, 28, 4); });
+  x.fillStyle = navy; x.font = '400 24px ' + F; wrapText(f.closing || '', 110, 945, 1000, 30, 2);
+  x.fillStyle = navy; x.fillRect(115, 1000, 580, 5); x.fillStyle = blue; x.fillRect(695, 1000, 290, 5); x.fillStyle = red; x.fillRect(985, 1000, 96, 5);
+  x.fillStyle = grey; x.font = '400 18px ' + F; x.fillText('Human Resources · Crux Risk Management Pvt. Ltd.', 115, 1040); x.textAlign = 'right'; x.fillText('cruxindia.co.in', 1081, 1040); x.textAlign = 'left';
+}
+const loadImg = src => new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+async function bannerDialog(o) {
+  const f = await call('banner.draft', { id: o.onb_id }), logo = await loadImg(CO().logo_url), st = { photo: null };
+  const cv = h('canvas', { style: 'width:100%;border:1px solid #dfe6f1;border-radius:6px' }), redraw = () => { try { bannerDraw(cv, f, logo, st.photo); } catch (e) { console.error(e); } };
+  const inp = (k, ta) => h(ta ? 'textarea' : 'input', { value: f[k] || '', style: 'width:100%', oninput: e => { f[k] = e.target.value; redraw(); } });
+  const ph = h('input', { type: 'file', accept: 'image/*', onchange: e => { const fl = e.target.files[0]; if (!fl) return; const rd = new FileReader(); rd.onload = async () => { st.photo = await loadImg(rd.result); redraw(); }; rd.readAsDataURL(fl); } });
+  const body = h('div', {}, cv, h('div', { class: 'small muted', style: 'margin:6px 0' }, 'The picture updates as you type. Add a photo to replace the initials (optional – it is used only in this image).'),
+    h('div', { class: 'grid2' }, h('div', {}, h('label', { class: 'f' }, 'Name'), inp('name')), h('div', {}, h('label', { class: 'f' }, 'Designation line'), inp('designation'))),
+    h('label', { class: 'f' }, 'Introduction'), inp('intro', true),
+    (f.cards || []).map((c, i) => h('div', { class: 'grid2' }, h('div', {}, h('label', { class: 'f' }, 'Responsibility ' + (i + 1)), h('input', { value: c.title, oninput: e => { c.title = e.target.value; redraw(); } })),
+      h('div', {}, h('label', { class: 'f' }, 'Text'), h('input', { value: c.text, oninput: e => { c.text = e.target.value; redraw(); } })))),
+    h('div', { class: 'grid2' }, h('div', {}, h('label', { class: 'f' }, 'Closing line'), inp('closing')), h('div', {}, h('label', { class: 'f' }, 'Effective line'), inp('effective'))),
+    h('div', { class: 'grid2' }, h('div', {}, h('label', { class: 'f' }, 'Initials (when no photo)'), inp('initials')), h('div', {}, h('label', { class: 'f' }, 'Photo (optional)'), ph)));
+  const png = () => { try { return cv.toDataURL('image/png').split(',')[1]; } catch (e) { throw new Error('The logo could not be drawn into the image – try again.'); } };
+  wideModal('Welcome announcement – ' + o.subject_name, body, [{ label: 'Close', fn: (e, c) => c() }, { label: 'Download PNG', fn: () => download('Welcome_' + o.subject_name.replace(/[^\w]+/g, '_') + '.png', 'image/png', png()) },
+    { label: 'Save to the employee folder', cls: 'primary', fn: e => act(e.target, async () => { const r = await call('banner.save', { id: o.onb_id, png: png() }); toast('Saved as ' + r.name); }) }]);
+  setTimeout(redraw, 50);
+}
 function govJump(o, target, refresh) {
   const sec = id => { const el = document.getElementById(id); if (!el) return; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); };
-  const send = () => { const b = document.getElementById('gov-send-btn'); if (b) b.click(); };
+  const send = () => govSendFlow({ target: null }, o, refresh);
   const roleFix = () => { const asg = (S.govCur && S.govCur.assignments) || [], bad = asg.find(a => a.charter_id && (S.govCur.charters_bad || []).indexOf(a.charter_id) >= 0) || asg.find(a => a.charter_id);
     if (bad) designEditor(bad.charter_id, refresh); else sec('gov-sec-roles'); };
   const map = {
@@ -32,6 +109,51 @@ function govJump(o, target, refresh) {
     POLICY: () => go('gov', { tab: 'policies' }), TEXT: () => govKitPreview(o, 'APPOINTMENT_PACK'), CONSISTENCY: () => govKitPreview(o, 'APPOINTMENT_PACK'), OPEN: () => sec('gov-sec-open')
   };
   (map[target] || (() => sec('gov-sec-docs')))();
+}
+/* ---------- The hire page (embedded in the journey): one next action, the kit you can see, everything else folded away ---------- */
+function govEmpCompact(d, o, rd, refresh, open, done) {
+  const jp = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } };
+  const pkE = d.packages.find(x => x.audience === 'EMPLOYEE'), pkI = d.packages.find(x => x.audience === 'INTERNAL');
+  const kitDocs = pkE ? jp(pkE.doc_ids).map(id => d.documents.find(x => x.doc_id === id)).filter(Boolean) : [];
+  const sent = pkE && pkE.email_status === 'SENT', bad = rd.audit.checks.filter(c => !c.ok), full = rd.audit.score === rd.audit.max;
+  const roleOnly = bad.length && bad.every(c => ['ROLE', 'KPI'].indexOf(c.key) >= 0), latestFinal = pkE && pkE.status === 'FINAL';
+  const build = async e => act(e.target, async () => { await call('gov.build', { id: o.onb_id, audience: 'EMPLOYEE' }); const g = await call('gov.employee', { id: o.onb_id }), pk = g.packages.find(x => x.audience === 'EMPLOYEE');
+    refresh(); const docs = jp(pk && pk.doc_ids).map(id => g.documents.find(x => x.doc_id === id)).filter(Boolean); if (docs.length) govKitView(o, docs); }, 'Joining kit generated – it is open for you to check');
+  let next;
+  if (sent) next = h('div', {}, h('div', { class: 'alert ok' }, '✓ Joining kit v' + pkE.version + ' e-mailed to ' + pkE.email_to + ' on ' + fmtDT(pkE.sent_at) + '. Next: tick off the onboarding checklist below.'),
+    h('button', { class: 'sm', onclick: e => govSendFlow(e, o, refresh) }, 'Send again (with a reason)'));
+  else if (bad.length && !roleOnly) next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, h('b', {}, bad.length + ' thing(s) still needed' + (open.length ? ' (' + open.length + ' decision(s) among them)' : '') + ': '), bad.map(c => c.label.split(/[:(;]/)[0].trim()).join(' · ')),
+    h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'Complete the joining details (one form)'));
+  else if (roleOnly) next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, 'The role design (KRAs, KPIs, SOP) needs approval.'), h('button', { class: 'primary', onclick: () => govJump(o, 'ROLE', refresh) }, 'Review the role design'));
+  else if (!latestFinal) next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, '✓ All 12 checks pass. Generate the final kit – it opens straight away so you can read it.'), h('button', { class: 'primary', onclick: build }, 'Generate the final joining kit'));
+  else next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, '✓ Final kit v' + pkE.version + ' is ready. Read it once, then e-mail it.'),
+    h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: () => govKitView(o, kitDocs) }, 'Read the kit'), h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'E-mail the joining kit')));
+  const rec = [['Joining date', o.joining_date ? fmtD(o.joining_date) : '—'], ['Salary', o.comp_amount ? o.comp_basis + ' ' + inr(o.comp_amount) : '—'], ['Reporting to', o.reporting_to], ['Personal e-mail', o.issue_email || o.personal_email], ['Gender', o.gender], ['Employee code', o.employee_code]];
+  return h('div', {},
+    h('div', { class: 'card', id: 'gov-sec-docs', style: 'border-left:4px solid ' + (sent ? '#1e8e3e' : '#0a9bff') },
+      h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Next step'), h('span', { class: 'badge ' + (full ? 'ok' : 'warn') }, 'Checks ' + rd.audit.score + '/' + rd.audit.max)), next,
+      bad.length ? h('details', { style: 'margin-top:8px' }, h('summary', { class: 'small' }, 'What exactly is missing'), h('ul', { class: 'small' }, bad.map(c => h('li', { class: 'gov-link', role: 'button', onclick: () => govJump(o, c.key, refresh) }, c.label.split(':')[0] + (c.note ? ' – ' + c.note : '') + '  → fix')))) : null),
+    h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Joining kit'), pkE ? h('span', { class: 'small muted' }, 'v' + pkE.version + ' · ' + (pkE.status === 'FINAL' ? 'final' : 'draft') + ' · ' + fmtDT(pkE.created_at)) : null),
+      kitDocs.length ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:8px 0' }, kitDocs.map((x, i) => h('button', { class: 'sm', onclick: () => govKitView(o, kitDocs, i) }, '📄 ' + (KIT_LABEL[x.type] || x.title) + (x.status === 'DRAFT' ? ' (draft)' : ''))),
+        h('button', { class: 'sm ghost', onclick: e => dlFile(e, () => call('gov.download', { pkg_id: pkE.pkg_id })) }, 'Download all (ZIP)')) : h('p', { class: 'muted small' }, 'Not generated yet.'),
+      h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, h('button', { class: 'sm ghost', onclick: () => govKitPreview(o, 'APPOINTMENT_PACK', rd.audit.kit) }, 'Preview with today\'s details'),
+        !sent ? h('button', { class: 'sm ghost', onclick: build }, kitDocs.length ? 'Regenerate' : 'Generate a draft') : null,
+        h('button', { class: 'sm ghost', onclick: e => act(e.target, () => bannerDialog(o)) }, 'Welcome banner'))),
+    h('span', { id: 'gov-sec-open' }),
+    h('div', { class: 'card', id: 'gov-sec-record' }, h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Joining details'), h('button', { class: 'sm', onclick: e => govSendFlow(e, o, refresh) }, 'Edit')), kvTable(rec)),
+    h('details', { class: 'card', id: 'gov-sec-salary' }, h('summary', {}, h('b', {}, 'Salary structure'), d.salary ? h('span', { class: 'small muted' }, ' · CTC ' + inr(d.salary.ctc_annual || (d.salary.result || {}).ctc_annual) ) : null), govSalVersions(d.salary_versions, refresh)),
+    h('details', { class: 'card', id: 'gov-sec-roles' }, h('summary', {}, h('b', {}, 'Role, KRAs and KPIs')),
+      table([{ l: 'Type', k: 'asg_type' }, { l: 'Title', k: 'title' }, { l: 'Status', f: a => badge(a.status) }, { l: '', f: a => a.charter_id ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); designEditor(a.charter_id, refresh); } }, 'Open role design') : '' }], d.assignments)),
+    h('details', { class: 'card', id: 'gov-sec-register' }, h('summary', {}, h('b', {}, 'History – every version, e-mails and audit trail')),
+      h('h3', {}, 'Packages'), table([{ l: 'Package', f: x => x.audience + ' v' + x.version }, { l: 'Status', f: x => badge(x.status) }, { l: 'E-mail', f: x => badge(x.email_status) }, { l: 'Sent', f: x => x.sent_at ? fmtDT(x.sent_at) + ' → ' + x.email_to : '' }, { l: 'Built', f: x => fmtDT(x.created_at) }], d.packages.slice(0, 30)),
+      h('h3', {}, 'Documents'), table([{ l: 'Document', f: x => KIT_LABEL[x.type] || x.title }, { l: 'Ver', k: 'version' }, { l: 'Status', f: x => badge(x.superseded_by ? 'SUPERSEDED' : x.status) }, { l: 'Issued', f: x => fmtDT(x.issued_at) },
+        { l: 'Accepted', f: x => x.accepted_at ? fmtD(x.accepted_at) : (x.issued_at && x.audience === 'EMPLOYEE' && x.type !== 'JOB_DESCRIPTION' ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); govAcceptDlg(x, refresh); } }, 'Record acceptance') : '') },
+        { l: '', f: x => h('div', { class: 'row', style: 'gap:4px' }, h('button', { class: 'sm ghost', onclick: e => { e.stopPropagation(); govKitView(o, [x]); } }, 'View'), x.docx_file_id ? h('button', { class: 'sm ghost', onclick: e => { e.stopPropagation(); dlFile(e, () => call('gov.download', { doc_id: x.doc_id, format: 'DOCX' })); } }, 'Word') : null) }],
+        d.documents.slice().sort((a, b) => (a.audience + a.type + (100 - a.version)).localeCompare(b.audience + b.type + (100 - b.version)))),
+      pkI ? h('button', { class: 'sm', style: 'margin-top:6px', onclick: e => dlFile(e, () => call('gov.download', { pkg_id: pkI.pkg_id })) }, 'Internal HR file (ZIP)') : null,
+      done.length ? [h('h3', {}, 'Resolved decisions'), table([{ l: 'Item', k: 'key' }, { l: 'Decision', k: 'resolution' }, { l: 'By', f: x => x.resolved_by + ' · ' + fmtDT(x.resolved_at) }], done)] : null,
+      h('h3', {}, 'Audit trail'), table([{ l: 'When', f: l => fmtDT(l.at) }, { l: 'Who', k: 'by' }, { l: 'Action', k: 'action' }, { l: 'Details', f: l => h('span', { class: 'small' }, l.details) }], d.audit.slice(0, 80)),
+      h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => govResolveDlg(o, 'RECORDS_DONE', 'Mark statutory & HR records complete', { text: 'PF/ESI registration, UAN, employee code, bank details and the HR master record are complete.' }, refresh) }, 'Mark statutory & HR records complete')));
 }
 const govTabs = (cur) => h('div', { class: 'tabs' }, [['charters', 'Role designs (KRAs, KPIs, SOP)'], ['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['policies', 'Policy library'], ['md', 'New MD-directed hire'], ['@docs', 'Letter templates'], ['@onb', 'BA onboarding']]
   .map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => t[0][0] === '@' ? go(t[0].slice(1)) : go('gov', { tab: t[0] }) }, t[1])));
@@ -74,6 +196,7 @@ VIEWS.govemp = async p => {
   const ov = d.requisition && d.requisition.override;
   const resolveBtn = (key, label, extra) => h('button', { class: 'sm', onclick: e => govResolveDlg(o, key, label, extra, refresh) }, label);
   const pkE = d.packages.find(x => x.audience === 'EMPLOYEE'), pkI = d.packages.find(x => x.audience === 'INTERNAL');
+  if (inJ) return govEmpCompact(d, o, rd, refresh, open, done);
   return h('div', {},
     inJ ? null : h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('gov', { tab: 'emps' }) }, '← Employees'), h('h1', { class: 'grow' }, o.subject_name),
       o.hiring_source === 'MD_DIRECT' ? h('span', { class: 'badge warn' }, 'MD-directed direct requirement') : null),
@@ -194,7 +317,16 @@ function govSendDialog(o, pf, done) {
     else if (d.type === 'charter') box.appendChild(h('div', {}, d.charter_id ? h('button', { class: 'sm primary', onclick: () => designEditor(d.charter_id, () => govSendFlow({ target: null }, o, done)) }, 'Review and approve the role design (KRAs, KPIs, SOP)') : null,
       h('div', { class: 'small muted', style: 'margin-top:4px' }, 'Only Admin or a document approver can approve it. Come back here afterwards.')));
     else if (d.type === 'particulars') { const v = Object.assign({}, d.values || {}), out = () => { ans[d.key] = { key: d.key, value: Object.assign({}, v) }; dirty.add(d.key); };
-      const fld = (k, label, attrs) => h('div', {}, h('label', { class: 'f' }, label), h('input', Object.assign({ value: v[k] || '', oninput: x => { v[k] = x.target.value.trim(); out(); } }, attrs || {})));
+      const fld = (k, label, attrs) => h('div', {}, h('label', { class: 'f' }, label), h('input', Object.assign({ value: v[k] || '', 'data-k': k, oninput: x => { v[k] = x.target.value.trim(); out(); } }, attrs || {})));
+      const ocrNote = h('div', { class: 'small muted' }, 'Photo or PDF of Aadhaar / PAN / address proof / resume. Used once to fill the boxes – the file is not saved, and only the last 4 Aadhaar digits are kept.');
+      box.appendChild(h('div', { style: 'background:#f3f8ff;border:1px dashed #9cc3ee;border-radius:8px;padding:8px;margin-bottom:8px' }, h('b', {}, '⚡ Fill from a document  '),
+        h('input', { type: 'file', accept: 'image/*,application/pdf', onchange: async ev => { const fl = ev.target.files[0]; if (!fl) return; ocrNote.textContent = 'Reading ' + fl.name + '…';
+          try { const r = await call('gov.ocr', { onb_id: o.onb_id, file: await fileToPayload(fl) }), got = [];
+            const put = (k, val) => { if (!val) return; v[k] = val; const el = box.querySelector('[data-k="' + k + '"]'); if (el) el.value = val; got.push(k); };
+            put('dob', r.dob); put('aadhaar_last4', r.aadhaar_last4); put('mobile', r.mobile); put('pan', r.pan); put('relation', r.relation);
+            if (r.address) { if (!v.perm_address) put('perm_address', r.address); if (!v.curr_address) put('curr_address', r.address); }
+            out(); ocrNote.textContent = got.length ? '✓ Read from the ' + (r.doc_type || 'document') + ': ' + got.join(', ').replace(/_/g, ' ') + '. Check them before applying.' : 'Nothing readable found – type the details.';
+          } catch (e) { ocrNote.textContent = e.message; } } }), ocrNote));
       box.appendChild(h('div', { class: 'grid2' }, fld('dob', 'Date of birth *', { type: 'date' }), fld('aadhaar_last4', 'Aadhaar – last four digits only *', { maxlength: 4, inputmode: 'numeric', placeholder: 'e.g. 1234' }),
         fld('uan', 'UAN' + (d.need_uan ? ' (had PF before) *' : ' (if any)'), { maxlength: 12, inputmode: 'numeric', placeholder: '12 digits' }), fld('mobile', 'Mobile *'),
         fld('perm_address', 'Permanent address (with PIN) *'), fld('curr_address', 'Current address (with PIN; printed under the name) *'), fld('emergency', 'Emergency contact (name, relation, phone – not the employee\'s own)'),
@@ -379,7 +511,7 @@ VIEWS.hiring = async p => {
       d.buckets.filter(b => b.n || b.key === f.bucket).map(b => h('span', { class: 'opt' + (f.bucket === b.key ? ' on' : ''), onclick: () => set('bucket', b.key) }, b.label + ' (' + b.n + ')'))),
     h('div', { class: 'row', style: 'gap:6px;margin-bottom:8px' }, q, h('button', { class: 'sm', onclick: () => set('q', q.value.trim()) }, 'Search'), f.q ? h('button', { class: 'sm ghost', onclick: () => set('q', '') }, 'Clear') : null),
     table([{ l: 'Hire', f: r => [h('b', {}, r.designation), h('div', { class: 'small muted' }, r.req_id + ' · ' + r.location + (r.md ? ' · MD-directed' : ''))] },
-      { l: 'People', f: r => r.people.length ? h('div', {}, r.people.map(x => h('div', {}, h('a', { onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id }); } }, x.name), x.blocking ? h('a', { class: 'small', style: 'color:#c0392b;margin-left:6px', onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id, open: 1 }); } }, x.blocking + ' to decide') : null, x.percent ? h('span', { class: 'small muted' }, ' · ' + x.percent + '%') : null))) : h('span', { class: 'small muted' }, r.positions + ' to fill') },
+      { l: 'People', f: r => r.people.length ? h('div', {}, r.people.map(x => h('div', {}, h('a', { onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id }); } }, x.name), x.blocking ? h('a', { class: 'small', style: 'color:#c0392b;margin-left:8px;white-space:nowrap', onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id, open: 1 }); } }, x.blocking + ' to decide') : null, x.percent ? h('span', { class: 'small muted' }, ' · ' + x.percent + '%') : null))) : h('span', { class: 'small muted' }, r.positions + ' to fill') },
       { l: 'Next step', f: r => h('div', { class: 'small' }, h('span', { class: 'badge ' + ({ DONE: 'ok', CLOSED: 'grey', SEND: 'warn', APPROVAL: '' }[r.bucket] || 'warn') }, (d.buckets.find(b => b.key === r.bucket) || {}).label), h('div', { style: 'margin-top:3px' }, r.next)) }],
       rows, r => go('journey', r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }), 'Nothing here.'));
 };
@@ -390,8 +522,18 @@ VIEWS.journey = async p => {
   if (jr.data) { if (jr.req) seedRC('req.get', { id: jr.req.req_id }, jr.data.req); if (jr.onb) { seedRC('gov.employee', { id: jr.onb.onb_id }, jr.data.gov); seedRC('onb.get', { id: jr.onb.onb_id }, jr.data.onb); } }
   S.jr = { req: jr.req && jr.req.req_id, onb: jr.onb && jr.onb.onb_id };
   const scroll = id => { const el = document.getElementById(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); } };
-  const chip = (st, i) => h('div', { class: 'jr-step ' + st.status.toLowerCase(), role: 'button', title: st.note || (st.status === 'DONE' ? 'Done' : 'Go to this step'), onclick: () => st.key === 'KIT' || st.key === 'SENT' ? (scroll('gov-sec-docs'), st.status !== 'DONE' && st.key === 'SENT' ? null : null) : scroll(st.where) },
+  const chip = (st, i) => h('div', { class: 'jr-step ' + st.status.toLowerCase(), role: 'button', title: st.note || (st.status === 'DONE' ? 'Done' : 'Go to this step'), onclick: () => jrChip(st) },
     h('span', { class: 'n' }, st.status === 'DONE' ? '✓' : String(i + 1)), h('div', {}, h('b', {}, st.label), st.note ? h('div', { class: 'small' }, st.note) : null));
+  const reqDone = ['REQUEST', 'APPROVALS', 'RECRUITMENT'].every(k => (jr.steps.find(x => x.key === k) || {}).status === 'DONE');
+  const govO = () => (jr.data && jr.data.gov && jr.data.gov.record) || { onb_id: jr.onb.onb_id, subject_name: jr.onb.subject_name };
+  const jrRefresh = () => go('journey', { onb: jr.onb && jr.onb.onb_id, req: jr.onb ? undefined : jr.req && jr.req.req_id }, true);
+  const jrChip = st => {
+    if (st.where === 'jr-req' && reqDone) { const d = document.getElementById('jr-req-det'); if (d) d.open = true; return scroll('jr-req'); }
+    if (jr.onb && st.status !== 'DONE' && st.key === 'DETAILS') return govSendFlow({ target: null }, govO(), jrRefresh);
+    if (jr.onb && st.status !== 'DONE' && st.key === 'ROLE') return govJump(govO(), 'ROLE', jrRefresh);
+    if (jr.onb && st.key === 'SENT' && st.status !== 'DONE') return scroll('gov-sec-docs');
+    return scroll(st.where === 'gov-sec-roles' ? 'gov-sec-docs' : st.where);
+  };
   const title = jr.onb ? jr.onb.subject_name + ' – ' + jr.onb.designation : (jr.req.designation + ' – ' + jr.req.req_id);
   const wrap = h('div', {},
     h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('hiring') }, '← Hiring'), h('h1', { class: 'grow' }, title),
@@ -405,7 +547,7 @@ VIEWS.journey = async p => {
   const [nReq, nGov, nOnb] = await Promise.all([jr.req ? safe(VIEWS.detail({ id: jr.req.req_id, embedded: true })) : null,
     jr.onb && jr.onb.payroll !== 'BA' ? safe(VIEWS.govemp({ id: jr.onb.onb_id, embedded: true, jump: p.jump && p.jump !== 'ONB' ? p.jump : undefined })) : null,
     jr.onb ? safe(VIEWS.onbDetail({ id: jr.onb.onb_id, embedded: true })) : null]);
-  if (nReq) add('jr-req', '1–3 · Request, approvals and recruitment', nReq);
+  if (nReq) add('jr-req', '1–3 · Request, approvals and recruitment', reqDone && jr.onb ? h('details', { id: 'jr-req-det' }, h('summary', { class: 'small' }, 'Done – ' + jr.req.req_id + ' approved and recruited. Show the request, approvals and messages'), nReq) : nReq);
   if (!jr.onb) {
     const canStart = jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0;
     add('jr-start', '4 · Start onboarding', h('div', { class: 'card' }, canStart ? [h('p', {}, 'When the candidate is selected, start onboarding here. Everything after this – role, salary, particulars, the joining kit and the e-mail – happens on this page.'),

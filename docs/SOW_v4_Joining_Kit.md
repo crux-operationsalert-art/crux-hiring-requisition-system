@@ -113,3 +113,23 @@ This repository is public. This file holds no employee names, salaries or person
 **Validation.** Node suites 133/133, 197/197, 61/61; UI suites 56/56, 42/42, 28/28 (People: list, bonafide, absconded exit). Letters rendered and checked visually (bonafide, exit undertaking, termination).
 
 **Open / risks.** The staff workbook must be loaded once by HR in People (it carries Aadhaar/PAN, so it is not loaded from here). Personal e-mail addresses are not in the workbook — HR adds them per person when sending. Banner Slides API not yet confirmed live.
+
+---
+
+## v5.1 — First-time-user walkthrough of the live tickets (16-Dec-2026)
+
+**Method.** The live database was copied into a local copy of the app (not committed) and every live ticket (HR-2026-0006: Patiksha/Pratiksha Chougule, Resham Khan, Pratiksha Nagesh Sawant; Mahendra; Neha) was clicked through: every step chip, every "fix" link and every button.
+
+| # | Found | Fix |
+|---|---|---|
+| W1 | HR-2026-0006 still "Approved – HR to start hiring" with 3 people onboarding → false "Start hiring" task and TAT-breach e-mails to HR, Ops and the requester | Requisitions follow their onboardings automatically (candidate names, offer made / filled, HR checks verified from the approval records); runs on onboarding start, joining date, kit sent, onboarding complete, daily, and once now (data fix p) |
+| W2 | Preview / kit "can't be seen": Preview opened a new window after a server call (blocked as a pop-up); Generate only refreshed the page; files sat at the bottom of a long register | In-app document viewer (tabs per document, download button); Generate opens the kit immediately; kit documents are one click on the hire page |
+| W3 | Welcome banner: Google Slides 403 | Banner drawn in the browser (live preview while typing, optional photo), downloaded or saved to the employee's Welcome folder – no Slides API |
+| W4 | 8 separate buttons for joining date, e-mail, gender, PF, reporting authority, terms…, each demanding "evidence" | One joining-details form; evidence optional (recorded as "Entered by <user> in the app") |
+| W5 | Particulars typed by hand | "Fill from a document": photo/PDF of Aadhaar/PAN/address proof/resume read by Gemini; only the last 4 Aadhaar digits kept; file never stored |
+| W6 | Hire page ~600 lines: finished request block, HR verification locks, interview log, 16 package rows, register, audit | One "Next step" card, the kit card, joining details; finished request folded into one line; salary, role and history folded away |
+| W7 | Step chip notes showed internal codes (JOINING_DATE_MISSING…) | Plain "N to fill in – click here"; the chip opens the form |
+| W8 | Checklist area showed the same items twice (Pending + Checklist) and a second documents table | One checklist on the hire page |
+| W9 | New joiners never reached People | Added to the staff register when the kit is sent; marked working on completion |
+
+**Data observations for HR (not changed by the system).** Onboarding ONB-C1F7F6AC is named "Patiksha Chougule" (personal e-mail suggests "Pratiksha"). Resham Khan's personal e-mail is "…@gmal.com" (likely gmail.com) – the kit already went there on 12-Dec.

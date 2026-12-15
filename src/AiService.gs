@@ -13,7 +13,7 @@ function aiContext_() {
 }
 
 /** Call Gemini and return parsed JSON. Enforces the switch, the key and the per-user daily limit. */
-function gemini_(ctx, prompt, temperature) {
+function gemini_(ctx, prompt, temperature, inline) {
   if (!settingBool_('AI_ENABLED')) throw new Error('AI help is switched off by Admin.');
   const key = props_().getProperty('GEMINI_API_KEY');
   if (!key) throw new Error('AI help is not configured yet (GEMINI_API_KEY missing in Script Properties).');
@@ -23,7 +23,7 @@ function gemini_(ctx, prompt, temperature) {
   const model = setting_('AI_MODEL', 'gemini-flash-latest').replace(/[^\w.\-]/g, '');
   // Retries: up to 2 more attempts with back-off for rate limits (429) and temporary server errors (500/502/503/504); the daily counter counts one call.
   const req = { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-goog-api-key': key },
-    payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: temperature === undefined ? 0.4 : temperature, responseMimeType: 'application/json' } }) };
+    payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }].concat(inline ? [{ inline_data: { mime_type: inline.mimeType, data: inline.data } }] : []) }], generationConfig: { temperature: temperature === undefined ? 0.4 : temperature, responseMimeType: 'application/json' } }) };
   let res, attempt = 0;
   for (;;) {
     try { res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', req); } catch (e) { res = null; console.error('Gemini fetch', e && e.message); }
