@@ -154,9 +154,9 @@ async function boot() {
   try { await refreshMe(); } catch (e) { return loginView(); }
   if (BOOT.page === 'und' && BOOT.t) return renderUndertaking();
   if (String(S.me.profile_complete).toUpperCase() !== 'TRUE') return go('signup');
-  if (BOOT.page === 'req' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return go('detail', { id: id }); }
+  if (BOOT.page === 'req' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return staff() ? go('journey', { req: id }) : go('detail', { id: id }); }
   if (BOOT.page === 'doc' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return go('doc', { id: id }); }
-  if (BOOT.page === 'onb' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return go('onbDetail', { id: id }); }
+  if (BOOT.page === 'onb' && BOOT.id) { const id = BOOT.id; BOOT.page = ''; return staff() ? go('journey', { onb: id }) : go('onbDetail', { id: id }); }
   if (BOOT.page === 'charges') { BOOT.page = ''; return go('charges'); }
   go('dashboard');
 }
@@ -204,6 +204,10 @@ async function go(view, params, silent) {
   if (S.w && S.w.timer) { clearInterval(S.w.timer); }
   if (view !== 'wizard') S.w = null;
   if (view === 'new') { view = 'wizard'; params = {}; }
+  // inside a hire's journey page, the request, employee record and onboarding views refresh the journey instead of leaving it
+  if (S.view === 'journey' && S.jr && params && ['detail', 'govemp', 'onbDetail'].indexOf(view) >= 0 && [S.jr.req, S.jr.onb].indexOf(params.id) >= 0) {
+    params = { req: S.jr.req, onb: S.jr.onb, jump: params.jump || (view === 'onbDetail' ? 'ONB' : undefined) }; view = 'journey'; silent = true; }
+  if (view !== 'journey') S.jr = null;
   S.view = view; S.params = params || {};
   if (view === 'signup') return render(vSignup());
   const y = window.scrollY;
@@ -307,7 +311,7 @@ function todoItems(q) {
     ['Open', '', () => go('detail', { id: r.req_id })]] }));
   (q.returned || []).forEach(r => it.push({ ic: 'alert', t: r.req_id + ' was sent back to you', s: 'Make the changes asked for and send it again · ' + who(r), r: r, b: [['Fix now', 'primary', () => go('wizard', { id: r.req_id })]] }));
   (q.ba || []).forEach(r => it.push({ ic: 'shield', t: 'Accept the undertaking for ' + r.req_id, s: 'Open the secure link in the email we sent you · ' + who(r), r: r, b: [['Open', '', () => go('detail', { id: r.req_id })]] }));
-  (q.hr || []).forEach(r => it.push({ ic: 'brief', t: r.status === 'APPROVED' ? 'Start hiring for ' + r.req_id : 'Update hiring progress ' + r.req_id, s: (r.status === 'APPROVED' ? 'Verify and assign a recruiter · ' : (r.status_label || '') + ' · ') + who(r), r: r, b: [['Open', 'primary', () => go('detail', { id: r.req_id })]] }));
+  (q.hr || []).forEach(r => it.push({ ic: 'brief', t: r.status === 'APPROVED' ? 'Start hiring for ' + r.req_id : 'Update hiring progress ' + r.req_id, s: (r.status === 'APPROVED' ? 'Verify and assign a recruiter · ' : (r.status_label || '') + ' · ') + who(r), r: r, b: [['Open the hire', 'primary', () => go('journey', { req: r.req_id })]] }));
   (q.drafts || []).slice(0, 5).forEach(r => it.push({ ic: 'list', t: 'Draft not sent yet' + (r.designation ? ': ' + r.designation : ''), s: 'Last saved ' + fmtDT(r.updated_at), r: r, b: [['Continue', '', () => go('wizard', { id: r.req_id })]] }));
   return it;
 }
@@ -590,7 +594,7 @@ VIEWS.detail = async p => {
     r.pending_with && ['FILLED', 'CLOSED_UNFILLED', 'REJECTED', 'CANCELLED', 'DRAFT'].indexOf(r.status) < 0 ? h('div', { class: 'waiting' }, icon('clock'), h('span', {}, 'Now with: ', h('b', {}, r.pending_with)), r.stage_due_at ? h('span', { class: 'muted' }, ' · due ' + fmtDT(r.stage_due_at)) : null, tatBadge(r)) : null,
     flowChips(r), r.status === 'ON_HOLD' ? h('div', { class: 'alert' }, 'On hold (was: ' + (S.meta.statuses[(r.hr_checks || {}).hold_from] || '') + ')') : null,
     actionPanels(r),
-    typeof hrReqHook === 'function' ? hrReqHook(r) : null,
+    typeof hrReqHook === 'function' && !p.embedded ? hrReqHook(r) : null,
     lifecycleCard(r),
     r.status !== 'DRAFT' ? conversationCard(r) : null,
     sec('Request & position', kv('Request type', r.request_type + (r.prev_ref ? ' · previous: ' + r.prev_ref : ''), 'Requester', r.requester_name + ' <' + r.requester_email + '> ' + (r.requester_phone || ''), 'Submitted', fmtDT(r.submitted_at) + (r.cycle > 1 ? ' (submission ' + r.cycle + ')' : ''),
@@ -838,7 +842,7 @@ VIEWS.hr = async p => {
       [{ label: 'Cancel', fn: (ev, c) => c() }, { label: 'Send ' + p.count + ' reminder(s)', cls: 'primary', fn: (ev, c) => act(ev.target, () => call('admin.remindAll', {}), 'Reminders sent').then(() => c()) }]); });
   return h('div', {}, h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'HR Talent Acquisition desk'), h('button', { class: 'sm primary', onclick: remindAll }, 'Send reminders to all pending')), filterBar(f, nf => go('hr', { filters: nf })),
     h('div', { class: 'stats', style: 'margin-bottom:12px' }, groups.map(g => h('div', { class: 'stat' }, h('b', {}, rows.filter(g[1]).length), h('span', {}, g[0])))),
-    table(reqCols.concat([{ l: 'Recruiter', k: 'recruiter_email' }, { l: 'Age (days)', f: r => r.submitted_at ? Math.floor((Date.now() - new Date(r.submitted_at)) / 864e5) : '' }]), rows, r => go('detail', { id: r.req_id }), 'No requisitions match.'));
+    table(reqCols.concat([{ l: 'Recruiter', k: 'recruiter_email' }, { l: 'Age (days)', f: r => r.submitted_at ? Math.floor((Date.now() - new Date(r.submitted_at)) / 864e5) : '' }]), rows, r => go(staff() && r.status !== 'DRAFT' ? 'journey' : 'detail', staff() && r.status !== 'DRAFT' ? { req: r.req_id } : { id: r.req_id }), 'No requisitions match.'));
 };
 
 /* ============ JD library ============ */

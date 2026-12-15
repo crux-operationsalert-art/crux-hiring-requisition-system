@@ -372,8 +372,27 @@ const DATA_FIXES_ = [
   { id: '2026-12-10-k', note: 'One-page PDFs of the reference JDs saved to 02_Job_Description_Library', run: ctx => jdSaveReferencePdfs_(ctx) },
   { id: '2026-12-10-l', note: 'JD PDF engine comparison samples (HTML converter vs Google Docs import)', run: ctx => jdEngineSamples_(ctx) },
   { id: '2026-12-10-m', note: 'Reference JD PDFs regenerated in the final layout (old copies and engine samples removed)', run: ctx => jdRefreshReferencePdfs_(ctx) },
-  { id: '2026-12-10-n', note: 'Letter clauses: exclusive jurisdiction Thane and/or Mumbai; policy acknowledgement covers Policies, SOPs and Code of Conduct (HR instruction)', run: ctx => clauseApplyHrWording_(ctx) }
+  { id: '2026-12-10-n', note: 'Letter clauses: exclusive jurisdiction Thane and/or Mumbai; policy acknowledgement covers Policies, SOPs and Code of Conduct (HR instruction)', run: ctx => clauseApplyHrWording_(ctx) },
+  { id: '2026-12-15-o', note: 'Joining kit spec v1.0: authorised signatory Virendra Pal, Managing Director; role designs drafted for charters that only had placeholder KPIs; old "(proposed)" terms replaced by the spec terms', run: ctx => kitSpecMigrate_(ctx) }
 ];
+function kitSpecMigrate_(ctx) {
+  const out = [];
+  if (!/virendra/i.test(setting_('DOC_SIGNATORY_NAME'))) {
+    const old = setting_('DOC_SIGNATORY_NAME') + ', ' + setting_('DOC_SIGNATORY_DESIGNATION');
+    const set = (k, v) => { const r = readAll_('Settings').find(x => x.key === k); if (r) writeRow_('Settings', r, { value: v, updated_by: 'data-fix', updated_at: now_() }); else append_('Settings', { key: k, value: v, updated_by: 'data-fix', updated_at: now_() }); };
+    set('DOC_SIGNATORY_NAME', 'Virendra Pal'); set('DOC_SIGNATORY_DESIGNATION', 'Managing Director');
+    audit_(ctx, 'SETTING_CHANGED', 'Settings', 'DOC_SIGNATORY_NAME', '', 'signatory', old, 'Virendra Pal, Managing Director', 'Master Specification v1.0 §2: authorised signatory');
+    out.push('signatory set (was ' + old + ')');
+  }
+  readAll_('Position_Charters').filter(c => [CHARTER_ST.DRAFT, CHARTER_ST.IN_REVIEW].indexOf(c.status) >= 0 && !(J_(c.content, {}).design)).forEach(c => {
+    const kp = (J_(c.content, {}).annexures || []).filter(x => x.kpis).reduce((a, x) => a.concat(x.kpis), []);
+    if (!kp.length || kp.every(k => /on-time, accurate delivery/.test(k.kpi))) { try { designDraft_(ctx, c.charter_id, false); out.push('role design drafted: ' + c.designation); } catch (e) { out.push(c.designation + ' failed: ' + e.message); } }
+  });
+  let n = 0;
+  readAll_('Onboarding').filter(o => /\(proposed\)/.test(o.terms || '')).forEach(o => { writeRow_('Onboarding', o, { terms: JSON.stringify(GOV_STANDARD_TERMS_) }); n++; });
+  out.push(n + ' record(s) moved to the spec terms (HR still confirms them)');
+  return out.join('; ');
+}
 function govApplyPendingOptions_(ctx) {
   const out = [], by = {};
   readAll_('Salary_Structures').forEach(s => { (by[s.onb_id] = by[s.onb_id] || []).push(s); });

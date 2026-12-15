@@ -267,7 +267,7 @@ VIEWS.onb = async p => {
     h('div', { class: 'card' }, table([{ l: 'Onboarding', f: o => [h('b', {}, o.subject_name), h('div', { class: 'small muted' }, o.onb_id + ' · ' + (o.kind === 'BA' ? 'Business Associate' : (o.designation || '') + ' · ' + (o.employment_type || '')))] },
       { l: 'Location', k: 'location' }, { l: 'Requisition', k: 'req_id' }, { l: 'HRMS Onboarding Status', f: o => [sBadge(o.status, o.status_label), bar(o.percent)] },
       { l: 'Pending (owner)', f: o => h('div', { class: 'small' }, o.pending.slice(0, 3).map(p => h('div', {}, p.label + ' – ' + OWNER[p.owner])), o.pending.length > 3 ? h('div', { class: 'muted' }, '+' + (o.pending.length - 3) + ' more') : null) },
-      { l: 'Updated', f: o => fmtDT(o.updated_at) }], rows, o => go('onbDetail', { id: o.onb_id }), hr ? 'No onboarding records. Start one from an approved requisition.' : 'Nothing here yet. HR starts onboarding once your request is approved.')));
+      { l: 'Updated', f: o => fmtDT(o.updated_at) }], rows, o => hr && o.kind === 'EMPLOYEE' ? go('journey', { onb: o.onb_id }) : go('onbDetail', { id: o.onb_id }), hr ? 'No onboarding records. Start one from an approved requisition.' : 'Nothing here yet. HR starts onboarding once your request is approved.')));
 };
 async function onbStartModal(pre) {
   const m = Object.assign({ kind: 'EMPLOYEE', req_id: '', subject_name: '', subject_email: '', subject_ref: '', employment_type: 'Permanent', ba_firm: '', ba_code: '', location: '' }, pre);
@@ -291,7 +291,7 @@ async function onbStartModal(pre) {
     body.appendChild(h('div', { class: 'help' }, m.kind === 'EMPLOYEE' ? 'The checklist covers JD, KRA/KPI, offer, appointment, compensation, policy and code-of-conduct acknowledgements, joining documents, HRMS upload and HR verification.' : 'The checklist covers BA details, commercial terms, agreement, scope, SLA, undertakings, KYC, SOP acknowledgement, verification and Admin final approval.'));
   };
   draw();
-  modal('Start onboarding', body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start', cls: 'primary', fn: (e, c) => act(e.target, () => call('onb.create', m), 'Onboarding started').then(o => { c(); go('onbDetail', { id: o.onb_id }); }) }]);
+  modal('Start onboarding', body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start', cls: 'primary', fn: (e, c) => act(e.target, () => call('onb.create', m), 'Onboarding started').then(o => { c(); m.kind === 'EMPLOYEE' && staff() ? go('journey', { onb: o.onb_id }) : go('onbDetail', { id: o.onb_id }); }) }]);
 }
 VIEWS.onbDetail = async p => {
   const o = await call('onb.get', { id: p.id }), hr = staff(), reload = () => go('onbDetail', { id: o.onb_id });

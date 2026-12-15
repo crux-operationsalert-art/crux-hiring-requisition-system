@@ -63,6 +63,7 @@ function charterSave_(ctx, id, patch) {
     const d = J_(c.content, {});
     if (patch.sections) patch.sections.forEach(p => { const s = (d.sections || []).find(x => x.no === String(p.no)); if (s) { s.body = str_(p.body, 20000); s.status = s.body ? 'DRAFTED' : 'TO_DRAFT'; } });
     if (patch.annexures) d.annexures = patch.annexures;
+    if (patch.design) d.design = designClean_(patch.design);
     if (patch.open_points) d.open_points = patch.open_points.map(o => ({ key: str_(o.key, 40), text: str_(o.text, 1000), resolved: !!o.resolved, resolution: str_(o.resolution, 1000) }));
     ['designation', 'department', 'level'].forEach(k => { if (patch[k]) d[k] = str_(patch[k], 200); });
     const h = J_(c.history, []); h.push({ at: now_(), by: ctx.email, action: 'EDITED', note: str_(patch.note, 300) });
@@ -83,6 +84,7 @@ function charterApprove_(ctx, id, a) {
     if ([CHARTER_ST.DRAFT, CHARTER_ST.IN_REVIEW].indexOf(c.status) < 0) throw new Error('Only a draft can be approved.');
     const d = J_(c.content, {}), missing = (d.sections || []).filter(s => !str_(s.body)), open = (d.open_points || []).filter(o => !o.resolved);
     if (missing.length) throw new Error('These sections are empty: ' + missing.map(s => s.no + '. ' + s.title).join('; '));
+    const dp = designProblems_(designOf_(c)); if (dp.length) throw new Error('The role design is not ready: ' + dp.slice(0, 4).join(' ') + (dp.length > 4 ? ' (+' + (dp.length - 4) + ' more)' : ''));
     if (open.length && !str_(a.carry_reason)) throw new Error(open.length + ' open point(s) are unresolved: ' + open.map(o => o.key).join(', ') + '. Resolve them, or give a reason to carry them into the approved version.');
     readAll_('Position_Charters').filter(x => x.root_id === c.root_id && x.status === CHARTER_ST.APPROVED).forEach(x => writeRow_('Position_Charters', x, { status: CHARTER_ST.SUPERSEDED, superseded_by: c.charter_id }));
     const h = J_(c.history, []); h.push({ at: now_(), by: ctx.email, action: 'APPROVED', note: 'Effective ' + eff + (open.length ? '; open points carried: ' + str_(a.carry_reason, 300) : str_(a.carry_reason) ? '; ' + str_(a.carry_reason, 300) : '') });

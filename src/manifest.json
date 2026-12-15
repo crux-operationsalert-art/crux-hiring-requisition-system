@@ -90,6 +90,21 @@
     "file": "GovDocs.gs"
   },
   {
+    "name": "GovKit",
+    "type": "SERVER_JS",
+    "file": "GovKit.gs"
+  },
+  {
+    "name": "Banner",
+    "type": "SERVER_JS",
+    "file": "Banner.gs"
+  },
+  {
+    "name": "RoleDesign",
+    "type": "SERVER_JS",
+    "file": "RoleDesign.gs"
+  },
+  {
     "name": "StatutoryService",
     "type": "SERVER_JS",
     "file": "StatutoryService.gs"

@@ -6,9 +6,10 @@
  * and the same 10-point audit, appointment letter, one-page JD and send dialog.
  */
 var GOV_STANDARD_TERMS_ = {
-  probation: '100 business days from the date of joining, calculated on the Company working calendar (proposed)', notice_probation: '15 days (proposed)', notice_confirmed: 'One month (proposed)',
-  hours: 'Monday to Saturday, 10:00 AM to 7:00 PM, with a lunch break', weekly_off: 'Sunday',
-  leave_el: '15 days per year; carry-forward up to 45 days; unavailed leave encashable at the end of service', leave_slcl: '7 days per year'
+  probation: '100 calendar days from the date of joining', notice_probation: '15 days\' written notice or salary in lieu', notice_confirmed: 'One month\'s written notice or salary in lieu',
+  hours: 'Monday to Saturday, 10:00 AM to 7:00 PM, including a 30-minute lunch break', weekly_off: 'Sunday, or one weekly off as per the approved roster',
+  leave_el: 'Paid Leave 18 days per calendar year (1.5 per month after 90 days; carry forward up to 30; excess paid out; encashed at the end of service)', leave_slcl: 'Casual & Sick Leave 12 days per calendar year (3 per quarter; lapses)',
+  source: 'Crux HR Document Kit Generator – Master Specification v1.0 (10-Dec-2026)'
 };
 var GOV_STATES_ = [['MH', 'Maharashtra'], ['KA', 'Karnataka'], ['TN', 'Tamil Nadu'], ['TG', 'Telangana'], ['AP', 'Andhra Pradesh'], ['GJ', 'Gujarat'], ['DL', 'Delhi'], ['WB', 'West Bengal'], ['UP', 'Uttar Pradesh'], ['RJ', 'Rajasthan'], ['MP', 'Madhya Pradesh'], ['KL', 'Kerala'], ['HR', 'Haryana'], ['PB', 'Punjab'], ['OR', 'Odisha'], ['BR', 'Bihar'], ['AS', 'Assam'], ['GA', 'Goa'], ['CG', 'Chhattisgarh'], ['JH', 'Jharkhand'], ['UK', 'Uttarakhand']];
 function govStateFromText_(t) { t = String(t || '').toLowerCase(); const hit = GOV_STATES_.find(s => t.indexOf(s[1].toLowerCase()) >= 0); if (hit) return hit[0];
