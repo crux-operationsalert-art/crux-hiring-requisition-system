@@ -117,7 +117,7 @@ function requireSession_(token) {
 
 function authSignOut_(token) { if (token) CacheService.getScriptCache().remove('S:' + token); return true; }
 
-function has_(ctx, role) { return ctx.roles.indexOf(role) >= 0; }
+function has_(ctx, role) { return !!(ctx && ctx.roles && ctx.roles.indexOf(role) >= 0); }
 function isStaff_(ctx) { return has_(ctx, 'HR') || has_(ctx, 'ADMIN'); }
 function requireRole_(ctx, roles) {
   if (!roles.some(r => has_(ctx, r))) throw new Error('You do not have permission for this action.');

@@ -510,7 +510,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment (the later spec-v1.0 fix makes the MD the authorised signatory)', X.settings_().DOC_SIGNATORY_NAME === 'Virendra Pal' && X.settings_().DOC_SIGNATORY_DESIGNATION === 'Managing Director' &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 15 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 16 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&

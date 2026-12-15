@@ -20,7 +20,25 @@ function staffStatusOf_(raw) {
   return t ? 'LEFT' : 'WORKING';
 }
 function staffHr_(ctx) { if (!isStaff_(ctx)) throw new Error('The staff register is for HR and Admin.'); }
-function staffKey_(branch, code) { return (String(branch).trim() + ':' + String(code).trim()).toUpperCase().replace(/\s+/g, ''); }
+/** One person = one key. Employee codes are re-used inside a branch sheet (e.g. Mum-1066 is both Akanksha Mishra and Vicky Salvi), so the name is part of the key. */
+function staffKey_(branch, code, name) { return (String(branch).trim() + ':' + String(code).trim() + ':' + String(name || '').replace(/[^A-Za-z]/g, '')).toUpperCase().replace(/\s+/g, ''); }
+/** Give every register row its own key and void any letter/exit that was opened on a shared key (it may have landed on the wrong person). */
+function staffRekey_(ctx) {
+  const all = readAll_('Staff'), cnt = {}; all.forEach(s => { cnt[s.staff_id] = (cnt[s.staff_id] || 0) + 1; });
+  const map = {}, shared = {}; let changed = 0;
+  all.forEach(s => { const nid = staffKey_(s.branch, s.emp_code, s.name); if (cnt[s.staff_id] > 1) shared[s.staff_id] = 1; else map[s.staff_id] = nid;
+    if (nid !== s.staff_id) { writeRow_('Staff', s, { staff_id: nid }); changed++; } });
+  let moved = 0, voided = 0, trashed = 0;
+  readAll_('Staff_Cases').forEach(c => {
+    if (shared[c.staff_id]) {
+      const h = J_(c.history, []); h.push({ at: now_(), by: 'system', action: 'VOID', note: 'Opened on a register record whose employee code is shared by two people (' + c.staff_id + '), so it may be attached to the wrong person. Voided; its letters were not e-mailed and are moved to Drive trash. Start it again from the right person.' });
+      J_(c.docs, []).forEach(d => [d.pdf, d.docx].forEach(id => { if (!id || d.emailed_to) return; try { DriveApp.getFileById(id).setTrashed(true); trashed++; } catch (e) { /* already gone */ } }));
+      writeRow_('Staff_Cases', c, { status: 'VOID', closed_at: now_(), history: JSON.stringify(h) }); voided++;
+      audit_(ctx, 'STAFF_CASE_VOID', 'Staff_Cases', c.case_id, '', 'status', c.status, 'VOID', 'Shared employee code ' + c.staff_id);
+    } else if (map[c.staff_id] && map[c.staff_id] !== c.staff_id) { writeRow_('Staff_Cases', c, { staff_id: map[c.staff_id] }); moved++; }
+  });
+  return changed + ' register keys made unique (' + Object.keys(shared).length + ' codes were shared); ' + moved + ' case(s) re-linked; ' + voided + ' case(s) on shared codes voided; ' + trashed + ' unsent letter file(s) moved to trash';
+}
 function isoOf_(v) {
   if (v instanceof Date && !isNaN(v)) return Utilities.formatDate(v, 'Asia/Kolkata', 'yyyy-MM-dd');
   const s = String(v || '').trim(), m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})$/); if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
@@ -49,7 +67,7 @@ function staffImport_(ctx, file) {
         const code = c.id >= 0 ? String(r[c.id] || '').trim() : '', name = String(r[c.name] || '').replace(/\s+/g, ' ').trim();
         if (!code || !name || /^total|grand total/i.test(code)) return;
         const aad = String(c.aad >= 0 ? r[c.aad] : '').replace(/\D/g, '');
-        rows.push({ key: staffKey_(sh.getName(), code), emp_code: code, name: name, branch: sh.getName().trim(), designation: String(r[c.desig] || '').trim(), client: String(c.client >= 0 ? r[c.client] : '').trim(),
+        rows.push({ key: staffKey_(sh.getName(), code, name), emp_code: code, name: name, branch: sh.getName().trim(), designation: String(r[c.desig] || '').trim(), client: String(c.client >= 0 ? r[c.client] : '').trim(),
           doj: isoOf_(r[c.doj]), doj_text: r[c.doj] instanceof Date ? '' : String(r[c.doj] || '').trim(), lwd: isoOf_(c.lwd >= 0 ? r[c.lwd] : ''), status_raw: String(c.st >= 0 ? r[c.st] : '').trim(),
           phone: String(c.phone >= 0 ? r[c.phone] : '').replace(/[^\d+]/g, ''), aadhaar_last4: aad.length >= 4 ? aad.slice(-4) : '', basic_salary: num_(c.sal >= 0 ? r[c.sal] : 0) || '',
           remarks: String(c.rem >= 0 ? r[c.rem] : '').trim() });
@@ -65,7 +83,7 @@ function staffImport_(ctx, file) {
         status_raw: x.status_raw, phone: x.phone, aadhaar_last4: x.aadhaar_last4, basic_salary: x.basic_salary, remarks: x.remarks, source: 'Workbook ' + str_(file.name, 80) + ' ' + today_(), updated_at: now_(), updated_by: ctx.email };
       const s = cur[x.key];
       if (s) { if (s.status_locked !== 'TRUE') base.status = st; writeRow_('Staff', s, base); updated++; }
-      else { append_('Staff', Object.assign({ staff_id: x.key, status: st, email: '', gender: '', address: '', status_locked: 'FALSE', created_at: now_() }, base)); added++; }
+      else if (cur[x.key] !== null) { cur[x.key] = null; append_('Staff', Object.assign({ staff_id: x.key, status: st, email: '', gender: '', address: '', status_locked: 'FALSE', created_at: now_() }, base)); added++; }
     });
     audit_(ctx, 'STAFF_IMPORT', 'Staff', 'ALL', '', 'rows', '', String(rows.length), added + ' added, ' + updated + ' updated from ' + str_(file.name, 80));
     return { added: added, updated: updated, total: rows.length };

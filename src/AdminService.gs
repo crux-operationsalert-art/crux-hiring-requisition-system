@@ -374,7 +374,8 @@ const DATA_FIXES_ = [
   { id: '2026-12-10-m', note: 'Reference JD PDFs regenerated in the final layout (old copies and engine samples removed)', run: ctx => jdRefreshReferencePdfs_(ctx) },
   { id: '2026-12-10-n', note: 'Letter clauses: exclusive jurisdiction Thane and/or Mumbai; policy acknowledgement covers Policies, SOPs and Code of Conduct (HR instruction)', run: ctx => clauseApplyHrWording_(ctx) },
   { id: '2026-12-15-o', note: 'Joining kit spec v1.0: authorised signatory Virendra Pal, Managing Director; role designs drafted for charters that only had placeholder KPIs; old "(proposed)" terms replaced by the spec terms', run: ctx => kitSpecMigrate_(ctx) },
-  { id: '2026-12-16-p', note: 'Requisitions follow their onboardings (candidates, offer / filled, HR checks verified from approvals) – stops false TAT reminders; joiners whose kit was sent are added to the staff register', run: ctx => reqSyncAll_(ctx) + ' · ' + staffLinkAll_(ctx) }
+  { id: '2026-12-16-p', note: 'Requisitions follow their onboardings (candidates, offer / filled, HR checks verified from approvals) – stops false TAT reminders; joiners whose kit was sent are added to the staff register', run: ctx => reqSyncAll_(ctx) + ' · ' + staffLinkAll_(ctx) },
+  { id: '2026-12-16-q', note: 'Staff register: one key per person (employee codes are shared within branches); void letters/exits opened on a shared code (they could land on the wrong person)', run: ctx => staffRekey_(ctx) }
 ];
 function kitSpecMigrate_(ctx) {
   const out = [];

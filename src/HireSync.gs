@@ -42,7 +42,7 @@ function staffFromOnb_(ctx, onbId) {
   if (o.employee_code && !(s && s.emp_code)) base.emp_code = o.employee_code;
   if (s) { if (s.status_locked !== 'TRUE' && ['RESIGNED', 'ABSCONDED', 'TERMINATED', 'LEFT'].indexOf(s.status) < 0) base.status = 'WORKING'; writeRow_('Staff', s, base); return s.staff_id; }
   const code = o.employee_code || 'NEW-' + onbId.replace(/^ONB-/, '');
-  const id = staffKey_(base.branch, code);
+  const id = staffKey_(base.branch, code, base.name);
   append_('Staff', Object.assign({ staff_id: id, emp_code: code, client: '', doj_text: '', lwd: '', status: 'WORKING', status_raw: 'Joined through the app', status_locked: 'FALSE', phone: pt.mobile || '',
     address: pt.curr_address || pt.perm_address || '', aadhaar_last4: pt.aadhaar_last4 || '', basic_salary: '', remarks: '', source: 'Onboarding ' + onbId, created_at: now_() }, base));
   audit_(ctx, 'STAFF_ADDED', 'Staff', id, o.req_id, 'onb', '', onbId, o.subject_name + ' joined through onboarding');
