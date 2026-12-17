@@ -52,7 +52,7 @@ with sync_playwright() as p:
     m.locator('input[placeholder^="Basis of these decisions"]').fill('TEST decisions')
     m.locator('button', has_text='Apply decisions and regenerate').click(); idle(page); page.wait_for_timeout(600)
     dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03b_send_ready.png', full_page=True)
-    ok('U5b. After applying: audit 10/10, ready, sender choice shown truthfully', 'Checklist 12/12' in dlg and 'Ready to send' in dlg and 'App account' in dlg and 'Send now' in page.inner_text('.modal'))
+    ok('U5b. After applying: checklist 12/12, ready, and the dialog states the mail goes FROM hr@ (no app-account option)', 'Checklist 12/12' in dlg and 'Ready to send' in dlg and 'From: hr@cruxindia.co.in' in dlg and 'App account' not in dlg and 'Send now' in page.inner_text('.modal'))
     page.locator('.modal button', has_text='Send now').click(); idle(page); page.wait_for_timeout(500); t0 = text(page)
     page.locator('summary', has_text='History').click(); page.wait_for_timeout(300); t = text(page)
     ok('U5e. After sending, the next step says it was e-mailed and points to the checklist; the kit documents are one click away', 'e-mailed to' in t0 and 'Next: tick off the onboarding checklist' in t0 and page.locator('#gov-sec-docs + .card button', has_text='SOP').count() >= 1)

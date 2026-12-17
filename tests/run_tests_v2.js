@@ -628,6 +628,7 @@ delete S.props.BA_MODEL; fresh(); X.setup();
 ok('P18. Migration on an existing install: old undertaking wording replaced, checklist rows get payroll limits, runs once', /No fee is charged/.test(X.settings_().UND_TEMPLATE_SALARY_RECOVERY) &&
   X.settings_().UND_TEMPLATE_SALARY_RECOVERY_VERSION === '2' && /CRUX/.test(rows('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'APPT_ISSUED').extra) &&
   rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2 && (fresh(), X.setup(), rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2));
+ok('MAIL-FROM-HR. Not one e-mail in this run was sent from the app account operations.alert@ (all go from hr@)', !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

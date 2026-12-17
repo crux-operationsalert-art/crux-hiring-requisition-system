@@ -3,6 +3,7 @@
  * Lets the hiring app send every email genuinely FROM hr@cruxindia.co.in, and read the REPLIES people send back
  * (only messages whose subject carries a requisition number like [HR-2026-0004]; nothing else in the mailbox is read).
  * Version 2 (05-Dec-2026): adds reading replies.
+ * Version 4 (17-Dec-2026): BCC and inline images (the welcome announcement banner) – every app e-mail now goes from hr@.
  * Version 3 (09-Dec-2026): sends PDF attachments (onboarding packages, max 20 files / 20 MB) and answers a 'ping' so the app can
  * show the true sender before HR clicks Send. To update: paste this file over the old one, Save, run `authorize`,
  * then Deploy → Manage deployments → Edit (pencil) → Version: New version → Deploy (the URL stays the same).
@@ -28,7 +29,7 @@ function doPost(e) {
     if (!trusted) return out_({ ok: false, error: 'Not allowed (' + (caller || 'unknown caller') + ')' });
     if (p.action === 'inbox') return out_(inbox_(p));
     if (p.action === 'ack') return out_(ack_(p));
-    if (p.action === 'ping') return out_({ ok: true, version: 3, attachments: true, sender: Session.getEffectiveUser().getEmail() });
+    if (p.action === 'ping') return out_({ ok: true, version: 4, attachments: true, inline: true, sender: Session.getEffectiveUser().getEmail() });
     if (!p.to || !p.subject) return out_({ ok: false, error: 'Missing recipient or subject' });
     const opts = { htmlBody: String(p.html || ''), name: String(p.name || 'Crux India HR') };
     if (p.cc) opts.cc = String(p.cc);
@@ -40,6 +41,8 @@ function doPost(e) {
       if (size > 20 * 1024 * 1024) return out_({ ok: false, error: 'Attachments exceed 20 MB' });
       opts.attachments = blobs;
     }
+    if (p.inline && p.inline.length) { opts.inlineImages = {}; p.inline.slice(0, 5).forEach(a => { opts.inlineImages[String(a.cid)] = Utilities.newBlob(Utilities.base64Decode(String(a.b64)), String(a.mime || 'image/png'), String(a.name || 'image.png')); }); }
+    if (p.replyTo) opts.replyTo = String(p.replyTo);
     GmailApp.sendEmail(String(p.to), String(p.subject).slice(0, 250), String(p.plain || ''), opts);
     console.log('Relayed for ' + caller + ': ' + p.subject + ' → ' + p.to + (opts.attachments ? ' (' + opts.attachments.length + ' attachments)' : ''));
     return out_({ ok: true, id: Utilities.getUuid() });

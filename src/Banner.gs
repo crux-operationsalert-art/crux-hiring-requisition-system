@@ -54,7 +54,7 @@ function bannerSend_(ctx, onbId, a) {
   const txt = str_(a.message, 2000) || ('Dear All,\n\nPlease join us in welcoming ' + o.subject_name + ', who has joined Crux as ' + o.designation + '. ' + (f.intro || '') + '\n\nPlease extend your support and a warm welcome.');
   const sign = signaturePlain_(signer_()), hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in';
   const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1d2433">' + esc_(txt).replace(/\n/g, '<br>') + '<br><br><img src="cid:welcome" style="max-width:100%;border-radius:6px" alt="Welcome ' + esc_(o.subject_name) + '"><br><br>' + esc_(sign).replace(/\n/g, '<br>') + '</div>';
-  GmailApp.sendEmail(r.to.join(','), subj, txt + '\n\n' + sign, { htmlBody: html, bcc: r.bcc.join(','), name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), replyTo: hrm, inlineImages: { welcome: png }, attachments: [png.copyBlob().setName(saved.name)] });
+  hrSend_(r.to, subj, txt + '\n\n' + sign, { html: html, bcc: r.bcc, replyTo: hrm, inline: { welcome: png }, attachments: [png.copyBlob().setName(saved.name)] });
   if (a.bcc !== undefined && str_(a.bcc) !== String(setting_('WELCOME_BCC'))) putSetting_(ctx, 'WELCOME_BCC', str_(a.bcc, 20000), 'Welcome announcement – BCC list');
   audit_(ctx, 'WELCOME_SENT', 'Onboarding', onbId, o.req_id, 'welcome', '', r.to.length + ' to, ' + r.bcc.length + ' bcc', 'To: ' + r.to.join(', ') + ' · BCC ' + r.bcc.length + ' recipients');
   return { to: r.to, bcc_count: r.bcc.length, file: saved.name, sent_at: now_() };

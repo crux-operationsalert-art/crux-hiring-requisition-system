@@ -131,10 +131,10 @@ ok('G6b3. HR instructions of 10 Dec: no asset table in Annexure E but clear asse
   /Company Policy &amp; Code of Conduct|Company Policy & Code of Conduct/.test(bTxt) && /standard expectations from the designation of AVP/.test(bTxt) && /updated by your reporting manager in writing or by e-mail/.test(bTxt) && !/acknowledg/i.test(bTxt) &&
   /100 calendar days from the date of joining, that is, up to and including 19 February 2027/.test(bTxt) && !/seventh day/.test(bTxt) &&
   rows('Doc_Clauses').some(c => /^GOVERNING_LAW/.test(c.clause_key) && c.is_current === 'TRUE' && c.status === 'APPROVED' && /Thane and\/or Mumbai/.test(c.text)));
-S.relayFail = true; const failMsg = err(hr, 'gov.send', { id: B.onb_id }); S.relayFail = false;
+S.relayFail = true; S.aliases = []; const failMsg = err(hr, 'gov.send', { id: B.onb_id }); S.relayFail = false; delete S.aliases;
 ok('G6c. A Gmail failure marks nothing as issued; retry is safe', /retry safely/.test(failMsg) && rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.issued_at).length === 0);
 const before = (S.relay || []).length; call(hr, 'gov.send', { id: B.onb_id });
-const sent = (S.relay || []).slice(before).find(r => r.body.attachments);
+const sent = (S.relay || []).slice(before).find(r => r.body.attachments && r.body.attachments.length);
 ok('G6d. Welcome email: one email from the HR mailbox with the joining kit PDFs (letter, SOP, Agreement, Asset Issue Form) and the Company Policy; joining details and next steps; no internal file; issued and logged',
   !!sent && sent.body.to === 'avp.test@cruxindia.co.in' && sent.body.attachments.length === 5 && /Appointment_Letter_v1\.pdf/.test(sent.body.attachments[0].name) && /^SOP_/.test(sent.body.attachments[1].name) && /^Confidentiality_Agreement_/.test(sent.body.attachments[2].name) && /Asset_Issue_Form/.test(sent.body.attachments[3].name) && /Company_Policy_and_Code_of_Conduct/.test(sent.body.attachments[4].name) && /stamp paper/.test(sent.body.html) &&
   /Welcome to/.test(sent.body.subject) && /What to do next/.test(sent.body.html) && /Reporting authority/.test(sent.body.html) && !/Internal/.test(JSON.stringify(sent.body.attachments)) &&
@@ -143,7 +143,7 @@ const onbB = call(hr, 'onb.get', { id: B.onb_id });
 ok('G6g. Onboarding and Document Centre open without errors with the new appointment letter; "Appointment letter issued" ticks itself; Document Centre list does not show governance documents',
   onbB.items.find(i => i.key === 'APPT_ISSUED').status === 'DONE' && err(hr, 'onb.list', {}) === '' && err(hr, 'doc.list', {}) === '' && !JSON.stringify(call(hr, 'doc.list', {})).includes('APPOINTMENT_PACK') &&
   !onbB.items.some(i => i.type === 'upload' || i.type === 'doc'));
-ok('G6e. Clicking send again is refused without a reason (no duplicate email)', /already sent/.test(err(hr, 'gov.send', { id: B.onb_id })) && (S.relay || []).filter(r => r.body.attachments).length === 1);
+ok('G6e. Clicking send again is refused without a reason (no duplicate email)', /already sent/.test(err(hr, 'gov.send', { id: B.onb_id })) && (S.relay || []).filter(r => r.body.attachments && r.body.attachments.length).length === 1);
 
 /* ---------- G7: permanent audit trail ---------- */
 call(hr, 'gov.resolve', { id: B.onb_id, key: 'REPORTING_TO', value: 'Mr. Virendra Pal, Managing Director', email: 'virendra.pal@cruxindia.co.in', evidence: 'Re-confirmed (test)' });
@@ -163,13 +163,19 @@ const pA = call(hr, 'gov.preflight', { id: A.onb_id });
 ok('G9. Branch Manager: blocked until HR names the reporting authority and answers the branch-role question; decisions offered in the dialog; the other employee is unaffected',
   pA.status === 'BLOCKED' && pA.decisions.some(d => d.key === 'REPORTING_TO' && d.type === 'person') && pA.decisions.some(d => d.key === 'BRANCH_ROLE') && pA.recipient === 'bm.test.personal@example.com');
 const pA2 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST decision', decisions: [{ key: 'REPORTING_TO', value: 'Test Zonal Manager, Zonal Manager – South', email: 'zm.test@cruxindia.co.in' }, { key: 'BRANCH_ROLE', value: 'Additional branch head (test)' }, { key: 'GENDER', value: 'M' }, { key: 'PARTICULARS', value: { dob: '1985-01-20', aadhaar_last4: '9876', uan: '100200300400', mobile: '9000022222', curr_address: '12 Test Layout, Bengaluru 560001', perm_address: '12 Test Layout, Bengaluru 560001' } }], pf_applicable: 'YES', tds_deduct: 'NO', approve_salary: true });
-S.relayOld = true; const pA3 = call(hr, 'gov.preflight', { id: A.onb_id });
-const blockedRelay = err(hr, 'gov.send', { id: A.onb_id });
-const am0 = (S.appMails || []).length; call(hr, 'gov.send', { id: A.onb_id, sender: 'APP' }); S.relayOld = false;
+// 17-Dec: every e-mail goes FROM hr@ – never from the app account. No relay and no verified "Send mail as" → nothing is sent.
+const relayUrl = X.settings_().MAIL_RELAY_URL; set('MAIL_RELAY_URL', ''); S.aliases = [];
+const pA3 = call(hr, 'gov.preflight', { id: A.onb_id }), m0 = (S.mails || []).length, blockedRelay = err(hr, 'gov.send', { id: A.onb_id });
+const noneSent = (S.mails || []).length === m0 && !rows('Doc_Packages').some(x => x.onb_id === A.onb_id && x.email_status === 'SENT');
+delete S.aliases;   // hr@ is now a verified "Send mail as" address of the app account
+const am0 = (S.appMails || []).length; call(hr, 'gov.send', { id: A.onb_id });
 const am = (S.appMails || [])[am0], pkA = rows('Doc_Packages').filter(x => x.onb_id === A.onb_id && x.audience === 'EMPLOYEE').pop();
-ok('G9b. With the HR relay not yet updated: the dialog says so truthfully; sending from the app account (named Crux India HR, replies to hr@) works when chosen, and the record shows the real sender',
-  pA2.audit.score === pA2.audit.max && pA3.status === 'READY' && !pA3.relay_ready && /relay/.test(blockedRelay) && !!am && am.to === 'bm.test.personal@example.com' && am.opts.replyTo === 'hr@cruxindia.co.in' &&
-  am.opts.attachments.length === 4 && !am.opts.attachments.some(a => /Confidentiality/.test(a.getName ? a.getName() : a.name)) && /operations\.alert@cruxindia\.co\.in as "Crux India HR", replies to hr@/.test(pkA.email_from));
+ok('G9b. Without an HR route the kit is NOT sent (the dialog says why, nothing goes from operations.alert); once hr@ is a verified "Send mail as" address it goes FROM hr@ with the 4 PDFs and the record shows it',
+  pA2.audit.score === pA2.audit.max && pA3.status === 'BLOCKED' && !pA3.from_ok && /Send mail as/.test(pA3.from_note) && /must go from hr@cruxindia\.co\.in/.test(blockedRelay) && noneSent &&
+  !!am && am.to === 'bm.test.personal@example.com' && am.opts.from === 'hr@cruxindia.co.in' && am.opts.attachments.length === 4 && !am.opts.attachments.some(a => /Confidentiality/.test(a.getName ? a.getName() : a.name)) && /^hr@cruxindia\.co\.in \(Send mail as/.test(pkA.email_from));
+set('MAIL_RELAY_URL', relayUrl);
+const app = (S.mails || []).filter(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in');
+ok('G9e. Across this whole run not one e-mail was sent from the app account operations.alert@', app.length === 0);
 const dA = { body: X.govAppointmentMarkup_(X.onbRow_(A.onb_id), true, 1, {}) };
 if (process.env.DBG) require('fs').writeFileSync('/tmp/A.md', dA.body);
 ok('G9c. TDS = No is stated in the letter; ₹10,000 authority and the branch target basis appear in Annexure B; no restrictive KRA clauses carried', /TDS\) \| No|<td>Income tax deducted at source \(TDS\)<\/td><td>No/.test(dA.body.replace(/\s+/g, ' ')) &&
@@ -272,7 +278,8 @@ const right = call(hr, 'staff.case', { staff_id: vk.staff_id, kind: 'EXIT', subt
 ok('P9c. After the fix, starting the exit on Vicky opens it on Vicky (no "already open" block from the voided case) and the letter carries his name',
   right.staff.name === 'Test Vicky' && right.cases[0].status === 'OPEN' && /Test Vicky/.test(X.staffLetterMarkup_('RESIGN_ACCEPT', rows('Staff').find(x => x.staff_id === vk.staff_id), rows('Staff_Cases').find(c => c.case_id === right.cases[0].case_id), 'R')) &&
   X.staffKey_('Mumbai', 'Mum-1066', 'Vicky Salvi') !== X.staffKey_('Mumbai', 'Mum-1066', 'Akanksha Mishra'));
-// Exit letters go together in ONE e-mail, wording by type
+// Exit letters go together in ONE e-mail, wording by type (sent here through the verified "Send mail as" hr@)
+set('MAIL_RELAY_URL', '');
 const vkId = rows('Staff').find(x => x.name === 'Test Vicky').staff_id, vcase = call(hr, 'staff.get', { id: vkId }).cases.find(c => c.status === 'OPEN');
 const mb0 = (S.appMails || []).length, ms = call(hr, 'staff.send', { case_id: vcase.case_id, types: ['RESIGN_ACCEPT', 'EXIT_UNDERTAKING'], email: true, to: 'vicky.test@example.com' }), m1 = S.appMails.slice(mb0);
 ok('P10. Ticking two exit letters sends ONE e-mail with both PDFs; the body lists both, gives the last working day, asks to sign the undertaking and states F&F; acceptance ticks itself',
@@ -296,6 +303,7 @@ ok('P12a. A Tamil Nadu joiner gets a "leave meets the Tamil Nadu minimum" questi
 const fTN = call(hr, 'gov.finalise', { id: A.onb_id, decisions: [{ key: 'STATE_LEAVE', value: 'CONFIRMED' }] });
 ok('P12b. Answering it clears the leave item; a single-designation hire never shows "assignment not validated"; every remaining failing check has a question or a fix button',
   !/Shops & Establishments minimum/.test((fTN.audit.checks.find(c => c.key === 'TERMS') || {}).note || '') && !fTN.audit.checks.some(c => /assignment not validated/.test(c.note || '')) && covOk(A.onb_id) && covOk(B.onb_id));
+ok('P13. Exit letters and the welcome announcement went FROM hr@; in the whole run no e-mail left from the app account', m1[0].opts.from === 'hr@cruxindia.co.in' && wm[0].opts.from === 'hr@cruxindia.co.in' && !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
 if (process.env.DUMP_STAFF) { ['TERMINATION', 'EXIT_UNDERTAKING'].forEach(t => call(hr, 'staff.doc', { case_id: tm.cases[0].case_id, type: t })); require('fs').mkdirSync('/tmp/staffdocs', { recursive: true }); rows('Staff_Cases').forEach(c => JSON.parse(c.docs || '[]').forEach(d => require('fs').writeFileSync('/tmp/staffdocs/' + d.type + '.docx', Buffer.from(S.drive[d.docx].bytes)))); }
 if (process.env.DUMP_KIT) { fresh(); require('fs').mkdirSync('/tmp/kit', { recursive: true }); rows('HR_Documents').filter(d => ['APPOINTMENT_PACK', 'SOP', 'CNDA', 'ASSET_FORM'].indexOf(d.doc_type) >= 0 && d.docx_file_id && !d.superseded_by).forEach(d => { const f = S.drive[d.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/kit/' + f.name, Buffer.from(f.bytes)); }); }
 if (process.env.DUMP_DOCX) { fresh(); ['A','B'].forEach(k => require('fs').writeFileSync('/tmp/jd/emp_' + k + '.html', X.jdPosterHtml_(X.jdPosterForOnb_(X.onbRow_((k === 'A' ? A : B).onb_id)), 'EMPLOYEE'))); const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }

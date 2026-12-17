@@ -198,7 +198,7 @@ function linkify_(s) {
 
 /** Background job: send every queued email (from hr@ through the relay when configured). */
 function processMailQueue_() {
-  const rows = tailRows_('Email_Log', 300).filter(e => e.status === 'QUEUED');
+  const canHr = hrRoute_().ok, rows = tailRows_('Email_Log', 300).filter(e => e.status === 'QUEUED' || (canHr && e.status === HR_HELD_ && /^Not sent – E-mail must go from/.test(e.error)));
   let sent = 0;
   rows.forEach(e => {
     const p = J_(e.payload, null);
@@ -218,32 +218,65 @@ function tailRows_(name, n) {
 }
 
 /** Send through the hr@ mail relay (installer/mail-relay.gs). The relay trusts this app's Google identity (same Workspace domain). */
-function relaySend_(p, opts) {
-  const url = setting_('MAIL_RELAY_URL') || props_().getProperty('MAIL_RELAY_URL') || ''; if (!url) return null;
-  const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
-    payload: JSON.stringify({ token: ScriptApp.getOAuthToken(), secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: p.to.join(','), cc: (p.cc || []).join(','), subject: p.subject, html: p.html, plain: p.plain, name: opts.name }) });
-  const o = J_(res.getContentText(), {});
-  if (res.getResponseCode() !== 200 || !o.ok) throw new Error('Relay: ' + (o.error || ('HTTP ' + res.getResponseCode())));
-  return o;
+/* ------------------------------------------------------------------------------------------------------------------
+ * ONE sender for every e-mail of the app: always FROM the HR mailbox (hr@cruxindia.co.in), never from the account that
+ * runs the app. Two ways, tried in order:
+ *   1. the HR mail relay (installer/mail-relay.gs, runs as hr@) when MAIL_RELAY_URL is set;
+ *   2. GmailApp with from: hr@… when hr@ is a verified Gmail "Send mail as" address of the app account.
+ * If neither is available the mail is NOT sent (status HELD – it goes out by itself once a route exists).
+ * Only an Admin setting MAIL_FROM_HR_ONLY = FALSE allows the old fallback to the app account.
+ * ------------------------------------------------------------------------------------------------------------------ */
+var HR_HELD_ = 'HELD';
+function hrAddr_() { return (emails_(setting_('EMAIL_FROM_ALIAS'))[0] || emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in').toLowerCase(); }
+function relayUrl_() { return setting_('MAIL_RELAY_URL') || props_().getProperty('MAIL_RELAY_URL') || ''; }
+function hrAliasOk_() { try { const a = hrAddr_(); return GmailApp.getAliases().map(x => String(x).toLowerCase()).indexOf(a) >= 0; } catch (e) { return false; } }
+/** How mail would go out now: { ok, via, from, note }. */
+function hrRoute_() {
+  const hr = hrAddr_(), me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  if (me === hr) return { ok: true, via: 'app account is the HR mailbox', from: hr };
+  if (relayUrl_()) return { ok: true, via: 'HR mailbox relay', from: hr };
+  if (hrAliasOk_()) return { ok: true, via: 'verified "Send mail as" ' + hr, from: hr };
+  if (String(setting_('MAIL_FROM_HR_ONLY')).toUpperCase() === 'FALSE') return { ok: true, via: 'app account (fallback allowed by Admin)', from: me, fallback: true };
+  return { ok: false, via: 'none', from: '', note: 'E-mail must go from ' + hr + ', but the app account ' + me + ' cannot send as it yet. Add ' + hr + ' as a verified "Send mail as" address in the Gmail settings of ' + me + ' (or install the HR mail relay). Nothing is sent from ' + me + '.' };
 }
+/**
+ * Send one e-mail from the HR mailbox. o: { cc, bcc, html, name, replyTo, attachments: [Blob], inline: { cid: Blob } }.
+ * Returns { via, from, id, thread }. Throws (nothing sent) when no HR route exists.
+ */
+function hrSend_(to, subject, plain, o) {
+  o = o || {};
+  const hr = hrAddr_(), name = o.name || setting_('EMAIL_SENDER_NAME', 'Crux India HR'), me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
+  const toS = [].concat(to).join(','), ccS = [].concat(o.cc || []).filter(Boolean).join(','), bccS = [].concat(o.bcc || []).filter(Boolean).join(',');
+  let relayErr = '';
+  const url = me === hr ? '' : relayUrl_();
+  if (url) {
+    try {
+      const b64 = b => ({ name: b.getName(), mime: b.getContentType() || 'application/pdf', b64: Utilities.base64Encode(b.getBytes()) });
+      const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
+        payload: JSON.stringify({ token: ScriptApp.getOAuthToken(), secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: toS, cc: ccS, bcc: bccS, subject: subject, html: o.html || '', plain: plain, name: name,
+          attachments: (o.attachments || []).map(b64), inline: Object.keys(o.inline || {}).map(k => Object.assign({ cid: k }, b64(o.inline[k]))) }) });
+      const r = J_(res.getContentText(), {});
+      if (res.getResponseCode() === 200 && r.ok) return { via: 'HR mailbox relay', from: hr, id: r.id || 'relay', thread: '' };
+      relayErr = r.error || ('HTTP ' + res.getResponseCode());
+    } catch (e) { relayErr = String(e.message || e); }
+  }
+  const opts = { name: name, replyTo: o.replyTo || hr };
+  if (o.html) opts.htmlBody = o.html; if (ccS) opts.cc = ccS; if (bccS) opts.bcc = bccS;
+  if (o.attachments && o.attachments.length) opts.attachments = o.attachments; if (o.inline) opts.inlineImages = o.inline;
+  if (me === hr || hrAliasOk_()) { if (me !== hr) opts.from = hr; const m = GmailApp.createDraft(toS, subject, plain, opts).send(); return { via: me === hr ? 'HR mailbox' : 'Send mail as ' + hr, from: hr, id: m.getId(), thread: m.getThread().getId() }; }
+  if (String(setting_('MAIL_FROM_HR_ONLY')).toUpperCase() === 'FALSE') { const m = GmailApp.createDraft(toS, subject, plain, opts).send(); return { via: 'app account (fallback)', from: me, id: m.getId(), thread: m.getThread().getId() }; }
+  const err = new Error('Not sent – ' + hrRoute_().note + (relayErr ? ' (HR relay: ' + relayErr + ')' : ''));
+  err.held = true; throw err;
+}
+/** Kept for older callers: the relay with no attachments. */
+function relaySend_(p, opts) { if (!relayUrl_()) return null; return hrSend_(p.to, p.subject, p.plain, { cc: p.cc, html: p.html, name: opts && opts.name }); }
 
 function sendLogged_(event, reqId, p, attempts, existingRow) {
-  const opts = { htmlBody: p.html, name: setting_('EMAIL_SENDER_NAME', APP.NAME) };
-  if (p.cc && p.cc.length) opts.cc = p.cc.join(',');
-  let relayErr = '';
   try {
-    const o = relaySend_(p, opts);
-    if (o) return logEmail_(event, reqId, p.to, p.cc, p.subject, 'SENT', '', p, o.id || 'relay', '', attempts, existingRow, 'from ' + setting_('HR_EMAIL'));
-  } catch (e) { relayErr = String(e.message || e).slice(0, 200); }
-  try {
-    const alias = String(setting_('EMAIL_FROM_ALIAS')).toLowerCase(), me = String(Session.getEffectiveUser().getEmail()).toLowerCase();
-    if (alias && alias !== me) {
-      if (GmailApp.getAliases().map(a => String(a).toLowerCase()).indexOf(alias) >= 0) opts.from = alias;
-      else opts.replyTo = alias; // alias not verified: sent by the deploying account, replies go to HR
-    }
-    const msg = GmailApp.createDraft(p.to.join(','), p.subject, p.plain, opts).send();
-    return logEmail_(event, reqId, p.to, p.cc, p.subject, 'SENT', relayErr ? 'Relay failed, sent directly: ' + relayErr : '', p, msg.getId(), msg.getThread().getId(), attempts, existingRow);
+    const r = hrSend_(p.to, p.subject, p.plain, { cc: p.cc, html: p.html, name: setting_('EMAIL_SENDER_NAME', APP.NAME) });
+    return logEmail_(event, reqId, p.to, p.cc, p.subject, 'SENT', '', p, r.id, r.thread, attempts, existingRow, 'from ' + r.from + ' (' + r.via + ')');
   } catch (e) {
+    if (e.held) return logEmail_(event, reqId, p.to, p.cc, p.subject, HR_HELD_, String(e.message || e).slice(0, 500), p, '', '', Math.max(0, (attempts || 1) - 1), existingRow);
     return logEmail_(event, reqId, p.to, p.cc, p.subject, attempts >= 3 ? 'FAILED' : 'QUEUED', String(e.message || e).slice(0, 500), p, '', '', attempts, existingRow);
   }
 }

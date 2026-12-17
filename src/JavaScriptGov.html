@@ -375,7 +375,7 @@ function govSendDialog(o, pf, done) {
     else box.appendChild(h('textarea', { placeholder: 'Your answer / decision', oninput: x => { ans[d.key] = { key: d.key, value: x.target.value.trim(), close: d.key }; } }));
     return h('div', {}, h('b', {}, ({ PARTICULARS: 'Employee particulars', TIME_SPLIT: 'Working-time split', SIGNATORY: 'Signatory', SAL_OPTIONS: 'PF and TDS', SAL_APPROVE: 'Salary approval', JOINING_DATE_MISSING: 'Date of joining', COMP_MISSING: 'Agreed compensation', GENDER: 'Gender', WORK_STATE: 'State of work', CHARTER_APPROVAL: 'Position Charter', TERMS: 'Standard terms', REPORTING_TO: 'Reporting authority' })[d.key] || d.key.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())), box);
   };
-  const senderSel = { v: pf.relay_ready ? 'RELAY' : 'APP' }, reason = h('input', { placeholder: 'Reason for sending again (required)' });
+  const reason = h('input', { placeholder: 'Reason for sending again (required)' });
   const body = h('div', {},
     h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'badge ' + (pf.audit.score === pf.audit.max ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, 'Checklist ' + pf.audit.score + '/' + pf.audit.max),
       h('b', {}, pf.status === 'READY' ? 'Ready to send.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.')),
@@ -388,8 +388,7 @@ function govSendDialog(o, pf, done) {
       pf.audit.checks.filter(c => !c.ok).map(c => h('li', { class: 'gov-link', role: 'button', onclick: () => { const m = document.querySelector('.modal-bg'); if (m) m.remove(); govJump(o, c.key, done); } }, c.label.split(':')[0] + (c.note ? ' – ' + c.note : '') + '  → fix')),
       pf.missing.filter(x => !pf.audit.checks.some(c => !c.ok && x.indexOf(c.label.split(':')[0]) === 0) && !/is a draft/.test(x)).map(x => h('li', {}, x)))] : null,
     h('h3', {}, 'Email'), kvTable([['To', pf.recipient || '—'], ['Copy', pf.cc.join(', ')], ['Attached', pf.attached.join(' · ')], ['Never emailed', pf.excluded.join(' · ')]]),
-    pf.status !== 'BLOCKED' ? [h('h3', {}, 'Send from'), radio('sender', [{ value: 'RELAY', label: 'HR mailbox ' + (pf.sender || 'hr@'), disabled: !pf.relay_ready, note: pf.relay_ready ? pf.sent_via : 'Not available yet: ' + (pf.relay_note || 'update the HR relay on hr@') },
-      { value: 'APP', label: 'App account ' + pf.app_sender.from + ' as "' + pf.app_sender.name + '"', note: 'Replies go to ' + pf.app_sender.reply_to + '. The record shows the real sender.' }], senderSel.v, v => { senderSel.v = v; })] : null,
+    h('div', { class: 'alert ' + (pf.from_ok ? 'ok' : 'bad') + ' small', style: 'margin-top:8px' }, pf.from_ok ? 'From: ' + pf.sender + ' (' + pf.sent_via + ')' : 'Cannot send yet – ' + pf.from_note),
     pf.status === 'ALREADY_SENT' ? reason : null, (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null);
   const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
   if (pf.need_build && !pf.decisions.length) buttons.push({ label: pf.audit.score === pf.audit.max ? 'Generate the final joining kit' : 'Generate a draft to check', cls: 'primary', fn: (x, c) => act(x.target, async () => {
@@ -400,7 +399,7 @@ function govSendDialog(o, pf, done) {
     c(); govSendDialog(o, next, done); }, 'Decisions recorded – documents regenerated') });
   if (pf.status === 'READY' || pf.status === 'ALREADY_SENT') buttons.push({ label: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send now', cls: 'primary', fn: (x, c) => act(x.target, async () => {
     if (dirty.size) throw new Error('You changed something above – click "Apply changes and regenerate" first, then send.');
-    await call('gov.send', { id: o.onb_id, sender: senderSel.v, resend_reason: reason.value.trim() || undefined }); c(); done(); }, 'Sent to ' + pf.recipient) });
+    await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined }); c(); done(); }, 'Sent to ' + pf.recipient) });
   modal('Issue onboarding documents – ' + pf.employee, body, buttons);
 }
 function govSalVersions(list, done) {

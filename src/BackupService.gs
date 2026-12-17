@@ -77,7 +77,7 @@ function queueJobs_() {
   });
   if (q.some(j => j[0] === 'MAIL')) {
     try { out.mail = processMailQueue_(); } catch (e) { console.error(e); }
-    if (tailRows_('Email_Log', 300).some(e => e.status === 'QUEUED')) retry.push(['MAIL', '', 0]);
+    if (tailRows_('Email_Log', 300).some(e => e.status === 'QUEUED' || e.status === 'HELD')) retry.push(['MAIL', '', 0]);
   }
   retry.forEach(j => enqueue_(j[0], j[1]));
   return out;

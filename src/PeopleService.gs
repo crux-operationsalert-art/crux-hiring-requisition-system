@@ -328,7 +328,7 @@ function caseSend_(ctx, a) {
     const hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', c = findById_('Staff_Cases', a.case_id);
     const subj = (c.kind === 'EXIT' ? { RESIGN_NOTICE: 'Resignation', RESIGN_SHORT: 'Resignation', ABSCONDED: 'Unauthorised absence', TERMINATED: 'Employment' }[c.subtype] + ' – ' : '') + recs.map(r => r.label).join(', ') + ' – ' + s.name;
     const body = caseMailBody_(c, s, recs) + '\n\n' + signaturePlain_(signer_());
-    GmailApp.sendEmail(to, subj.slice(0, 240), body, { htmlBody: esc_(body).replace(/\n/g, '<br>'), name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), replyTo: hrm, cc: hrm, attachments: recs.map(r => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf')) });
+    hrSend_(to, subj.slice(0, 240), body, { html: esc_(body).replace(/\n/g, '<br>'), replyTo: hrm, attachments: recs.map(r => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf')) });
     emailed = to;
   }
   return withLock_(() => {

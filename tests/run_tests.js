@@ -346,6 +346,7 @@ call(fin, 'rate.save', { rate: Object.assign({}, fr, { fee: 2500 }) });
 ok('v1.4 Finance can edit BA recruitment rates', call(fin, 'rate.list', {}).some(x => x.grade_slab === 'Data Entry Operator' && Number(x.fee) === 2500));
 ok('v1.4 Default BA fee is 9% of gross annual salary', fs.readFileSync(path.join(SRC, 'Config.gs'), 'utf8').indexOf("['BA_FEE_PCT', '9'") >= 0 && (() => { set(admin, 'BA_FEE_PCT', '9'); const sg = call(bm, 'rate.suggest', { designation: 'Back Office Executive', experience_years: 0, education: 'Graduate', location: 'Mumbai – HO' }); return sg.fee === Math.round((sg.sal_min + sg.sal_max) / 2 * 12 * 0.09); })());
 
+ok('MAIL-FROM-HR. Not one e-mail in this run was sent from the app account operations.alert@ (all go from hr@)', !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

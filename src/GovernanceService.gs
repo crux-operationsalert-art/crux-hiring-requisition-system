@@ -376,13 +376,13 @@ function relayCaps_() {
 function govPreflight_(ctx, onbId) {
   govReq_(ctx);
   withLock_(() => govRelinkCharters_(ctx, onbId));
-  const o = onbRow_(onbId), pk = govLatestPkg_(onbId, 'EMPLOYEE'), rd = govReadiness_(o), caps = relayCaps_(), pol = govCompanyPolicy_();
+  const o = onbRow_(onbId), pk = govLatestPkg_(onbId, 'EMPLOYEE'), rd = govReadiness_(o), route = hrRoute_(), pol = govCompanyPolicy_();
   const doc = pk ? J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(Boolean)[0] : null;
-  const cc = emails_(setting_('ONB_ISSUE_CC') || setting_('HR_EMAIL')).concat(bool_(setting_('ONB_ISSUE_CC_REPORTING', 'TRUE')) && o.reporting_to_email ? [o.reporting_to_email] : []);
+  const cc = emails_(setting_('ONB_ISSUE_CC') || '').filter(x => x !== hrAddr_()).concat(bool_(setting_('ONB_ISSUE_CC_REPORTING', 'TRUE')) && o.reporting_to_email ? [o.reporting_to_email] : []);
   const appSender = Session.getEffectiveUser().getEmail();
-  const missing = [].concat(rd.send_blockers, !pk ? ['Generate the joining kit first'] : [], pk && pk.status !== 'FINAL' ? ['The joining kit is a draft (checklist ' + rd.audit.score + '/' + rd.audit.max + ')'] : []);
-  return { employee: o.subject_name, recipient: rd.recipient, cc: cc.filter((v, i, a) => v && a.indexOf(v) === i), sender: caps.ok && caps.attachments ? caps.sender : '', sent_via: caps.via,
-    relay_ready: !!(caps.ok && caps.attachments), relay_note: caps.note || '', app_sender: { from: appSender, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), reply_to: emails_(setting_('HR_EMAIL'))[0] || '' },
+  const missing = [].concat(rd.send_blockers, !route.ok ? [route.note] : [], !pk ? ['Generate the joining kit first'] : [], pk && pk.status !== 'FINAL' ? ['The joining kit is a draft (checklist ' + rd.audit.score + '/' + rd.audit.max + ')'] : []);
+  return { employee: o.subject_name, recipient: rd.recipient, cc: cc.filter((v, i, a) => v && a.indexOf(v) === i), sender: route.ok ? route.from : '', sent_via: route.via, from_ok: route.ok, from_note: route.note || '',
+    relay_ready: route.ok, relay_note: route.note || '', app_sender: { from: appSender, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), reply_to: hrAddr_() },
     package: pk ? { pkg_id: pk.pkg_id, version: num_(pk.version), status: pk.status, email_status: pk.email_status, sent_at: pk.sent_at } : null,
     attached: (pk ? J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(Boolean).map(d => d.title + ' (v' + d.version + (d.status === 'DRAFT' ? ', DRAFT' : '') + ', PDF)') : []).concat(pol ? ['Company Policy & Code of Conduct, version ' + pol.version + ' (PDF)'] : []),
     excluded: ['Internal HR File – internal, never emailed', 'Editable Word versions – kept in the HR folder for HR use'].concat(rd.audit.kit.indexOf('CNDA') >= 0 ? ['Confidentiality Agreement originals – signed in wet ink on stamp paper with two witnesses'] : []), audit: rd.audit, decisions: rd.decisions, review: rd.review, missing: missing,
@@ -399,8 +399,7 @@ function govSend_(ctx, onbId, a) {
   const pf = govPreflight_(ctx, onbId);
   if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; '));
   if (pf.status === 'ALREADY_SENT' && !a.resend_reason) throw new Error('Package v' + pf.package.version + ' was already sent on ' + d_(pf.package.sent_at) + '. Give a reason to send it again.');
-  const mode = a.sender === 'APP' ? 'APP' : 'RELAY';
-  if (mode === 'RELAY' && !pf.relay_ready) throw new Error('The HR mailbox relay cannot send attachments yet (' + (pf.relay_note || pf.sent_via) + '). Update the relay on hr@, or choose to send from the app account.');
+  if (!pf.from_ok) throw new Error(pf.from_note);
   const o = onbRow_(onbId);
   const lock = LockService.getScriptLock(); if (!lock.tryLock(30000)) throw new Error('Another send is in progress – try again in a moment.');
   let pk;
@@ -414,17 +413,8 @@ function govSend_(ctx, onbId, a) {
   if (pol) files.push(DriveApp.getFileById(pol.file_id).getBlob().setName(kitPolicyFileName_(pol)));
   const mail = govWelcomeMail_(o, doc, pol, pdocs), to = pf.recipient;
   try {
-    let ref = '';
-    if (mode === 'RELAY') {
-      const url = setting_('MAIL_RELAY_URL') || props_().getProperty('MAIL_RELAY_URL');
-      const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
-        payload: JSON.stringify({ token: ScriptApp.getOAuthToken(), secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: to, cc: pf.cc.join(','), subject: mail.subject, html: mail.html, plain: mail.plain,
-          name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), attachments: files.map(b => ({ name: b.getName(), mime: 'application/pdf', b64: Utilities.base64Encode(b.getBytes()) })) }) });
-      const r = J_(res.getContentText(), {}); if (res.getResponseCode() !== 200 || !r.ok) throw new Error(r.error || 'HTTP ' + res.getResponseCode()); ref = r.id || '';
-    } else {
-      GmailApp.sendEmail(to, mail.subject, mail.plain, { htmlBody: mail.html, cc: pf.cc.join(','), name: pf.app_sender.name, replyTo: pf.app_sender.reply_to, attachments: files }); ref = 'app:' + uid_('M');
-    }
-    const from = mode === 'RELAY' ? pf.sender + ' (' + pf.sent_via + ')' : pf.app_sender.from + ' as "' + pf.app_sender.name + '", replies to ' + pf.app_sender.reply_to;
+    const sent = hrSend_(to, mail.subject, mail.plain, { html: mail.html, cc: pf.cc, attachments: files, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR') }), ref = sent.id || '';
+    const from = sent.from + ' (' + sent.via + ')';
     withLock_(() => {
       const p2 = findById_('Doc_Packages', pk.pkg_id), h = J_(p2.history, []); h.push({ at: now_(), by: ctx.email, action: a.resend_reason ? 'RESENT' : 'SENT', note: (a.resend_reason || '') + ' · from ' + from });
       writeRow_('Doc_Packages', p2, { email_status: 'SENT', email_to: to, email_cc: pf.cc.join(','), email_from: from, email_ref: ref, email_error: '', sent_at: now_(), history: JSON.stringify(h) });
