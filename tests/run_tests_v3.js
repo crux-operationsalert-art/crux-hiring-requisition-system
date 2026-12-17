@@ -240,7 +240,7 @@ ex.cases[0].checklist.filter(x => !x.done).forEach(x => call(hr, 'staff.tick', {
 const closed = call(hr, 'staff.close', { case_id: exc.case_id, note: 'TEST' });
 ok('P4e. Closing the exit updates the register: Resigned, last working day recorded; a later workbook refresh will not overwrite it', closed.staff.status === 'RESIGNED' && closed.staff.lwd === '2026-12-31' && rows('Staff').find(x => x.staff_id === 'PUNE:PUN-1004').status_locked === 'TRUE');
 const ab = call(hr, 'staff.case', { staff_id: 'PUNE:PUN-1009', kind: 'EXIT', subtype: 'ABSCONDED', data: { absent_from: '2026-12-01' } }), abc = ab.cases[0];
-const abErr1 = err(hr, 'staff.doc', { case_id: abc.case_id, type: 'ABANDON_LETTER' }); call(hr, 'staff.doc', { case_id: abc.case_id, type: 'ABSENCE_NOTICE' }); const abErr2 = err(hr, 'staff.doc', { case_id: abc.case_id, type: 'ABANDON_LETTER' });
+const abErr1 = err(hr, 'staff.doc', { case_id: abc.case_id, type: 'ABANDON_LETTER' }); call(hr, 'staff.doc', { case_id: abc.case_id, type: 'ABSENCE_NOTICE', email: true, to: 'abs.test@example.com' }); const abErr2 = err(hr, 'staff.doc', { case_id: abc.case_id, type: 'ABANDON_LETTER' });
 ok('P5. Absconded: absence notice gives 7 days; the final "treated as abandoned" letter is refused before the notice and before the 7 days pass; no relieving letter in this flow',
   /absence notice first/.test(abErr1) && /7 days/.test(abErr2) && !abc.checklist.some(x => x.key === 'RELIEVING') && /within 7 days/.test(X.staffLetterMarkup_('ABSENCE_NOTICE', rows('Staff').find(x => x.staff_id === 'PUNE:PUN-1009'), rows('Staff_Cases').find(c => c.case_id === abc.case_id), 'R')));
 const tmErr = err(hr, 'staff.case', { staff_id: 'PUNE:PUN-1010', kind: 'EXIT', subtype: 'TERMINATED', data: { showcause_date: '2026-12-01', lwd: '2026-12-15' } });
@@ -272,6 +272,30 @@ const right = call(hr, 'staff.case', { staff_id: vk.staff_id, kind: 'EXIT', subt
 ok('P9c. After the fix, starting the exit on Vicky opens it on Vicky (no "already open" block from the voided case) and the letter carries his name',
   right.staff.name === 'Test Vicky' && right.cases[0].status === 'OPEN' && /Test Vicky/.test(X.staffLetterMarkup_('RESIGN_ACCEPT', rows('Staff').find(x => x.staff_id === vk.staff_id), rows('Staff_Cases').find(c => c.case_id === right.cases[0].case_id), 'R')) &&
   X.staffKey_('Mumbai', 'Mum-1066', 'Vicky Salvi') !== X.staffKey_('Mumbai', 'Mum-1066', 'Akanksha Mishra'));
+// Exit letters go together in ONE e-mail, wording by type
+const vkId = rows('Staff').find(x => x.name === 'Test Vicky').staff_id, vcase = call(hr, 'staff.get', { id: vkId }).cases.find(c => c.status === 'OPEN');
+const mb0 = (S.appMails || []).length, ms = call(hr, 'staff.send', { case_id: vcase.case_id, types: ['RESIGN_ACCEPT', 'EXIT_UNDERTAKING'], email: true, to: 'vicky.test@example.com' }), m1 = S.appMails.slice(mb0);
+ok('P10. Ticking two exit letters sends ONE e-mail with both PDFs; the body lists both, gives the last working day, asks to sign the undertaking and states F&F; acceptance ticks itself',
+  m1.length === 1 && m1[0].opts.attachments.length === 2 && /1\. Resignation acceptance letter/.test(m1[0].body) && /2\. Exit undertaking/.test(m1[0].body) && /last working day is 11 December 2026/.test(m1[0].body) &&
+  /sign and return the exit undertaking/.test(m1[0].body) && /two working days/.test(m1[0].body) && /^Resignation – /.test(m1[0].subject) && ms.cases.find(c => c.case_id === vcase.case_id).checklist.find(x => x.key === 'ACCEPTANCE').done);
+// Welcome announcement: separate e-mail, To = HR + official e-mail, everyone else in BCC
+const wl = '"A" <a.one@cruxindia.co.in>; "B" <b.two@cruxindia.co.in>; "A again" <A.one@cruxindia.co.in>; "Self" <hr@cruxindia.co.in>; "Gm" <x.y@gmail.com>';
+const rcp = call(hr, 'banner.recipients', { id: B.onb_id }), b0 = (S.appMails || []).length;
+const ws = call(hr, 'banner.send', { id: B.onb_id, png: Buffer.from('png').toString('base64'), bcc: wl, official_email: 'test.avp@cruxindia.co.in' }), wm = S.appMails.slice(b0);
+ok('P11. Welcome announcement goes as its own e-mail: To = HR mailbox + the official e-mail; the list only in BCC (duplicates and HR removed); banner inline and attached; the list is saved for next time',
+  wm.length === 1 && wm[0].to.split(',').length === 2 && /test\.avp@cruxindia\.co\.in/.test(wm[0].to) && wm[0].opts.bcc.split(',').length === 3 && wm[0].opts.bcc.indexOf('hr@') < 0 &&
+  wm[0].opts.inlineImages && wm[0].opts.inlineImages.welcome && /cid:welcome/.test(wm[0].opts.htmlBody) && /^Welcome Test Avp Lead/.test(wm[0].subject) && ws.bcc_count === 3 &&
+  call(hr, 'banner.recipients', { id: B.onb_id }).saved_list === wl && rcp.to.length >= 1);
+// 17-Dec: nothing may stay red without a way to clear it (Bala, Chennai: "assignment not validated" + Tamil Nadu leave)
+const covOk = id => { const d = call(hr, 'gov.preflight', { id: id }), ks = d.decisions.map(x => x.key).concat((d.todo || []).map(x => x.key)).join(' ');
+  const map = { PARTICULARS: /PARTICULARS|ISSUE_TO|GENDER|PERSONAL_EMAIL/, POSITION: /POSITION|REPORTING_TO|JOINING_DATE/, COMP: /COMP|SAL_APPROVE/, PFTDS: /SAL_OPTIONS|COMP/, TERMS: /STATE_LEAVE|TERMS|JOINING_DATE/, ROLE: /ROLE|ASG_VALIDATE|CHARTER/, OPEN: /./ };
+  return d.audit.checks.filter(c => !c.ok).every(c => (map[c.key] || new RegExp(c.key)).test(ks) || ks.indexOf(c.key) >= 0); };
+const tn = rows('Onboarding').find(o => o.onb_id === A.onb_id); X.withLock_(() => X.writeRow_('Onboarding', tn, { work_state: 'TN' })); X.finish_();
+const pTN = call(hr, 'gov.preflight', { id: A.onb_id }), lq = pTN.decisions.find(d => d.key === 'STATE_LEAVE');
+ok('P12a. A Tamil Nadu joiner gets a "leave meets the Tamil Nadu minimum" question in the joining-details form showing the Crux leave terms', !!lq && /Tamil Nadu/.test(lq.text) && /days per (calendar )?year/.test(lq.leave));
+const fTN = call(hr, 'gov.finalise', { id: A.onb_id, decisions: [{ key: 'STATE_LEAVE', value: 'CONFIRMED' }] });
+ok('P12b. Answering it clears the leave item; a single-designation hire never shows "assignment not validated"; every remaining failing check has a question or a fix button',
+  !/Shops & Establishments minimum/.test((fTN.audit.checks.find(c => c.key === 'TERMS') || {}).note || '') && !fTN.audit.checks.some(c => /assignment not validated/.test(c.note || '')) && covOk(A.onb_id) && covOk(B.onb_id));
 if (process.env.DUMP_STAFF) { ['TERMINATION', 'EXIT_UNDERTAKING'].forEach(t => call(hr, 'staff.doc', { case_id: tm.cases[0].case_id, type: t })); require('fs').mkdirSync('/tmp/staffdocs', { recursive: true }); rows('Staff_Cases').forEach(c => JSON.parse(c.docs || '[]').forEach(d => require('fs').writeFileSync('/tmp/staffdocs/' + d.type + '.docx', Buffer.from(S.drive[d.docx].bytes)))); }
 if (process.env.DUMP_KIT) { fresh(); require('fs').mkdirSync('/tmp/kit', { recursive: true }); rows('HR_Documents').filter(d => ['APPOINTMENT_PACK', 'SOP', 'CNDA', 'ASSET_FORM'].indexOf(d.doc_type) >= 0 && d.docx_file_id && !d.superseded_by).forEach(d => { const f = S.drive[d.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/kit/' + f.name, Buffer.from(f.bytes)); }); }
 if (process.env.DUMP_DOCX) { fresh(); ['A','B'].forEach(k => require('fs').writeFileSync('/tmp/jd/emp_' + k + '.html', X.jdPosterHtml_(X.jdPosterForOnb_(X.onbRow_((k === 'A' ? A : B).onb_id)), 'EMPLOYEE'))); const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }

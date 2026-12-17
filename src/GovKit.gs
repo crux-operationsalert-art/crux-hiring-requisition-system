@@ -686,7 +686,7 @@ function govAuditRun_(o) {
     !(o.joining_date && o.joining_date_status === 'CONFIRMED') && 'confirmed date of joining', !k.skill && 'category of skill'].filter(Boolean);
   const designP = [];
   asg.forEach((a, i) => { const c = chs[i]; if (!c) { designP.push(a.title + ': no Position Charter'); return; } if (c.status !== 'APPROVED') designP.push(a.title + ': role design / charter v' + c.version + ' not approved');
-    designProblems_(designOf_(c)).forEach(x => designP.push(a.title + ': ' + x)); if (a.status !== 'APPROVED') designP.push(a.title + ': assignment not validated'); });
+    designProblems_(designOf_(c)).forEach(x => designP.push(a.title + ': ' + x)); if (!asgValid_(a, c, asg)) designP.push(a.title + ': assignment not validated'); });
   if (!asg.some(a => a.asg_type === 'PRIMARY')) designP.push('no primary designation');
   if (!k.split.ok) designP.push('working-time split for the additional responsibility not set');
   const kpiP = [];
@@ -725,6 +725,9 @@ function govAuditRun_(o) {
   if (k.cnda) warnings.push('The Confidentiality Agreement is executed in wet ink on stamp paper with two witnesses (spec §8.4B); the e-mailed PDF is for reading');
   return { score: C.filter(c => c.ok).length, max: C.length, checks: C, warnings: warnings, tier: k.tier, kit: kitList_(k) };
 }
+/** A single designation is validated by the approved requisition / MD direction and its approved role design – no separate step.
+ *  Only an additional responsibility (two or more assignments) needs HR to record who validated the combination. */
+function asgValid_(a, c, all) { return a.status === 'APPROVED' || (all.length === 1 && a.asg_type === 'PRIMARY' && !!c && c.status === 'APPROVED'); }
 /** Which documents this employee's kit contains. */
 function kitList_(k) { return KIT_DOCS_.filter(d => d[0] !== 'CNDA' || k.cnda).map(d => d[0]); }
 

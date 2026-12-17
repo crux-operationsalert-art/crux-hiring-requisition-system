@@ -271,48 +271,84 @@ function staffLetterMarkup_(type, s, c, ref) {
   }
   return L.join('\n');
 }
-/** Generate a letter for a case (PDF + Word, letterhead), and optionally e-mail it. a: { case_id, type, email: true|false, to } */
-function caseDoc_(ctx, a) {
-  staffHr_(ctx);
-  const c0 = findById_('Staff_Cases', a.case_id); if (!c0) throw new Error('Case not found.');
-  const s = findById_('Staff', c0.staff_id), type = str_(a.type, 30);
+/** Make one letter of a case (PDF + Word on letterhead, saved in the person's folder). Returns the document record; nothing is e-mailed. */
+function caseMakeDoc_(ctx, caseId, type) {
+  const c0 = findById_('Staff_Cases', caseId); if (!c0) throw new Error('Case not found.');
+  if (c0.status === 'VOID') throw new Error('This case was voided.');
+  const s = findById_('Staff', c0.staff_id);
   if (caseDocTypes_(c0).indexOf(type) < 0) throw new Error('That document is not part of this case.');
   const d = J_(c0.data, {});
-  if (type === 'ABANDON_LETTER') { const n1 = J_(c0.docs, []).find(x => x.type === 'ABSENCE_NOTICE'); if (!n1) throw new Error('Send the absence notice first.');
+  if (type === 'ABANDON_LETTER') { const n1 = J_(c0.docs, []).find(x => x.type === 'ABSENCE_NOTICE' && x.emailed_to); if (!n1) throw new Error('E-mail the absence notice first.');
     if ((Date.now() - new Date(n1.at).getTime()) < 7 * 864e5) throw new Error('The 7 days given in the absence notice (sent ' + d_(n1.at) + ') have not passed yet.'); d.notice1_date = String(n1.at).slice(0, 10);
-    withLock_(() => writeRow_('Staff_Cases', findById_('Staff_Cases', a.case_id), { data: JSON.stringify(d) })); }
+    withLock_(() => writeRow_('Staff_Cases', findById_('Staff_Cases', caseId), { data: JSON.stringify(d) })); }
   const seq = J_(c0.docs, []).length + 1, ref = 'CRUX/HR/' + ({ BONAFIDE: 'BON', EXPERIENCE: 'EXP', RESIGN_ACCEPT: 'RSA', RELIEVING: 'REL', EXIT_UNDERTAKING: 'EXU', ABSENCE_NOTICE: 'ABS', ABANDON_LETTER: 'ABD', TERMINATION: 'TRM' }[type]) + '/' + today_().slice(0, 4) + '/' + String(s.emp_code).replace(/[^\w-]/g, '') + '-' + seq;
-  const markup = staffLetterMarkup_(type, s, findById_('Staff_Cases', a.case_id), ref), sg = govHrSignatory_() || { name: '', designation: '' }, lh = letterhead_();
+  const markup = staffLetterMarkup_(type, s, findById_('Staff_Cases', caseId), ref), sg = govHrSignatory_() || { name: '', designation: '' }, lh = letterhead_();
   const sigs = { COMPANY: { head: 'For ' + shortLegal_(lh), lines: [sg.name, sg.designation, longDate_(today_())].filter(Boolean), image: true }, EMPLOYEE: { lines: [s.name, s.designation, 'Date:'] } };
   const fname = (String(s.name).replace(/[^\w]+/g, '_') + '_' + STAFF_DOC_LABEL_[type].replace(/[^\w]+/g, '_') + '_' + today_()).slice(0, 120);
   const ro = { title: STAFF_DOC_LABEL_[type] + ' – ' + s.name, sigs: sigs, initials: type === 'EXIT_UNDERTAKING' ? 'EMPLOYEE' : '', sigImage: true };
   const html = markupToHtml_(markup, ro), docx = markupToDocx_(markup, fname, ro), pdf = docxToPdf_(docx, fname, html);
   let base; try { base = folder_('06_HR_Documents'); } catch (e) { ensureFolders_(); base = folder_('06_HR_Documents'); }
   const folder = childFolder_(childFolder_(base, 'Staff'), String(s.name).replace(/[^\w .-]+/g, '').trim() + ' (' + String(s.emp_code).replace(/[^\w-]+/g, '') + ')');
-  const pdfId = folder.createFile(pdf.setName(fname + '.pdf')).getId(), docxId = folder.createFile(docx.setName(fname + '.docx')).getId();
+  const rec = { type: type, label: STAFF_DOC_LABEL_[type], ref: ref, pdf: folder.createFile(pdf.setName(fname + '.pdf')).getId(), docx: folder.createFile(docx.setName(fname + '.docx')).getId(), at: now_(), by: ctx.email, emailed_to: '', name: fname };
+  withLock_(() => { const c = findById_('Staff_Cases', caseId), docs = J_(c.docs, []), h = J_(c.history, []); docs.push(rec); h.push({ at: now_(), by: ctx.email, action: 'DOC_GENERATED', note: rec.label + ' ' + ref });
+    writeRow_('Staff_Cases', c, { docs: JSON.stringify(docs), history: JSON.stringify(h) }); audit_(ctx, 'STAFF_DOC', 'Staff_Cases', caseId, '', type, '', ref, 'generated'); });
+  return rec;
+}
+/** The e-mail that carries one or more letters of a case – one message, wording by the type of case and the letters attached. */
+function caseMailBody_(c, s, recs) {
+  const d = J_(c.data, {}), has = t => recs.some(r => r.type === t), L = [], dt = x => longDate_(x);
+  L.push('Dear ' + s.name + ',', '');
+  if (c.kind === 'LETTER') L.push('As requested, please find attached your ' + recs.map(r => r.label.toLowerCase()).join(' and ') + '.');
+  else if (c.subtype === 'ABSCONDED') L.push(has('ABANDON_LETTER') ? 'You did not report for duty or reply to our notice, so your employment is treated as abandoned. The letter is attached.' : 'You have been absent from duty without approval since ' + dt(d.absent_from) + '. Please read the attached notice and report for duty or reply within 7 days.');
+  else if (c.subtype === 'TERMINATED') L.push('Please find attached the letter about your employment, effective ' + dt(d.lwd) + '.');
+  else if (has('RELIEVING') || has('EXPERIENCE')) L.push('Thank you for completing your exit formalities. Please find attached your ' + recs.map(r => r.label.toLowerCase()).join(' and ') + '.');
+  else L.push('Further to your resignation dated ' + dt(d.resign_date) + ', please find attached:');
+  L.push('');
+  recs.forEach((r, i) => L.push((i + 1) + '. ' + r.label + ' (' + r.ref + ')'));
+  L.push('');
+  if (has('RESIGN_ACCEPT')) L.push('Your last working day is ' + dt(d.lwd) + '. Before then, please hand over your work, files and credentials to your reporting manager and return all Company assets.');
+  if (has('EXIT_UNDERTAKING')) L.push('Please print, sign and return the exit undertaking to HR on or before your last working day.');
+  if (has('RESIGN_ACCEPT') || has('TERMINATION')) L.push('Your full and final settlement will be paid within two working days of your last working day, after the handover and asset return.');
+  if (has('ABSENCE_NOTICE') || has('ABANDON_LETTER') || has('TERMINATION')) L.push('Please return every Company asset, document and data in your possession.');
+  if (has('RELIEVING')) L.push('We wish you every success in the future.');
+  L.push('', 'For any question, reply to this e-mail – it reaches HR.');
+  return L.join('\n');
+}
+/** Make (or reuse) the chosen letters and e-mail them together in ONE message. a: { case_id, types: [...], to, email: true|false } */
+function caseSend_(ctx, a) {
+  staffHr_(ctx);
+  const types = uniq_((a.types || (a.type ? [a.type] : [])).map(t => str_(t, 30)).filter(Boolean)); if (!types.length) throw new Error('Tick at least one document.');
+  const c0 = findById_('Staff_Cases', a.case_id); if (!c0) throw new Error('Case not found.');
+  const s = findById_('Staff', c0.staff_id), d = J_(c0.data, {});
+  const existing = J_(c0.docs, []);
+  const recs = types.map(t => (a.fresh ? null : existing.slice().reverse().find(x => x.type === t && !x.emailed_to)) || caseMakeDoc_(ctx, a.case_id, t));
   let emailed = '';
   if (a.email) {
-    const to = str_(a.to, 120).toLowerCase() || d.email || s.email; if (!to || kitEmailProblem_(to)) throw new Error('Give a valid e-mail address for ' + s.name + '.');
-    const subj = STAFF_DOC_LABEL_[type] + ' – ' + s.name + ' (' + ref + ')', hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in';
-    const body = 'Dear ' + s.name + ',\n\nPlease find attached your ' + STAFF_DOC_LABEL_[type].toLowerCase() + ' (' + ref + ').' + (type === 'EXIT_UNDERTAKING' ? ' Please sign it and return it to HR on or before your last working day.' : '') +
-      '\n\nFor any question, reply to this e-mail – it reaches HR.\n\n' + signaturePlain_(signer_());
-    GmailApp.sendEmail(to, subj, body, { htmlBody: esc_(body).replace(/\n/g, '<br>'), name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), replyTo: hrm, cc: hrm, attachments: [DriveApp.getFileById(pdfId).getBlob().setName(fname + '.pdf')] });
+    const to = str_(a.to, 120).toLowerCase() || d.email || s.email; if (!to || !isEmail_(to) || kitEmailProblem_(to)) throw new Error('Give a valid e-mail address for ' + s.name + (to ? ' (' + (kitEmailProblem_(to) || 'not valid') + ')' : '') + '.');
+    const hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', c = findById_('Staff_Cases', a.case_id);
+    const subj = (c.kind === 'EXIT' ? { RESIGN_NOTICE: 'Resignation', RESIGN_SHORT: 'Resignation', ABSCONDED: 'Unauthorised absence', TERMINATED: 'Employment' }[c.subtype] + ' – ' : '') + recs.map(r => r.label).join(', ') + ' – ' + s.name;
+    const body = caseMailBody_(c, s, recs) + '\n\n' + signaturePlain_(signer_());
+    GmailApp.sendEmail(to, subj.slice(0, 240), body, { htmlBody: esc_(body).replace(/\n/g, '<br>'), name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), replyTo: hrm, cc: hrm, attachments: recs.map(r => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf')) });
     emailed = to;
   }
   return withLock_(() => {
-    const c = findById_('Staff_Cases', a.case_id), docs = J_(c.docs, []), h = J_(c.history, []);
-    docs.push({ type: type, label: STAFF_DOC_LABEL_[type], ref: ref, pdf: pdfId, docx: docxId, at: now_(), by: ctx.email, emailed_to: emailed });
-    h.push({ at: now_(), by: ctx.email, action: emailed ? 'DOC_EMAILED' : 'DOC_GENERATED', note: STAFF_DOC_LABEL_[type] + ' ' + ref + (emailed ? ' → ' + emailed : '') });
-    const patch = { docs: JSON.stringify(docs), history: JSON.stringify(h) };
-    // the checklist item that this document completes ticks itself
-    const auto = { RESIGN_ACCEPT: 'ACCEPTANCE', ABSENCE_NOTICE: 'NOTICE1', ABANDON_LETTER: 'NOTICE2', TERMINATION: 'TERM_LETTER' }[type];
-    if (auto && emailed) { const cl = J_(c.checklist, []), it = cl.find(x => x.key === auto); if (it && !it.done) { Object.assign(it, { done: true, note: STAFF_DOC_LABEL_[type] + ' ' + ref + ' e-mailed to ' + emailed, by: ctx.email, at: now_() }); patch.checklist = JSON.stringify(cl); } }
-    if (c.kind === 'LETTER') Object.assign(patch, { status: 'CLOSED', closed_at: now_() });
-    writeRow_('Staff_Cases', c, patch);
-    audit_(ctx, 'STAFF_DOC', 'Staff_Cases', c.case_id, '', type, '', ref, emailed ? 'e-mailed to ' + emailed : 'generated');
-    return Object.assign(staffGet_(ctx, c.staff_id), { last: { ref: ref, pdf: pdfId, emailed_to: emailed } });
+    const c = findById_('Staff_Cases', a.case_id), docs = J_(c.docs, []), h = J_(c.history, []), patch = {};
+    if (emailed) {
+      recs.forEach(r => { const x = docs.find(z => z.ref === r.ref); if (x) Object.assign(x, { emailed_to: emailed, emailed_at: now_() }); });
+      h.push({ at: now_(), by: ctx.email, action: 'DOC_EMAILED', note: recs.map(r => r.label + ' ' + r.ref).join(', ') + ' → ' + emailed + ' (one e-mail)' });
+      const cl = J_(c.checklist, []); let ticked = false;
+      recs.forEach(r => { const auto = { RESIGN_ACCEPT: 'ACCEPTANCE', ABSENCE_NOTICE: 'NOTICE1', ABANDON_LETTER: 'NOTICE2', TERMINATION: 'TERM_LETTER', RELIEVING: 'RELIEVING' }[r.type], it = auto && cl.find(x => x.key === auto);
+        if (it && !it.done && (r.type !== 'RELIEVING' || recs.some(z => z.type === 'EXPERIENCE') || !caseDocTypes_(c).includes('EXPERIENCE'))) { Object.assign(it, { done: true, note: r.label + ' ' + r.ref + ' e-mailed to ' + emailed, by: ctx.email, at: now_() }); ticked = true; } });
+      if (ticked) patch.checklist = JSON.stringify(cl);
+      if (c.kind === 'LETTER') Object.assign(patch, { status: 'CLOSED', closed_at: now_() });
+      audit_(ctx, 'STAFF_DOC_EMAILED', 'Staff_Cases', c.case_id, '', 'docs', '', recs.map(r => r.ref).join(', '), 'one e-mail to ' + emailed);
+    } else if (c.kind === 'LETTER') Object.assign(patch, { status: 'CLOSED', closed_at: now_() });
+    writeRow_('Staff_Cases', c, Object.assign(patch, { docs: JSON.stringify(docs), history: JSON.stringify(h) }));
+    return Object.assign(staffGet_(ctx, c.staff_id), { last: { refs: recs.map(r => r.ref), pdf: recs[0].pdf, pdfs: recs.map(r => ({ ref: r.ref, pdf: r.pdf, label: r.label })), emailed_to: emailed } });
   });
 }
+/** Kept for one letter at a time (same as caseSend_ with one type). */
+function caseDoc_(ctx, a) { const r = caseSend_(ctx, { case_id: a.case_id, types: [a.type], to: a.to, email: !!a.email, fresh: true }); r.last.ref = r.last.refs[0]; return r; }
 function staffFile_(ctx, a) {
   staffHr_(ctx);
   const c = findById_('Staff_Cases', a.case_id); if (!c) throw new Error('Case not found.');

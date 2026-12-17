@@ -154,6 +154,10 @@ function govResolve_(ctx, onbId, a) {
     else if (key === 'PF_PRIOR') { before.v = o.pf_prior_member; patch.pf_prior_member = /^y/i.test(a.value) ? 'YES' : 'NO'; }
     else if (key === 'TERMS') { before.v = ''; patch.terms = JSON.stringify(Object.assign(govTerms_(o), a.terms || {}, { confirmed_by: evidence, confirmed_at: now_() })); }
     else if (key === 'RECORDS_DONE') { before.v = o.stage_records; patch.stage_records = 'DONE'; }
+    else if (key === 'STATE_LEAVE') { before.v = 'not confirmed'; if (!disc.some(d => d.key === 'STATE_LEAVE')) disc.push({ key: 'STATE_LEAVE', text: 'Leave against the State Shops & Establishments minimum', blocking: false, raised_at: now_() }); a = Object.assign({}, a, { value: 'Crux leave meets the State minimum' }); }
+    else if (key === 'POSITION') { const v = a.value || {}; before.v = o.department; if (str_(v.department)) patch.department = str_(v.department, 120);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str_(v.joining_date))) Object.assign(patch, { joining_date: v.joining_date, joining_date_status: 'CONFIRMED' });
+      if (str_(v.reporting_to)) Object.assign(patch, { reporting_to: str_(v.reporting_to, 200), reporting_to_email: str_(v.reporting_email, 120).toLowerCase() }); a = Object.assign({}, a, { value: 'position details: ' + Object.keys(patch).join(', ') }); }
     else if (key === 'ISSUE_TO') { if (!isEmail_(a.value)) throw new Error('Not a valid email.'); before.v = o.issue_email; patch.issue_email = String(a.value).toLowerCase(); }
     else if (key === 'DEPARTMENT') { before.v = o.department; if (str_(a.value)) patch.department = str_(a.value, 120); }
     else if (key === 'PARTICULARS') { before.v = 'particulars'; patch.particulars = JSON.stringify(govCleanParticulars_(o, a.value || {})); a = Object.assign({}, a, { value: 'employee particulars updated' }); }
@@ -208,9 +212,29 @@ function govReadiness_(o) {
       options: [rp && rp.designation ? { value: 'REPORTING', label: rp.name + ', ' + rp.designation, note: 'Reporting authority' } : null, hs && (!rp || hs.name !== rp.name) ? { value: 'HR', label: hs.name + ', ' + hs.designation, note: 'HR authorised signatory' } : null].filter(Boolean) },
     pm.length ? null : partD, splitD && split.ok ? splitD : null].filter(Boolean);
   if (sal && sal.status !== 'APPROVED') decisions.push({ key: 'SAL_APPROVE', type: 'sal_approve', text: 'Approve the salary structure (Payroll/HR).', sal_id: sal.sal_id });
+  // Every failing check must be answerable here: questions for what HR decides, buttons for what is fixed elsewhere.
+  const k = govKit_(o, {}), fail = key => audit.checks.some(c => c.key === key && !c.ok), note = key => (audit.checks.find(c => c.key === key) || {}).note || '';
+  if (fail('TERMS') && /Shops & Establishments minimum/.test(note('TERMS')) && !decisions.some(d => d.key === 'STATE_LEAVE'))
+    decisions.push({ key: 'STATE_LEAVE', type: 'confirm_leave', text: 'Leave for ' + (k.state || 'this State') + ': confirm that the Crux leave entitlement below meets the ' + (k.state || 'State') + ' Shops & Establishments Act minimum (earned, casual and sick leave). If it does not, change the leave terms before issuing.',
+      leave: [Object.assign({}, GOV_STANDARD_TERMS_, govTerms_(o)).leave_el, Object.assign({}, GOV_STANDARD_TERMS_, govTerms_(o)).leave_slcl].filter(Boolean).join(' · ') });
+  asgs.forEach(a => { const c = a.charter_id ? findById_('Position_Charters', a.charter_id) : null;
+    if (c && c.status === CHARTER_ST.APPROVED && !asgValid_(a, c, asgs)) decisions.push({ key: 'ASG_VALIDATE', type: 'asg', asg_id: a.asg_id, text: a.title + ' (' + (a.asg_type === 'PRIMARY' ? 'designation' : 'additional responsibility') + '): who validated this combination of roles?',
+      value: o.req_id ? 'Approved requisition ' + o.req_id : 'MD direction' }); });
+  const posM = []; if (!o.department) posM.push('department'); if (!(govReportingPerson_(o) || {}).designation && !decisions.some(d => d.key === 'REPORTING_TO')) posM.push('reporting');
+  if (!(o.joining_date && o.joining_date_status === 'CONFIRMED') && !decisions.some(d => /JOINING_DATE/.test(d.key))) posM.push('joining');
+  if (fail('POSITION') && posM.length) decisions.push({ key: 'POSITION', type: 'position', text: 'Position details missing for the letter.', need: posM, department: o.department || '', joining_date: String(o.joining_date || '').slice(0, 10) });
+  if (fail('PARTICULARS')) {
+    const pn = note('PARTICULARS'), rest = pn.split('; ').filter(x => !/^personal e-mail|^gender$/.test(x));
+    if (/personal e-mail/.test(pn) && !decisions.some(d => /EMAIL|ISSUE_TO/.test(d.key))) decisions.push({ key: 'ISSUE_TO', type: 'email', text: 'Personal e-mail: ' + pn.split('; ').filter(x => /^personal e-mail/.test(x)).join('').replace(/^personal e-mail – /, '') + ' (' + (o.issue_email || o.personal_email || 'none') + '). Type the correct address.', options: o.official_email ? [{ value: o.official_email, label: 'Official email ' + o.official_email }] : [] });
+    if (/(^|; )gender(;|$)/.test(pn) && !decisions.some(d => d.key === 'GENDER')) decisions.push({ key: 'GENDER', type: 'choice', text: 'Gender (for Mr./Ms. in the letter).', options: [{ value: 'F', label: 'Female' }, { value: 'M', label: 'Male' }] });
+    if (rest.length && decisions.indexOf(partD) < 0) { partD.text = 'Employee particulars to correct: ' + rest.join('; ') + '.'; decisions.push(partD); const ri = review.indexOf(partD); if (ri >= 0) review.splice(ri, 1); }
+  }
+  const covered = { PARTICULARS: 1, COMP: 1, PFTDS: 1, OPEN: 1, TERMS: !/probation end date/.test(note('TERMS')) || decisions.some(d => /JOINING_DATE/.test(d.key)) ? 1 : 0, POSITION: posM.length || !fail('POSITION') ? 1 : 0 };
+  const todo = audit.checks.filter(c => !c.ok && !covered[c.key] && !(c.key === 'ROLE' && decisions.some(d => d.key === 'ASG_VALIDATE') && /^[^;]*assignment not validated$/.test(c.note)))
+    .map(c => ({ key: c.key, text: c.label.split(/[:(]/)[0].trim() + (c.note ? ' – ' + c.note : ''), action: { ROLE: 'Open the role design', KPI: 'Open the role design', POLICY: 'Open the Policy Library', IDENTITY: 'Open company settings', TEXT: 'Preview the letter', CONSISTENCY: 'Preview the letter', POSITION: 'Open the record', TERMS: 'Confirm terms' }[c.key] || 'Open' }));
   if (!recipient && !decisions.some(d => d.key === 'PERSONAL_EMAIL_MISSING')) decisions.push({ key: 'ISSUE_TO', type: 'email', text: 'Email address to send the documents to.', options: o.official_email ? [{ value: o.official_email, label: 'Official email ' + o.official_email }] : [] });
   return { audit: audit, per_document: { APPOINTMENT_PACK: fails, INTERNAL_FILE: [] }, ready: fails.length ? [] : ['APPOINTMENT_PACK'], not_ready: fails.length ? ['APPOINTMENT_PACK'] : [],
-    send_blockers: (recipient ? [] : ['Recipient email not recorded']).concat(fails), decisions: decisions, review: review, recipient: recipient,
+    send_blockers: (recipient ? [] : ['Recipient email not recorded']).concat(fails), decisions: decisions, todo: todo, review: review, recipient: recipient,
     policies_available: readAll_('Policy_Library').filter(p => p.status === 'APPROVED' && p.file_id).map(p => p.name + ' v' + p.version), policies_missing: govCompanyPolicy_() ? [] : ['Company Policy'],
     warnings: govDisc_(o).filter(d => !d.resolved && !d.blocking).map(d => d.key + ': ' + d.text).concat(audit.warnings) };
 }
@@ -219,9 +243,11 @@ function govReadiness_(o) {
 function govFinalise_(ctx, onbId, a) {
   govReq_(ctx);
   const ev = str_(a.evidence, 500) || ('Decided by ' + ctx.user.name + ' in the issue dialog on ' + d_(now_()));
-  (a.decisions || []).forEach(d => {
+  (a.decisions || []).filter(d => d.key === 'ASG_VALIDATE').forEach(d => asgApprove_(ctx, d.asg_id, { validated_by: str_(d.value, 200) || ('Approved requisition ' + (onbRow_(onbId).req_id || '')), evidence: str_(d.evidence, 300) || ev }));
+  (a.decisions || []).filter(d => d.key !== 'ASG_VALIDATE').forEach(d => {
     const key = { JOINING_DATE_CONFLICT: 'JOINING_DATE', JOINING_DATE_MISSING: 'JOINING_DATE', COMP_BASIS_CONFLICT: 'COMP_BASIS', COMP_MISSING: 'COMP', PERSONAL_EMAIL_MISSING: 'ISSUE_TO' }[d.key] || d.key;
     govResolve_(ctx, onbId, { key: key, value: d.value, amount: d.amount, email: d.email, terms: d.terms, evidence: str_(d.evidence, 500) || ev, close: d.key });
+    if (key === 'JOINING_DATE' || key === 'POSITION') { try { withLock_(() => reqSyncFromOnb_(ctx, onbRow_(onbId).req_id)); } catch (e) { console.error(e); } }
   });
   let o = onbRow_(onbId), sal = salCurrent_(onbId);
   const ci = sal ? J_(sal.inputs, {}) : {}, up = v => String(v || '').toUpperCase(), wasApproved = sal && sal.status === 'APPROVED';
