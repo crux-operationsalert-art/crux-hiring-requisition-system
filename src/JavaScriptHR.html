@@ -132,7 +132,7 @@ function staffExitDlg(r) {
   modal('Start exit – ' + r.name, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start exit', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('staff.case', { staff_id: r.staff_id, kind: 'EXIT', subtype: m.subtype, data: m }); c(); go('person', { id: r.staff_id }); }, 'Exit started – follow the checklist') }]);
 }
 VIEWS.person = async p => {
-  const d = await call('staff.get', { id: p.id }), s = d.staff, reload = x => go('person', { id: p.id }, true), m = { email: s.email || '', gender: s.gender || '', address: s.address || '', phone: s.phone || '' };
+  const d = await call('staff.get', { id: p.id }), ccExtra = h('input', { placeholder: 'Also copy – e.g. zonal / reporting manager e-mail', style: 'min-width:320px' }), s = d.staff, reload = x => go('person', { id: p.id }, true), m = { email: s.email || '', gender: s.gender || '', address: s.address || '', phone: s.phone || '' };
   const caseCard = c => {
     const done = c.checklist.filter(x => x.done).length, types = { RESIGN_NOTICE: ['RESIGN_ACCEPT', 'EXIT_UNDERTAKING', 'RELIEVING', 'EXPERIENCE'], RESIGN_SHORT: ['RESIGN_ACCEPT', 'EXIT_UNDERTAKING', 'RELIEVING', 'EXPERIENCE'],
       ABSCONDED: ['ABSENCE_NOTICE', 'ABANDON_LETTER'], TERMINATED: ['TERMINATION', 'EXIT_UNDERTAKING', 'EXPERIENCE'] }[c.subtype] || [c.subtype];
@@ -143,8 +143,8 @@ VIEWS.person = async p => {
         return h('label', { class: 'row', style: 'gap:6px;margin:3px 0' }, h('input', { type: 'checkbox', checked: sel.has(t) || null, onchange: e => e.target.checked ? sel.add(t) : sel.delete(t) }), h('span', {}, LBL[t]), sentTo ? h('span', { class: 'small muted' }, ' – sent to ' + sentTo) : null); })),
       h('div', { class: 'row', style: 'gap:6px' }, h('button', { class: 'sm', onclick: e => act(e.target, async () => { if (!sel.size) throw new Error('Tick at least one letter.'); const y = await call('staff.send', { case_id: c.case_id, types: Array.from(sel) });
           for (const x of y.last.pdfs) { const f = await call('staff.file', { case_id: c.case_id, file_id: x.pdf }); download(f.name, f.mime, f.base64); } reload(); }, 'Ready') }, 'Create PDFs (to check)'),
-        h('button', { class: 'sm primary', onclick: e => act(e.target, async () => { if (!sel.size) throw new Error('Tick at least one letter.'); const to = await ask('E-mail ' + sel.size + ' letter(s) together', 'Send to', { input: true, value: c.data.email || s.email || '' }); if (!to) return;
-          const y = await call('staff.send', { case_id: c.case_id, types: Array.from(sel), email: true, to: to }); toast(y.last.refs.length + ' letter(s) sent in one e-mail to ' + y.last.emailed_to); reload(); }) }, 'E-mail the ticked letters together'))) : null;
+        h('button', { class: 'sm primary', onclick: e => act(e.target, async () => { if (!sel.size) throw new Error('Tick at least one letter.'); const to = await ask('E-mail ' + sel.size + ' letter(s) together – from ' + d.from, 'Send to', { input: true, value: c.data.email || s.email || '', note: 'Copy (CC): ' + (d.cc.join(', ') || 'none') + (ccExtra.value.trim() ? ', ' + ccExtra.value.trim() : '') + '. Sent from ' + d.from + ' – the copy stays in its Sent folder.' }); if (!to) return;
+          const y = await call('staff.send', { case_id: c.case_id, types: Array.from(sel), email: true, to: to, cc: ccExtra.value.trim() }); toast(y.last.refs.length + ' letter(s) sent in one e-mail to ' + y.last.emailed_to); reload(); }) }, 'E-mail the ticked letters together'))) : null;
     return h('div', { class: 'card', style: 'border-left:4px solid ' + (c.status === 'OPEN' ? '#0a9bff' : '#9aa6b8') },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, (c.kind === 'EXIT' ? d.exit_types[c.subtype] : LBL[c.subtype]) + (c.status === 'OPEN' ? '' : ' – closed')), h('span', { class: 'small muted' }, 'Started ' + fmtDT(c.created_at) + ' · ' + c.created_by)),
       c.kind === 'EXIT' ? h('div', { class: 'small muted' }, [c.data.resign_date && 'Resigned ' + fmtD(c.data.resign_date), c.data.lwd && 'Last working day ' + fmtD(c.data.lwd), c.data.absent_from && 'Absent from ' + fmtD(c.data.absent_from)].filter(Boolean).join(' · ')) : null,
@@ -164,6 +164,8 @@ VIEWS.person = async p => {
     h('div', { class: 'muted' }, s.emp_code + ' · ' + s.designation + ' · ' + s.branch + (s.client ? ' · ' + s.client : '')),
     h('div', { class: 'row', style: 'gap:6px;margin:10px 0' }, h('button', { class: 'primary', onclick: () => staffLetterDlg(s) }, 'Letter (bonafide / experience)'),
       ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(s.status) >= 0 && !d.cases.some(c => c.kind === 'EXIT' && c.status === 'OPEN') ? h('button', { onclick: () => staffExitDlg(s) }, 'Start exit') : null),
+    !d.route.ok ? h('div', { class: 'alert bad' }, 'E-mail is paused: ' + d.route.note) : null,
+    h('div', { class: 'small muted', style: 'margin:-4px 0 8px' }, 'Letters are e-mailed from ' + d.from + '. Copy: ' + (d.cc.join(', ') || '—') + ' ', ccExtra),
     d.cases.filter(c => c.status === 'OPEN').map(caseCard),
     h('div', { class: 'card' }, h('h2', {}, 'Details'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Personal e-mail', t: 'email' }, m), field({ k: 'phone', l: 'Mobile' }, m), field({ k: 'gender', l: 'Salutation', t: 'select', o: [['', '–'], ['F', 'Ms.'], ['M', 'Mr.']] }, m),
       field({ k: 'address', l: 'Residential address', full: 1 }, m)), h('div', { class: 'small muted', style: 'margin-top:6px' }, 'Joined ' + (s.doj ? fmtD(s.doj) : s.doj_text || '—') + (s.lwd ? ' · last working day ' + fmtD(s.lwd) : '') + (s.aadhaar_last4 ? ' · Aadhaar XXXX ' + s.aadhaar_last4 : '') + ' · ' + (s.source || '')),

@@ -2,7 +2,7 @@
 const crypto = require('crypto');
 let SEQ = 0; const nid = p => (p || 'ID') + '_' + (++SEQ).toString(36).padStart(28, 'x');
 const OWNER = 'operations.alert@cruxindia.co.in';
-const state = { props: {}, cache: {}, ss: {}, drive: {}, mails: [], mailFail: false, triggers: [], now: null };
+const state = { props: { MAIL_RELAY_URL: 'https://script.google.com/macros/s/mail-relay/exec' }, cache: {}, ss: {}, drive: {}, mails: [], mailFail: false, triggers: [], now: null };
 
 function mkFile(o) { const f = Object.assign({ id: nid('F'), trashed: false, owner: OWNER, parents: [], created: new Date(), editors: [] }, o); state.drive[f.id] = f; return f; }
 function children(id, type) { return Object.values(state.drive).filter(x => !x.trashed && x.parents.indexOf(id) >= 0 && (type === 'folder' ? x.type === 'folder' : x.type !== 'folder')); }
@@ -138,8 +138,11 @@ const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
     if (state.relayOld) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: false, error: 'Missing recipient or subject' }) };
     if (b.action === 'ack') { state.acked = state.acked.concat(b.ids); return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true }) }; }
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, messages: (state.inbox || []).filter(m => state.acked.indexOf(m.id) < 0) }) }; }
+  if (/mail-relay/.test(url) && state.mailFail) return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: false, error: 'Service invoked too many times: email' }) };
   if (/mail-relay/.test(url)) { const b = JSON.parse(opt.payload); state.relay = (state.relay || []).concat([{ url, auth: (opt.headers || {}).Authorization, body: b }]);
-    state.mails.push({ to: b.to, subject: b.subject, body: b.plain, opts: { htmlBody: b.html, name: b.name, from: 'hr@cruxindia.co.in' }, relay: true });
+    const ro = { htmlBody: b.html, name: b.name, from: 'hr@cruxindia.co.in', cc: b.cc || undefined, bcc: b.bcc || undefined, replyTo: b.replyTo, sentFolder: 'hr@cruxindia.co.in',
+      attachments: (b.attachments || []).map(a => ({ name: a.name, getName: () => a.name })), inlineImages: (b.inline || []).length ? b.inline.reduce((m, a) => (m[a.cid] = a, m), {}) : undefined };
+    state.mails.push({ to: b.to, subject: b.subject, body: b.plain, opts: ro, relay: true }); state.appMails = (state.appMails || []).concat([{ to: b.to, subject: b.subject, body: b.plain, opts: ro }]);
     return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ ok: true, id: 'R1' }) }; }
   if (/generativelanguage/.test(url) && state.aiFailSeq && state.aiFailSeq.length) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt, failed: true }]); const c = state.aiFailSeq.shift(); return { getResponseCode: () => c, getContentText: () => '{"error":' + c + '}' }; }
   if (/generativelanguage/.test(url)) { state.aiCalls = (state.aiCalls || []).concat([{ url, opt }]);

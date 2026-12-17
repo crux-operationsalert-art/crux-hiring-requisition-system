@@ -163,16 +163,17 @@ const pA = call(hr, 'gov.preflight', { id: A.onb_id });
 ok('G9. Branch Manager: blocked until HR names the reporting authority and answers the branch-role question; decisions offered in the dialog; the other employee is unaffected',
   pA.status === 'BLOCKED' && pA.decisions.some(d => d.key === 'REPORTING_TO' && d.type === 'person') && pA.decisions.some(d => d.key === 'BRANCH_ROLE') && pA.recipient === 'bm.test.personal@example.com');
 const pA2 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST decision', decisions: [{ key: 'REPORTING_TO', value: 'Test Zonal Manager, Zonal Manager – South', email: 'zm.test@cruxindia.co.in' }, { key: 'BRANCH_ROLE', value: 'Additional branch head (test)' }, { key: 'GENDER', value: 'M' }, { key: 'PARTICULARS', value: { dob: '1985-01-20', aadhaar_last4: '9876', uan: '100200300400', mobile: '9000022222', curr_address: '12 Test Layout, Bengaluru 560001', perm_address: '12 Test Layout, Bengaluru 560001' } }], pf_applicable: 'YES', tds_deduct: 'NO', approve_salary: true });
-// 17-Dec: every e-mail goes FROM hr@ – never from the app account. No relay and no verified "Send mail as" → nothing is sent.
-const relayUrl = X.settings_().MAIL_RELAY_URL; set('MAIL_RELAY_URL', ''); S.aliases = [];
+// 17-Dec: every e-mail goes FROM hr@ and sits in hr@'s Sent folder – i.e. through the HR relay. No relay → nothing is sent.
+const relayUrl = X.settings_().MAIL_RELAY_URL, relayProp = S.props.MAIL_RELAY_URL; set('MAIL_RELAY_URL', ''); delete S.props.MAIL_RELAY_URL;
 const pA3 = call(hr, 'gov.preflight', { id: A.onb_id }), m0 = (S.mails || []).length, blockedRelay = err(hr, 'gov.send', { id: A.onb_id });
 const noneSent = (S.mails || []).length === m0 && !rows('Doc_Packages').some(x => x.onb_id === A.onb_id && x.email_status === 'SENT');
-delete S.aliases;   // hr@ is now a verified "Send mail as" address of the app account
+S.props.MAIL_RELAY_URL = relayProp;   // relay connected (runs as hr@)
 const am0 = (S.appMails || []).length; call(hr, 'gov.send', { id: A.onb_id });
 const am = (S.appMails || [])[am0], pkA = rows('Doc_Packages').filter(x => x.onb_id === A.onb_id && x.audience === 'EMPLOYEE').pop();
-ok('G9b. Without an HR route the kit is NOT sent (the dialog says why, nothing goes from operations.alert); once hr@ is a verified "Send mail as" address it goes FROM hr@ with the 4 PDFs and the record shows it',
-  pA2.audit.score === pA2.audit.max && pA3.status === 'BLOCKED' && !pA3.from_ok && /Send mail as/.test(pA3.from_note) && /must go from hr@cruxindia\.co\.in/.test(blockedRelay) && noneSent &&
-  !!am && am.to === 'bm.test.personal@example.com' && am.opts.from === 'hr@cruxindia.co.in' && am.opts.attachments.length === 4 && !am.opts.attachments.some(a => /Confidentiality/.test(a.getName ? a.getName() : a.name)) && /^hr@cruxindia\.co\.in \(Send mail as/.test(pkA.email_from));
+ok('G9b. Without the HR relay the kit is NOT sent (the dialog says why; nothing goes from operations.alert, not even as a "Send mail as"); with the relay it goes FROM hr@, the copy in hr@ Sent, 4 PDFs, default CC + reporting authority',
+  pA2.audit.score === pA2.audit.max && pA3.status === 'BLOCKED' && !pA3.from_ok && /relay/.test(pA3.from_note) && /must go from hr@cruxindia\.co\.in/.test(blockedRelay) && noneSent &&
+  !!am && am.to === 'bm.test.personal@example.com' && am.opts.from === 'hr@cruxindia.co.in' && am.opts.sentFolder === 'hr@cruxindia.co.in' && am.opts.attachments.length === 4 &&
+  /zm\.test@cruxindia\.co\.in/.test(am.opts.cc || '') && !/hr@cruxindia/.test(am.opts.cc || '') && /^hr@cruxindia\.co\.in \(HR mailbox relay\)/.test(pkA.email_from));
 set('MAIL_RELAY_URL', relayUrl);
 const app = (S.mails || []).filter(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in');
 ok('G9e. Across this whole run not one e-mail was sent from the app account operations.alert@', app.length === 0);
@@ -278,13 +279,14 @@ const right = call(hr, 'staff.case', { staff_id: vk.staff_id, kind: 'EXIT', subt
 ok('P9c. After the fix, starting the exit on Vicky opens it on Vicky (no "already open" block from the voided case) and the letter carries his name',
   right.staff.name === 'Test Vicky' && right.cases[0].status === 'OPEN' && /Test Vicky/.test(X.staffLetterMarkup_('RESIGN_ACCEPT', rows('Staff').find(x => x.staff_id === vk.staff_id), rows('Staff_Cases').find(c => c.case_id === right.cases[0].case_id), 'R')) &&
   X.staffKey_('Mumbai', 'Mum-1066', 'Vicky Salvi') !== X.staffKey_('Mumbai', 'Mum-1066', 'Akanksha Mishra'));
-// Exit letters go together in ONE e-mail, wording by type (sent here through the verified "Send mail as" hr@)
-set('MAIL_RELAY_URL', '');
+// Exit letters go together in ONE e-mail, wording by type (sent by the hr@ relay)
+set('DOC_CC', 'md.test@cruxindia.co.in, hrhead.test@cruxindia.co.in, hr@cruxindia.co.in'); set('BRANCH_CC', 'Pune: zm.pune.test@cruxindia.co.in; Mumbai: zm.mumbai.test@cruxindia.co.in');
 const vkId = rows('Staff').find(x => x.name === 'Test Vicky').staff_id, vcase = call(hr, 'staff.get', { id: vkId }).cases.find(c => c.status === 'OPEN');
 const mb0 = (S.appMails || []).length, ms = call(hr, 'staff.send', { case_id: vcase.case_id, types: ['RESIGN_ACCEPT', 'EXIT_UNDERTAKING'], email: true, to: 'vicky.test@example.com' }), m1 = S.appMails.slice(mb0);
-ok('P10. Ticking two exit letters sends ONE e-mail with both PDFs; the body lists both, gives the last working day, asks to sign the undertaking and states F&F; acceptance ticks itself',
+ok('P10. Ticking two exit letters sends ONE e-mail with both PDFs, copied to the default CC list + the branch manager (never hr@ itself); the body lists both, gives the last working day, asks to sign the undertaking and states F&F; acceptance ticks itself',
   m1.length === 1 && m1[0].opts.attachments.length === 2 && /1\. Resignation acceptance letter/.test(m1[0].body) && /2\. Exit undertaking/.test(m1[0].body) && /last working day is 11 December 2026/.test(m1[0].body) &&
-  /sign and return the exit undertaking/.test(m1[0].body) && /two working days/.test(m1[0].body) && /^Resignation – /.test(m1[0].subject) && ms.cases.find(c => c.case_id === vcase.case_id).checklist.find(x => x.key === 'ACCEPTANCE').done);
+  /sign and return the exit undertaking/.test(m1[0].body) && /two working days/.test(m1[0].body) && /^Resignation – /.test(m1[0].subject) &&
+  m1[0].opts.cc === 'md.test@cruxindia.co.in,hrhead.test@cruxindia.co.in,zm.mumbai.test@cruxindia.co.in' && ms.cases.find(c => c.case_id === vcase.case_id).checklist.find(x => x.key === 'ACCEPTANCE').done);
 // Welcome announcement: separate e-mail, To = HR + official e-mail, everyone else in BCC
 const wl = '"A" <a.one@cruxindia.co.in>; "B" <b.two@cruxindia.co.in>; "A again" <A.one@cruxindia.co.in>; "Self" <hr@cruxindia.co.in>; "Gm" <x.y@gmail.com>';
 const rcp = call(hr, 'banner.recipients', { id: B.onb_id }), b0 = (S.appMails || []).length;
@@ -303,7 +305,7 @@ ok('P12a. A Tamil Nadu joiner gets a "leave meets the Tamil Nadu minimum" questi
 const fTN = call(hr, 'gov.finalise', { id: A.onb_id, decisions: [{ key: 'STATE_LEAVE', value: 'CONFIRMED' }] });
 ok('P12b. Answering it clears the leave item; a single-designation hire never shows "assignment not validated"; every remaining failing check has a question or a fix button',
   !/Shops & Establishments minimum/.test((fTN.audit.checks.find(c => c.key === 'TERMS') || {}).note || '') && !fTN.audit.checks.some(c => /assignment not validated/.test(c.note || '')) && covOk(A.onb_id) && covOk(B.onb_id));
-ok('P13. Exit letters and the welcome announcement went FROM hr@; in the whole run no e-mail left from the app account', m1[0].opts.from === 'hr@cruxindia.co.in' && wm[0].opts.from === 'hr@cruxindia.co.in' && !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
+ok('P13. Exit letters and the welcome announcement went FROM hr@; in the whole run EVERY e-mail went through the hr@ relay (so it is in hr@ Sent) and none from the app account', m1[0].opts.from === 'hr@cruxindia.co.in' && wm[0].opts.from === 'hr@cruxindia.co.in' && (S.mails || []).every(m => (m.opts || {}).from === 'hr@cruxindia.co.in' && m.relay) && !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
 if (process.env.DUMP_STAFF) { ['TERMINATION', 'EXIT_UNDERTAKING'].forEach(t => call(hr, 'staff.doc', { case_id: tm.cases[0].case_id, type: t })); require('fs').mkdirSync('/tmp/staffdocs', { recursive: true }); rows('Staff_Cases').forEach(c => JSON.parse(c.docs || '[]').forEach(d => require('fs').writeFileSync('/tmp/staffdocs/' + d.type + '.docx', Buffer.from(S.drive[d.docx].bytes)))); }
 if (process.env.DUMP_KIT) { fresh(); require('fs').mkdirSync('/tmp/kit', { recursive: true }); rows('HR_Documents').filter(d => ['APPOINTMENT_PACK', 'SOP', 'CNDA', 'ASSET_FORM'].indexOf(d.doc_type) >= 0 && d.docx_file_id && !d.superseded_by).forEach(d => { const f = S.drive[d.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/kit/' + f.name, Buffer.from(f.bytes)); }); }
 if (process.env.DUMP_DOCX) { fresh(); ['A','B'].forEach(k => require('fs').writeFileSync('/tmp/jd/emp_' + k + '.html', X.jdPosterHtml_(X.jdPosterForOnb_(X.onbRow_((k === 'A' ? A : B).onb_id)), 'EMPLOYEE'))); const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }

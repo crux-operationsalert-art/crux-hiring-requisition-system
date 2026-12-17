@@ -378,7 +378,8 @@ function govPreflight_(ctx, onbId) {
   withLock_(() => govRelinkCharters_(ctx, onbId));
   const o = onbRow_(onbId), pk = govLatestPkg_(onbId, 'EMPLOYEE'), rd = govReadiness_(o), route = hrRoute_(), pol = govCompanyPolicy_();
   const doc = pk ? J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(Boolean)[0] : null;
-  const cc = emails_(setting_('ONB_ISSUE_CC') || '').filter(x => x !== hrAddr_()).concat(bool_(setting_('ONB_ISSUE_CC_REPORTING', 'TRUE')) && o.reporting_to_email ? [o.reporting_to_email] : []);
+  const rq = o.req_id ? findById_('Requests', o.req_id) : null;
+  const cc = docCc_(rd.recipient, [setting_('ONB_ISSUE_CC'), bool_(setting_('ONB_ISSUE_CC_REPORTING', 'TRUE')) ? o.reporting_to_email : '', rq && rq.requester_email, rq && rq.dept_head_email, rq && rq.recruiter_email].filter(Boolean).join(','));
   const appSender = Session.getEffectiveUser().getEmail();
   const missing = [].concat(rd.send_blockers, !route.ok ? [route.note] : [], !pk ? ['Generate the joining kit first'] : [], pk && pk.status !== 'FINAL' ? ['The joining kit is a draft (checklist ' + rd.audit.score + '/' + rd.audit.max + ')'] : []);
   return { employee: o.subject_name, recipient: rd.recipient, cc: cc.filter((v, i, a) => v && a.indexOf(v) === i), sender: route.ok ? route.from : '', sent_via: route.via, from_ok: route.ok, from_note: route.note || '',

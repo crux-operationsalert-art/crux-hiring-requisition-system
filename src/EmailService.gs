@@ -222,22 +222,34 @@ function tailRows_(name, n) {
  * ONE sender for every e-mail of the app: always FROM the HR mailbox (hr@cruxindia.co.in), never from the account that
  * runs the app. Two ways, tried in order:
  *   1. the HR mail relay (installer/mail-relay.gs, runs as hr@) when MAIL_RELAY_URL is set;
- *   2. GmailApp with from: hr@… when hr@ is a verified Gmail "Send mail as" address of the app account.
+ *   2. only if Admin sets MAIL_ALLOW_ALIAS = TRUE: GmailApp with from: hr@… (verified "Send mail as"; the copy then sits in the app account's Sent folder).
  * If neither is available the mail is NOT sent (status HELD – it goes out by itself once a route exists).
  * Only an Admin setting MAIL_FROM_HR_ONLY = FALSE allows the old fallback to the app account.
  * ------------------------------------------------------------------------------------------------------------------ */
 var HR_HELD_ = 'HELD';
 function hrAddr_() { return (emails_(setting_('EMAIL_FROM_ALIAS'))[0] || emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in').toLowerCase(); }
 function relayUrl_() { return setting_('MAIL_RELAY_URL') || props_().getProperty('MAIL_RELAY_URL') || ''; }
-function hrAliasOk_() { try { const a = hrAddr_(); return GmailApp.getAliases().map(x => String(x).toLowerCase()).indexOf(a) >= 0; } catch (e) { return false; } }
+function hrAliasOk_() { if (String(setting_('MAIL_ALLOW_ALIAS')).toUpperCase() !== 'TRUE') return false; try { const a = hrAddr_(); return GmailApp.getAliases().map(x => String(x).toLowerCase()).indexOf(a) >= 0; } catch (e) { return false; } }
 /** How mail would go out now: { ok, via, from, note }. */
+/** Default CC on every document e-mail (Settings → DOC_CC), plus the people in the hierarchy passed in. Never the recipient or hr@ itself. */
+function docCc_(to, extra) {
+  const not = [].concat(to || []).map(x => String(x).toLowerCase()).concat([hrAddr_()]);
+  const base = emails_(setting_('DOC_CC') || props_().getProperty('DOC_CC') || '');
+  return uniq_(base.concat(emails_([].concat(extra || []).filter(Boolean).join(',')))).filter(x => isEmail_(x) && not.indexOf(x) < 0);
+}
+/** Branch → manager(s) for CC on staff letters (Settings → BRANCH_CC, e.g. "Pune: a@x; Chennai: b@x, c@x"). */
+function branchCc_(branch) {
+  const b = String(branch || '').toLowerCase().replace(/[^a-z]/g, ''); if (!b) return [];
+  return String(setting_('BRANCH_CC') || props_().getProperty('BRANCH_CC') || '').split(/;|\n/).map(x => x.split(':')).filter(x => x.length > 1 && String(x[0]).toLowerCase().replace(/[^a-z]/g, '') === b)
+    .reduce((a, x) => a.concat(emails_(x.slice(1).join(':'))), []);
+}
 function hrRoute_() {
   const hr = hrAddr_(), me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase();
   if (me === hr) return { ok: true, via: 'app account is the HR mailbox', from: hr };
   if (relayUrl_()) return { ok: true, via: 'HR mailbox relay', from: hr };
   if (hrAliasOk_()) return { ok: true, via: 'verified "Send mail as" ' + hr, from: hr };
   if (String(setting_('MAIL_FROM_HR_ONLY')).toUpperCase() === 'FALSE') return { ok: true, via: 'app account (fallback allowed by Admin)', from: me, fallback: true };
-  return { ok: false, via: 'none', from: '', note: 'E-mail must go from ' + hr + ', but the app account ' + me + ' cannot send as it yet. Add ' + hr + ' as a verified "Send mail as" address in the Gmail settings of ' + me + ' (or install the HR mail relay). Nothing is sent from ' + me + '.' };
+  return { ok: false, via: 'none', from: '', note: 'E-mail must go from ' + hr + ' (and sit in its Sent folder), but the HR mail relay is not connected yet. Install the relay under ' + hr + ' and put its URL in Settings → MAIL_RELAY_URL. Nothing is sent from ' + me + '.' };
 }
 /**
  * Send one e-mail from the HR mailbox. o: { cc, bcc, html, name, replyTo, attachments: [Blob], inline: { cid: Blob } }.
@@ -253,7 +265,7 @@ function hrSend_(to, subject, plain, o) {
     try {
       const b64 = b => ({ name: b.getName(), mime: b.getContentType() || 'application/pdf', b64: Utilities.base64Encode(b.getBytes()) });
       const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', muteHttpExceptions: true, followRedirects: true,
-        payload: JSON.stringify({ token: ScriptApp.getOAuthToken(), secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: toS, cc: ccS, bcc: bccS, subject: subject, html: o.html || '', plain: plain, name: name,
+        payload: JSON.stringify({ token: ScriptApp.getOAuthToken(), secret: props_().getProperty('MAIL_RELAY_SECRET') || '', to: toS, cc: ccS, bcc: bccS, subject: subject, html: o.html || '', plain: plain, name: name, replyTo: o.replyTo || hr,
           attachments: (o.attachments || []).map(b64), inline: Object.keys(o.inline || {}).map(k => Object.assign({ cid: k }, b64(o.inline[k]))) }) });
       const r = J_(res.getContentText(), {});
       if (res.getResponseCode() === 200 && r.ok) return { via: 'HR mailbox relay', from: hr, id: r.id || 'relay', thread: '' };
@@ -265,7 +277,8 @@ function hrSend_(to, subject, plain, o) {
   if (o.attachments && o.attachments.length) opts.attachments = o.attachments; if (o.inline) opts.inlineImages = o.inline;
   if (me === hr || hrAliasOk_()) { if (me !== hr) opts.from = hr; const m = GmailApp.createDraft(toS, subject, plain, opts).send(); return { via: me === hr ? 'HR mailbox' : 'Send mail as ' + hr, from: hr, id: m.getId(), thread: m.getThread().getId() }; }
   if (String(setting_('MAIL_FROM_HR_ONLY')).toUpperCase() === 'FALSE') { const m = GmailApp.createDraft(toS, subject, plain, opts).send(); return { via: 'app account (fallback)', from: me, id: m.getId(), thread: m.getThread().getId() }; }
-  const err = new Error('Not sent – ' + hrRoute_().note + (relayErr ? ' (HR relay: ' + relayErr + ')' : ''));
+  if (relayErr) throw new Error('HR relay could not send (will retry): ' + relayErr);
+  const err = new Error('Not sent – ' + hrRoute_().note);
   err.held = true; throw err;
 }
 /** Kept for older callers: the relay with no attachments. */

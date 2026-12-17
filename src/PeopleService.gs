@@ -107,7 +107,7 @@ function staffGet_(ctx, id) {
   staffHr_(ctx);
   const s = findById_('Staff', id); if (!s) throw new Error('Staff record not found.');
   const cases = readAll_('Staff_Cases').filter(c => c.staff_id === id).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).map(caseView_);
-  return { staff: staffView_(s, true), cases: cases, exit_types: EXIT_TYPES_, purposes: BONAFIDE_PURPOSES_ };
+  return { staff: staffView_(s, true), cases: cases, exit_types: EXIT_TYPES_, purposes: BONAFIDE_PURPOSES_, cc: docCc_(s.email, branchCc_(s.branch)), from: hrAddr_(), route: hrRoute_() };
 }
 function staffSave_(ctx, id, p) {
   staffHr_(ctx);
@@ -328,14 +328,15 @@ function caseSend_(ctx, a) {
     const hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', c = findById_('Staff_Cases', a.case_id);
     const subj = (c.kind === 'EXIT' ? { RESIGN_NOTICE: 'Resignation', RESIGN_SHORT: 'Resignation', ABSCONDED: 'Unauthorised absence', TERMINATED: 'Employment' }[c.subtype] + ' – ' : '') + recs.map(r => r.label).join(', ') + ' – ' + s.name;
     const body = caseMailBody_(c, s, recs) + '\n\n' + signaturePlain_(signer_());
-    hrSend_(to, subj.slice(0, 240), body, { html: esc_(body).replace(/\n/g, '<br>'), replyTo: hrm, attachments: recs.map(r => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf')) });
+    const cc = docCc_(to, branchCc_(s.branch).concat(emails_(str_(a.cc, 1000))));
+    hrSend_(to, subj.slice(0, 240), body, { html: esc_(body).replace(/\n/g, '<br>'), cc: cc, replyTo: hrm, attachments: recs.map(r => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf')) });
     emailed = to;
   }
   return withLock_(() => {
     const c = findById_('Staff_Cases', a.case_id), docs = J_(c.docs, []), h = J_(c.history, []), patch = {};
     if (emailed) {
       recs.forEach(r => { const x = docs.find(z => z.ref === r.ref); if (x) Object.assign(x, { emailed_to: emailed, emailed_at: now_() }); });
-      h.push({ at: now_(), by: ctx.email, action: 'DOC_EMAILED', note: recs.map(r => r.label + ' ' + r.ref).join(', ') + ' → ' + emailed + ' (one e-mail)' });
+      h.push({ at: now_(), by: ctx.email, action: 'DOC_EMAILED', note: recs.map(r => r.label + ' ' + r.ref).join(', ') + ' → ' + emailed + ' (one e-mail, from ' + hrAddr_() + ')' });
       const cl = J_(c.checklist, []); let ticked = false;
       recs.forEach(r => { const auto = { RESIGN_ACCEPT: 'ACCEPTANCE', ABSENCE_NOTICE: 'NOTICE1', ABANDON_LETTER: 'NOTICE2', TERMINATION: 'TERM_LETTER', RELIEVING: 'RELIEVING' }[r.type], it = auto && cl.find(x => x.key === auto);
         if (it && !it.done && (r.type !== 'RELIEVING' || recs.some(z => z.type === 'EXPERIENCE') || !caseDocTypes_(c).includes('EXPERIENCE'))) { Object.assign(it, { done: true, note: r.label + ' ' + r.ref + ' e-mailed to ' + emailed, by: ctx.email, at: now_() }); ticked = true; } });
