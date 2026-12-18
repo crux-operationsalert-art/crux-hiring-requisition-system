@@ -146,7 +146,7 @@ function wSign_(parties, sigs, ack) {
   parties.forEach(p => {
     const s = sigs[p] || {};
     if (s.lines) { x += '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + (ack ? wPara_('I have read, understood and agree to the above.', { after: 120, run: { i: true } }) : '') +
-      wPara_(s.head || '', { after: 0, run: { b: true } }) + (s.image && sigs._img ? wPara_('', { raw: sigImageXml_(), after: 0 }) : wPara_('', { after: 560 })) + wPara_('', { raw: '<w:r><w:t xml:space="preserve">______________________________</w:t></w:r>', after: 40 }) +
+      wPara_(s.head || '', { after: 0, run: { b: true } }) + (s.image && sigs._img ? wPara_('', { raw: sigImageXml_(sigs._img), after: 0 }) : wPara_('', { after: 560 })) + wPara_('', { raw: '<w:r><w:t xml:space="preserve">______________________________</w:t></w:r>', after: 40 }) +
       s.lines.map((l, i) => wPara_(l, { after: 20, run: { b: !i } })).join('') + '</w:tc>'; return; }
     x += '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' + (ack ? wPara_('I have read, understood and agree to the above.', { after: 120, run: { i: true } }) : '') +
       wPara_('', { after: 600 }) + wPara_('', { raw: '<w:r><w:t xml:space="preserve">______________________________</w:t></w:r>', after: 40 }) +
@@ -155,16 +155,25 @@ function wSign_(parties, sigs, ack) {
   });
   return x + '</w:tr></w:tbl>';
 }
-/** Signature-and-Company-stamp image (one image, about 5 cm wide, spec §8.4B). */
-function sigImageXml_() {
-  const cx = 1800000, cy = 900000;
-  return '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="2" name="Signature"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
-    '<pic:pic><pic:nvPicPr><pic:cNvPr id="2" name="sig.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdSig"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
-    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
+/** Signature and Company stamp images, side by side (signature about 4.2 cm wide, stamp about 3 cm). */
+function sigImageXml_(img) {
+  img = img || {};
+  const pic = (rid, nm, id, wh, cmW) => { if (!wh) return ''; const cx = Math.round(cmW * 360000), cy = Math.round(cx * wh[1] / Math.max(1, wh[0]));
+    return '<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="114300"><wp:extent cx="' + cx + '" cy="' + cy + '"/><wp:docPr id="' + id + '" name="' + nm + '"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      '<pic:pic><pic:nvPicPr><pic:cNvPr id="' + id + '" name="' + nm + '.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+      '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>'; };
+  return pic('rIdSig', 'Signature', 2, img.sigWH, img.legacy ? 5 : 4.2) + pic('rIdStamp', 'Stamp', 3, img.stampWH, 3);
 }
-function sigImageBytes_() {
-  const id = setting_('DOC_SIGNATURE_STAMP_FILE_ID'); if (!id) return null;
-  try { return DriveApp.getFileById(id).getBlob().getBytes(); } catch (e) { console.error('signature image', e && e.message); return null; }
+/** PNG width and height from its header (null if not a PNG). */
+function pngWH_(b) { if (!b || b.length < 24 || (b[1] & 255) !== 0x50 || (b[2] & 255) !== 0x4E) return null; const u = i => ((b[i] & 255) << 24 | (b[i + 1] & 255) << 16 | (b[i + 2] & 255) << 8 | (b[i + 3] & 255)) >>> 0; return [u(16), u(20)]; }
+function driveBytes_(id) { if (!id) return null; try { return DriveApp.getFileById(id).getBlob().getBytes(); } catch (e) { console.error('signature image ' + id, e && e.message); return null; } }
+/** Images for the Company signature block: the signatory's signature (signFileId, else none) and the Company stamp (Settings DOC_STAMP_FILE_ID).
+ *  The old single "signature + stamp" image (DOC_SIGNATURE_STAMP_FILE_ID) is used only when neither new image is set. */
+function sigImageBytes_(signFileId) {
+  const stamp = driveBytes_(setting_('DOC_STAMP_FILE_ID')), sig = driveBytes_(signFileId);
+  if (!sig && !stamp) { const old = driveBytes_(setting_('DOC_SIGNATURE_STAMP_FILE_ID')); return old && pngWH_(old) ? { sig: old, sigWH: pngWH_(old), legacy: true } : null; }
+  const o = {}; if (sig && pngWH_(sig)) { o.sig = sig; o.sigWH = pngWH_(sig); } if (stamp && pngWH_(stamp)) { o.stamp = stamp; o.stampWH = pngWH_(stamp); }
+  return o.sig || o.stamp ? o : null;
 }
 function markupToDocxXml_(markup, sigs) {
   let x = '', pb = false;
@@ -219,8 +228,8 @@ function markupToDocx_(markup, name, opts) {
     '<w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="4" w:color="' + B.line + '"/></w:pBdr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>' + sm([lh.legal, lh.address].filter(Boolean).join(' · ')) + '</w:p>' +
     '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="0"/></w:pPr>' + sm([lh.phone && 'Tel ' + lh.phone, lh.email, lh.website, lh.cin && 'CIN ' + lh.cin].filter(Boolean).join(' · ')) + '</w:p>' +
     '<w:p><w:pPr><w:jc w:val="right"/><w:spacing w:after="0"/></w:pPr>' + sm('Page ') + fld('PAGE') + sm(' of ') + fld('NUMPAGES') + '</w:p></w:ftr>';
-  const sigBytes = opts.sigImage ? sigImageBytes_() : null;
-  const body = markupToDocxXml_(markup, Object.assign({}, opts.sigs || {}, { _img: !!sigBytes }));
+  const sigBytes = opts.sigImage ? sigImageBytes_(opts.signFileId) : null;
+  const body = markupToDocxXml_(markup, Object.assign({}, opts.sigs || {}, { _img: sigBytes }));
   const document = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + NS + '><w:body>' + body +
     '<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:footerReference w:type="default" r:id="rIdF"/><w:pgSz w:w="11906" w:h="16838"/>' +
     '<w:pgMar w:top="1700" w:right="1134" w:bottom="1700" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>';
@@ -250,7 +259,7 @@ function markupToDocx_(markup, name, opts) {
     '<Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>' +
     '<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' +
     '<Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' +
-    (sigBytes ? '<Relationship Id="rIdSig" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/sig.png"/>' : '') + '</Relationships>';
+    (sigBytes && sigBytes.sig ? '<Relationship Id="rIdSig" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/sig.png"/>' : '') + (sigBytes && sigBytes.stamp ? '<Relationship Id="rIdStamp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/stamp.png"/>' : '') + '</Relationships>';
   const hdrRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     (logo ? '<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.png"/>' : '') + '</Relationships>';
   const core = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
@@ -259,7 +268,8 @@ function markupToDocx_(markup, name, opts) {
   const parts = [b('[Content_Types].xml', ct), b('_rels/.rels', rels), b('docProps/core.xml', core), b('word/document.xml', document), b('word/styles.xml', styles),
     b('word/numbering.xml', numbering), b('word/header1.xml', header), b('word/footer1.xml', footer), b('word/_rels/document.xml.rels', docRels), b('word/_rels/header1.xml.rels', hdrRels)];
   if (logo) parts.push(Utilities.newBlob(logo, 'image/png', 'word/media/logo.png'));
-  if (sigBytes) parts.push(Utilities.newBlob(sigBytes, 'image/png', 'word/media/sig.png'));
+  if (sigBytes && sigBytes.sig) parts.push(Utilities.newBlob(sigBytes.sig, 'image/png', 'word/media/sig.png'));
+  if (sigBytes && sigBytes.stamp) parts.push(Utilities.newBlob(sigBytes.stamp, 'image/png', 'word/media/stamp.png'));
   return Utilities.zip(parts, name + '.docx').setContentType('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 }
 

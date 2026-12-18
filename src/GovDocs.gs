@@ -67,13 +67,14 @@ function govPartMissing_(o) {
 }
 function stripHon_(n) { return String(n || '').replace(/^(mr|ms|mrs|dr|shri|smt)\.?\s+/i, '').trim(); }
 function govReportingPerson_(o) { const t = str_(o.reporting_to); if (!t) return null; const i = t.indexOf(','); return { name: stripHon_(i > 0 ? t.slice(0, i) : t), designation: i > 0 ? t.slice(i + 1).trim() : '', email: o.reporting_to_email || '', source: 'REPORTING' }; }
-function govHrSignatory_() { const lh = letterhead_(); return lh.signName ? { name: stripHon_(lh.signName), designation: lh.signDesig || '', source: 'HR' } : null; }
+function govHrSignatory_() { const lh = letterhead_(); return lh.signName ? { id: 'HR', name: stripHon_(lh.signName), designation: lh.signDesig || '', file_id: setting_('DOC_SIGN_FILE_ID') || '', source: 'HR' } : null; }
 /** Who signs for the Company: the choice recorded for this employee, else the reporting authority, else the HR authorised signatory. */
 /** Spec §2: the Company signs through its authorised signatory (Settings). A choice recorded for the employee (with a designation) wins; the reporting authority is the last fallback. */
-function govSignatory_(o) { const s = J_(o.signatory, {}); if (s && s.name && s.designation) return s; const h = govHrSignatory_(); if (h && h.designation) return h; const r = govReportingPerson_(o); return r && r.designation ? r : { name: '', designation: '' }; }
+function govSignatory_(o) { const s = J_(o.signatory, {}); if (s && s.source === 'HR') { const h0 = govHrSignatory_(); if (h0) return h0; } if (s && s.id && s.id !== 'HR') { const l = sigById_(s.id); if (l) return l; } if (s && s.name && s.designation) return s; const h = govHrSignatory_(); if (h && h.designation) return h; const r = govReportingPerson_(o); return r && r.designation ? r : { name: '', designation: '' }; }
 function govSignatoryChoice_(o, v) {
   if (v === 'REPORTING') { const r = govReportingPerson_(o); if (!r || !r.designation) throw new Error('Record the reporting authority as "Name, Designation" first.'); return r; }
   if (v === 'HR') { const r = govHrSignatory_(); if (!r) throw new Error('No HR authorised signatory in Settings.'); return r; }
+  if (typeof v === 'string' && /^SIG-/.test(v)) { const l = sigById_(v); if (!l) throw new Error('That saved signatory is no longer in the list.'); return l; }
   if (v && typeof v === 'object' && str_(v.name) && str_(v.designation)) return { name: stripHon_(str_(v.name, 120)), designation: str_(v.designation, 120), source: 'OTHER' };
   throw new Error('Choose who signs for the Company.');
 }

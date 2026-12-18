@@ -133,3 +133,16 @@ This repository is public. This file holds no employee names, salaries or person
 | W9 | New joiners never reached People | Added to the staff register when the kit is sent; marked working on completion |
 
 **Data observations for HR (not changed by the system).** Onboarding ONB-C1F7F6AC is named "Patiksha Chougule" (personal e-mail suggests "Pratiksha"). Resham Khan's personal e-mail is "…@gmal.com" (likely gmail.com) – the kit already went there on 12-Dec.
+
+## v5.5 – Signatures, tense-aware exit mail, corrected e-mail (18-Dec-2026)
+
+| Requirement (HR, 18-Dec) | Work | Verification |
+|---|---|---|
+| E-mails/letters follow tense (LWD past → "was") | caseState_ (past = LWD < today); RESIGN_ACCEPT, RELIEVING, mail body worded by tense | v3 P10, P15, P17 |
+| Wording follows checklist ticks (handover, assets, undertaking, F&F) | Thanks for done items, asks only for pending ones | v3 P15, P17 |
+| No acceptance letter after LWD | caseSuggest_ drops RESIGN_ACCEPT when past; UI marks it "not needed"; ACCEPTANCE step auto-ticked when relieving is sent after LWD | v3 P14, P17 |
+| HR (Shantanu Suravase) signs every document by default, with signature + Company stamp | Data fix r; DOC_SIGN_FILE_ID + DOC_STAMP_FILE_ID (Drive, not repo); DocRender embeds both images; joining kit: all documents except internal file | v3 P18; visual check of rendered PDF |
+| Tick someone else → upload signature, saved for future | Signatures.gs (DOC_SIGNATORIES library, images in Drive "Signatures"); page removes background before upload; picker on exit letters and in the joining-kit decision | v3 P16, P19 |
+| Tell Vicky to ignore the earlier e-mail | "Send corrected e-mail": fresh signed letters; subject "Revised – please ignore…"; body cites dates/refs; earlier letters marked replaced | v3 P17 |
+| Remove jurisdiction paragraph from letters | Removed from all staff letters; kept in the appointment letter clause 20, CNDA and exit undertaking (agreements) | v3 P6, P15 |
+| (found) "from ." when DOJ missing | Relieving omits period; experience certificate needs DOJ (editable in Details) | v3 P16b |

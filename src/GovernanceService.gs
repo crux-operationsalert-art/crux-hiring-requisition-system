@@ -208,8 +208,9 @@ function govReadiness_(o) {
     primary: prim ? prim.title : 'Designation', extras: asgs.filter(a => a.asg_type !== 'PRIMARY').map(a => a.title), value: prim && split.pct[prim.asg_id] || 70 } : null;
   if (splitD && !split.ok) decisions.push(splitD);
   const review = [salOpt && decisions.indexOf(salOpt) < 0 ? salOpt : null,
-    { key: 'SIGNATORY', type: 'signatory', text: 'Signs the letter for the Company.', value: sg.source || '', current: sg.name ? sg.name + ', ' + sg.designation : '',
-      options: [rp && rp.designation ? { value: 'REPORTING', label: rp.name + ', ' + rp.designation, note: 'Reporting authority' } : null, hs && (!rp || hs.name !== rp.name) ? { value: 'HR', label: hs.name + ', ' + hs.designation, note: 'HR authorised signatory' } : null].filter(Boolean) },
+    { key: 'SIGNATORY', type: 'signatory', text: 'Signs the letter for the Company. The signature and the Company stamp are printed on the documents.', value: /^SIG-/.test(sg.id || '') ? sg.id : sg.source || '', current: sg.name ? sg.name + ', ' + sg.designation : '',
+      options: [rp && rp.designation ? { value: 'REPORTING', label: rp.name + ', ' + rp.designation, note: 'Reporting authority' } : null, hs && (!rp || hs.name !== rp.name) ? { value: 'HR', label: hs.name + ', ' + hs.designation, note: 'HR authorised signatory' + (hs.file_id ? ' – signature on file' : '') } : null]
+        .concat(sigLib_().map(x => ({ value: x.id, label: x.name + ', ' + x.designation, note: 'Saved signatory' + (x.file_id ? ' – signature on file' : '') }))).filter(Boolean) },
     pm.length ? null : partD, splitD && split.ok ? splitD : null].filter(Boolean);
   if (sal && sal.status !== 'APPROVED') decisions.push({ key: 'SAL_APPROVE', type: 'sal_approve', text: 'Approve the salary structure (Payroll/HR).', sal_id: sal.sal_id });
   // Every failing check must be answerable here: questions for what HR decides, buttons for what is fixed elsewhere.
@@ -298,8 +299,8 @@ function govBuild_(ctx, onbId, audience) {
       const ver = vers[key], title = titleOf(key), fname = kitFileName_(o, key, ver, final, k);
       const markup = key === 'INTERNAL_FILE' ? govInternalMarkup_(o, audit) : key === 'APPOINTMENT_PACK' ? govAppointmentMarkup_(o, final, ver, vers) : key === 'SOP' ? govSopMarkup_(o, final, ver, vers)
         : key === 'CNDA' ? govCndaMarkup_(o, final, ver, vers) : govAssetFormMarkup_(o, final, ver, vers);
-      const initials = key === 'CNDA' ? 'BOTH' : key === 'ASSET_FORM' || key === 'INTERNAL_FILE' ? '' : 'EMPLOYEE', image = key === 'APPOINTMENT_PACK' || key === 'SOP';
-      const ro = { title: title + ' – ' + o.subject_name, sigs: sigs, watermark: final ? '' : 'DRAFT', initials: initials, sigImage: image && final };
+      const initials = key === 'CNDA' ? 'BOTH' : key === 'ASSET_FORM' || key === 'INTERNAL_FILE' ? '' : 'EMPLOYEE', image = key !== 'INTERNAL_FILE';
+      const ro = { title: title + ' – ' + o.subject_name, sigs: sigs, watermark: final ? '' : 'DRAFT', initials: initials, sigImage: image && final, signFileId: govSignatory_(o).file_id || '' };
       return { key: key, ver: ver, title: title, fname: fname, html: markupToHtml_(markup, ro), docx: markupToDocx_(markup, fname, ro) };
     });
     const pdfs = docxToPdfBatch_(built.map(b => ({ docx: b.docx, name: b.fname, html: b.html })));   // parallel conversion

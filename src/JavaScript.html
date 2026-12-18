@@ -92,6 +92,33 @@ function fileToPayload(f) {
   return new Promise((res, rej) => { if (!f) return rej(new Error('Choose a file.')); if (f.size > 10 * 1024 * 1024) return rej(new Error('File exceeds 10 MB.'));
     const r = new FileReader(); r.onload = () => res({ name: f.name, mimeType: f.type, base64: String(r.result).split(',')[1] }); r.onerror = () => rej(new Error('Could not read file.')); r.readAsDataURL(f); });
 }
+/** A photo or scan of a signature → a PNG with a clear background, cropped to the ink (done here, before upload). */
+function signatureToPng(f) {
+  return new Promise((res, rej) => { if (!f) return rej(new Error('Choose the signature image.')); if (!/^image\//.test(f.type)) return rej(new Error('The signature must be an image (photo or scan).'));
+    const url = URL.createObjectURL(f), im = new Image();
+    im.onerror = () => rej(new Error('Could not read the image.'));
+    im.onload = () => { const sc = Math.min(1, 1600 / Math.max(im.width, im.height)), W = Math.round(im.width * sc), H = Math.round(im.height * sc), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const g = cv.getContext('2d'); g.drawImage(im, 0, 0, W, H); const px = g.getImageData(0, 0, W, H), a = px.data; let x0 = W, y0 = H, x1 = 0, y1 = 0;
+      for (let i = 0; i < a.length; i += 4) { const lum = 0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2], al = Math.max(0, Math.min(255, (200 - lum) * 3));
+        a[i + 3] = al; if (al > 0) { a[i] = Math.min(a[i], 60); a[i + 1] = Math.min(a[i + 1], 60); a[i + 2] = Math.min(a[i + 2], 110); }
+        if (al > 80) { const p = i / 4, x = p % W, y = (p - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+      if (x1 <= x0 || y1 <= y0) return rej(new Error('No signature found in the image – use dark ink on white paper.'));
+      g.putImageData(px, 0, 0); const pad = 10, cw = Math.min(W, x1 - x0 + 2 * pad), ch = Math.min(H, y1 - y0 + 2 * pad), out = document.createElement('canvas'); out.width = cw; out.height = ch;
+      out.getContext('2d').drawImage(cv, Math.max(0, x0 - pad), Math.max(0, y0 - pad), cw, ch, 0, 0, cw, ch); URL.revokeObjectURL(url);
+      res({ base64: out.toDataURL('image/png').split(',')[1], preview: out.toDataURL('image/png') }); };
+    im.src = url; });
+}
+/** Add someone who signs instead of HR: name, designation, signature image. Saved for future use. Resolves with the new id (or null). */
+function addSignatoryDlg() {
+  return new Promise(res => {
+    const nm = h('input', { placeholder: 'Full name' }), dg = h('input', { placeholder: 'Designation' }), pv = h('img', { style: 'max-height:70px;max-width:260px;display:none;border:1px dashed #cfd6e2;margin-top:6px' }); let png = null;
+    const fl = h('input', { type: 'file', accept: 'image/*', onchange: e => signatureToPng(e.target.files[0]).then(x => { png = x; pv.src = x.preview; pv.style.display = ''; }).catch(er => toast(er.message, true)) });
+    modal('Someone else signs', h('div', {}, h('div', { class: 'alert info' }, 'Upload a clear photo or scan of the signature (dark ink on white paper). The background is removed here. The person is saved and can be picked next time; the HR signature stays the default.'),
+      h('div', { class: 'grid2' }, h('div', {}, h('label', { class: 'f' }, 'Name'), nm), h('div', {}, h('label', { class: 'f' }, 'Designation'), dg)), h('label', { class: 'f' }, 'Signature image'), fl, pv), [
+      { label: 'Cancel', fn: (e, c) => { c(); res(null); } },
+      { label: 'Save signatory', cls: 'primary', fn: (e, c) => act(e.target, async () => { if (!png) throw new Error('Upload the signature image.'); const r = await call('sign.add', { name: nm.value.trim(), designation: dg.value.trim(), file: { base64: png.base64, mime: 'image/png' } }); c(); res(r.added); }, 'Saved for future use') }]);
+  });
+}
 function badge(status, label) {
   const c = /FILLED|APPROVED|ACCEPTED|SENT|PASS/.test(status) ? 'ok' : /PENDING|RETURNED|ON_HOLD|HELD|DECLINED/.test(status) ? 'warn' : /REJECTED|CANCELLED|FAILED|UNFILLED/.test(status) ? 'bad' : /DRAFT|SKIPPED|SUPERSEDED/.test(status) ? 'grey' : '';
   return h('span', { class: 'badge ' + c }, label || (S.meta.statuses && S.meta.statuses[status]) || status);

@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -508,9 +508,9 @@ const sh = login('shantanu.suravase@cruxindia.co.in', 'Shantanu Suravase'); call
 const shReq = call(sh, 'req.submit', { id: call(sh, 'req.saveDraft', { data: Object.assign({}, draft, { department: 'HR', justification: 'HR head own request raised before the head was set' }) }).req_id });
 const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
-ok('M8. Data correction applied once on the first request after deployment (the later spec-v1.0 fix makes the MD the authorised signatory)', X.settings_().DOC_SIGNATORY_NAME === 'Virendra Pal' && X.settings_().DOC_SIGNATORY_DESIGNATION === 'Managing Director' &&
+ok('M8. Data correction applied once on the first request after deployment (the 18-Dec fix makes HR – Shantanu Suravase – the authorised signatory)', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && X.settings_().DOC_SIGNATORY_DESIGNATION === 'AVP Human Resources and Business Intelligence' &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 16 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 17 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&

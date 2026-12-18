@@ -361,8 +361,10 @@ function govSendDialog(o, pf, done) {
       box.appendChild(h('div', { class: 'row', style: 'gap:8px;align-items:center;flex-wrap:wrap' }, h('span', {}, d.primary), n, h('span', {}, '%  ·  ' + (d.extras || []).join(', ')), rest)); }
     else if (d.type === 'signatory') { const nm = h('input', { placeholder: 'Name' }), dg = h('input', { placeholder: 'Designation' }), other = () => { ans[d.key] = { key: d.key, value: { name: nm.value.trim(), designation: dg.value.trim() } }; dirty.add(d.key); };
       nm.oninput = other; dg.oninput = other;
-      box.appendChild(radio(d.key, (d.options || []).concat([{ value: 'OTHER', label: 'Someone else', note: 'Must be authorised to sign for the Company' }]), d.value || null, v => { if (v === 'OTHER') return other(); ans[d.key] = { key: d.key, value: v }; dirty.add(d.key); }));
-      box.appendChild(h('div', { class: 'grid2' }, nm, dg)); }
+      box.appendChild(radio(d.key, (d.options || []).concat([{ value: 'OTHER', label: 'Someone else', note: 'Must be authorised to sign for the Company (no signature image – signs by hand)' }]), d.value || null, v => { if (v === 'OTHER') return other(); ans[d.key] = { key: d.key, value: v }; dirty.add(d.key); }));
+      box.appendChild(h('div', { class: 'grid2' }, nm, dg));
+      const picked = h('span', { class: 'small muted' }, '');
+      box.appendChild(h('div', { class: 'row', style: 'gap:6px;align-items:center;margin-top:4px' }, h('button', { class: 'sm', onclick: async () => { const id = await addSignatoryDlg(); if (!id) return; ans[d.key] = { key: d.key, value: id }; dirty.add(d.key); picked.textContent = 'Saved – this person signs (with their signature image). Save the answers to apply.'; } }, '+ Someone else signs – upload their signature'), picked)); }
     else if (d.type === 'confirm_leave') { box.appendChild(h('div', { class: 'small', style: 'background:#f6f8fb;padding:6px;border-radius:6px;margin-bottom:6px' }, d.leave));
       box.appendChild(h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', onchange: x => { if (x.target.checked) ans[d.key] = { key: 'STATE_LEAVE', value: 'CONFIRMED' }; else delete ans[d.key]; } }), 'Yes – this meets the State minimum')); }
     else if (d.type === 'asg') { const inp = h('input', { value: d.value || '', style: 'width:100%', oninput: x => { ans[d.key + d.asg_id] = { key: 'ASG_VALIDATE', asg_id: d.asg_id, value: x.target.value.trim() }; } });

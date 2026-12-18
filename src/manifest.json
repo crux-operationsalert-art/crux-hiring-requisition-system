@@ -110,6 +110,11 @@
     "file": "HireSync.gs"
   },
   {
+    "name": "Signatures",
+    "type": "SERVER_JS",
+    "file": "Signatures.gs"
+  },
+  {
     "name": "RoleDesign",
     "type": "SERVER_JS",
     "file": "RoleDesign.gs"
