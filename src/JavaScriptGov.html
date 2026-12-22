@@ -551,6 +551,94 @@ VIEWS.hiring = async p => {
       rows, r => go('journey', r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }), 'Nothing here.'));
 };
 
+/* ================= Candidates and interviews – part of the hire page (add → schedule → Gmail / Calendar → feedback → select → onboarding) ================= */
+const CAND_TONE = { NEW: '', SCREENING: 'warn', INTERVIEW: 'warn', SELECTED: 'ok', JOINED: 'ok', REJECTED: 'grey', WITHDRAWN: 'grey', ON_HOLD: 'grey' };
+const CAND_SOURCES = ['Naukri', 'LinkedIn', 'Indeed', 'Referral', 'Walk-in', 'Consultant', 'Company website', 'Other'];
+async function candSection(reqId, req) {
+  const box = h('div', { class: 'card' });
+  const draw = d => {
+    box.innerHTML = '';
+    const n = d.candidates.length, open = d.candidates.filter(c => ['NEW', 'SCREENING', 'INTERVIEW', 'ON_HOLD'].indexOf(c.stage) >= 0).length;
+    box.appendChild(h('div', { class: 'row', style: 'gap:8px;align-items:center;margin-bottom:8px' },
+      h('b', { class: 'grow' }, n ? n + ' candidate' + (n > 1 ? 's' : '') + ' · ' + open + ' in progress · ' + (d.counts.SELECTED || 0) + ' selected' : 'No candidates yet – add the first one.'),
+      h('button', { class: 'primary sm', onclick: () => candAddDlg(d, draw) }, '+ Add candidate')));
+    if (!n) return;
+    d.candidates.forEach(c => box.appendChild(candRow(c, d, draw)));
+  };
+  draw(await call('cand.list', { req_id: reqId }));
+  return box;
+}
+function candRow(c, d, draw) {
+  const up = (a, msg) => call('cand.update', Object.assign({ cand_id: c.cand_id }, a)).then(x => { draw(x); if (msg) toast(msg); return x; });
+  const sch = c.rounds.find(r => r.status === 'SCHEDULED'), live = ['NEW', 'SCREENING', 'INTERVIEW', 'ON_HOLD'].indexOf(c.stage) >= 0;
+  const link = (href, label, cls) => href ? h('a', { class: 'btn sm ' + (cls || ''), href: href, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, label) : null;
+  const acts = h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:6px' },
+    live && !sch ? h('button', { class: 'sm primary', onclick: () => candScheduleDlg(c, d, draw) }, c.rounds.some(r => r.status === 'DONE') ? 'Schedule next round' : 'Schedule interview') : null,
+    sch ? [link(sch.links.interviewer, '✉ Gmail to interviewer', 'primary'), link(sch.links.candidate, '✉ Gmail to candidate'), link(sch.links.calendar, '📅 Calendar invite (+ Meet)'),
+      h('button', { class: 'sm primary', onclick: () => candFeedbackDlg(c, sch, d, draw) }, 'Record feedback'),
+      h('button', { class: 'sm', onclick: async () => { const at = await ask('Reschedule – ' + c.name, 'New date and time', { input: true, type: 'datetime-local', value: sch.at }); if (at) act(null, () => up({ action: 'round', i: sch.i, status: 'RESCHEDULE', at: at }, 'Rescheduled – send the new time with the Gmail buttons')); } }, 'Reschedule'),
+      h('button', { class: 'sm', onclick: async () => { const why = await ask('No-show / cancel – ' + c.name, 'What happened? (start with "no-show" if they did not come)', { input: true }); if (why) act(null, () => up({ action: 'round', i: sch.i, status: /no.?show/i.test(why) ? 'NO_SHOW' : 'CANCELLED', comments: why })); } }, 'No-show / cancel')] : null,
+    live ? h('button', { class: 'sm', onclick: () => act(null, () => up({ action: 'select' }, c.name + ' selected – start onboarding next')) }, '✓ Select') : null,
+    live ? h('button', { class: 'sm', onclick: async () => { const why = await ask('Not selected – ' + c.name, 'Reason (kept on record)', { input: true }); if (why) act(null, () => up({ action: 'stage', stage: 'REJECTED', reason: why })); } }, 'Not selected') : null,
+    c.stage === 'SELECTED' ? h('button', { class: 'sm primary', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: c.req_id, subject_name: c.name, subject_email: c.email || '', cand_id: c.cand_id }) }, '→ Start onboarding for ' + c.name) : null,
+    ['REJECTED', 'WITHDRAWN', 'ON_HOLD'].indexOf(c.stage) >= 0 ? h('button', { class: 'sm', onclick: () => act(null, () => up({ action: 'stage', stage: 'NEW' }, 'Reopened')) }, 'Reopen') : null,
+    c.stage === 'JOINED' && c.onb_id ? h('button', { class: 'sm', onclick: () => go('journey', { onb: c.onb_id }) }, 'Open onboarding') : null,
+    c.resume ? h('button', { class: 'sm ghost', onclick: () => dlFile(null, () => call('cand.resume', { cand_id: c.cand_id })) }, 'Résumé') : null);
+  const rounds = c.rounds.length ? h('details', { style: 'margin-top:6px' }, h('summary', { class: 'small' }, 'Rounds (' + c.rounds.length + ')'),
+    c.rounds.map(r => h('div', { class: 'small', style: 'padding:6px 0;border-top:1px solid #eef1f6' },
+      h('b', {}, r.label), ' · ' + (r.at ? fmtDT(r.at) : '') + (r.interviewer_email ? ' · ' + (r.interviewer_name || r.interviewer_email) : '') + ' · ' + r.mode + ' · ',
+      h('span', { class: 'badge ' + ({ DONE: 'ok', SCHEDULED: 'warn' }[r.status] || 'grey') }, { DONE: 'Done', SCHEDULED: 'Scheduled', NO_SHOW: 'No-show', CANCELLED: 'Cancelled' }[r.status] || r.status),
+      r.status === 'DONE' ? h('div', {}, (r.rating ? '★ ' + r.rating + '/5 · ' : '') + ({ NEXT: 'Next round', SELECT: 'Selected', REJECT: 'Not selected', HOLD: 'On hold' }[r.result] || '') + (r.comments ? ' – ' + r.comments : ''),
+        h('div', { class: 'muted' }, (r.checklist || []).map(x => (x.ok ? '✓ ' : '✗ ') + x.item).join(' · '))) : r.comments ? h('div', { class: 'muted' }, r.comments) : null))) : null;
+  return h('div', { style: 'padding:10px 0;border-top:1px solid #e3e8f0' },
+    h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('b', {}, c.name), h('span', { class: 'badge ' + (CAND_TONE[c.stage] || '') }, c.stage_label),
+      h('span', { class: 'small muted grow' }, [c.mobile, c.email, c.source].filter(Boolean).join(' · ')), c.next ? h('span', { class: 'small' }, 'Next: ' + c.next) : null),
+    c.reason ? h('div', { class: 'small muted' }, c.reason) : null, acts, rounds);
+}
+function candAddDlg(d, draw) {
+  const m = { name: '', mobile: '', email: '', source: '', notes: '' }; let file = null;
+  const body = h('div', {}, h('div', { class: 'grid' }, field({ k: 'name', l: 'Full name', req: 1 }, m), field({ k: 'mobile', l: 'Mobile', t: 'tel' }, m), field({ k: 'email', l: 'E-mail', t: 'email' }, m),
+    field({ k: 'source', l: 'Source', t: 'select', o: CAND_SOURCES }, m)), h('label', { class: 'f' }, 'Résumé (optional – PDF or Word)'),
+    h('input', { type: 'file', accept: '.pdf,.doc,.docx', onchange: e => fileToPayload(e.target.files[0]).then(x => file = x).catch(er => toast(er.message, true)) }), field({ k: 'notes', l: 'Notes (optional)', t: 'textarea' }, m));
+  const save = (c, force) => call('cand.add', Object.assign({ req_id: d.req_id, file: file, force: !!force }, m)).then(async x => {
+    if (x.duplicate) { if (await confirmBox('Already in the system', 'Same mobile / e-mail: ' + x.duplicate.map(y => y.name + ' – ' + y.req_id + ' (' + y.stage + ')').join('; ') + '. Add to this requisition as well?', 'Add anyway')) return save(c, true); return; }
+    c(); draw(x); toast(m.name + ' added – schedule the HR screening next'); });
+  modal('Add candidate – ' + d.designation, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Add', cls: 'primary', fn: (e, c) => act(e.target, () => save(c)) }]);
+}
+function candScheduleDlg(c, d, draw) {
+  const done = c.rounds.filter(r => r.status === 'DONE').map(r => r.type), nextType = (d.rounds.find(r => done.indexOf(r.type) < 0) || d.rounds[d.rounds.length - 1]).type;
+  const tmr = new Date(Date.now() + 864e5); tmr.setHours(11, 0, 0, 0); const pad = n => String(n).padStart(2, '0');
+  const m = { type: nextType, at: tmr.getFullYear() + '-' + pad(tmr.getMonth() + 1) + '-' + pad(tmr.getDate()) + 'T11:00', mode: nextType === 'HR' ? 'Phone' : 'In person', place: '', interviewer_email: nextType === 'HR' ? d.hr : (d.interviewers[1] || d.interviewers[0] || {}).email || '' };
+  const body = h('div', {});
+  const redraw = () => { body.innerHTML = '';
+    const rd = d.rounds.find(r => r.type === m.type);
+    body.appendChild(field({ k: 'type', l: 'Round', t: 'opts', o: d.rounds.map(r => [r.type, r.label]) }, m, (k, v) => { const r2 = d.rounds.find(r => r.type === v); m.mode = v === 'HR' ? 'Phone' : 'In person'; if (v === 'HR') m.interviewer_email = d.hr; redraw(); }));
+    body.appendChild(h('div', { class: 'grid' }, field({ k: 'at', l: 'Date and time (IST)', t: 'datetime-local' }, m), field({ k: 'mode', l: 'Mode', t: 'select', o: ['In person', 'Phone', 'Video call'] }, m),
+      field({ k: 'interviewer_email', l: 'Interviewer e-mail', t: 'email', o: d.interviewers.map(x => x.email) }, m), field({ k: 'place', l: m.mode === 'In person' ? 'Venue (branch / address)' : 'Meeting details (optional)' }, m)));
+    body.appendChild(h('div', { class: 'small muted' }, 'Checklist for this round: ' + rd.checklist.join(' · ')));
+    body.appendChild(h('div', { class: 'alert info small' }, 'After saving you get one-click Gmail drafts (to the interviewer and the candidate) and a Google Calendar invite – they open in hr@\'s Gmail / Calendar, you check and press Send. In Calendar, click "Add Google Meet" for a video call.')); };
+  redraw();
+  modal('Schedule interview – ' + c.name, body, [{ label: 'Cancel', fn: (e, cl) => cl() }, { label: 'Save and get the e-mail links', cls: 'primary', fn: (e, cl) => act(e.target, async () => {
+    const x = await call('cand.update', Object.assign({ cand_id: c.cand_id, action: 'schedule' }, m)); cl(); draw(x);
+    const c2 = x.candidates.find(y => y.cand_id === c.cand_id), s2 = c2 && c2.rounds.find(r => r.status === 'SCHEDULED'); if (!s2) return;
+    const a = (href, t, cls) => href ? h('a', { class: 'btn ' + (cls || ''), href: href, target: '_blank', rel: 'noopener', style: 'display:block;margin:6px 0;text-decoration:none;text-align:center' }, t) : null;
+    modal('Scheduled – now send the invitations', h('div', {}, h('p', {}, s2.label + ' · ' + fmtDT(s2.at) + (s2.interviewer_email ? ' · ' + s2.interviewer_email : '')),
+      a(s2.links.interviewer, '✉ Open Gmail – e-mail to the interviewer', 'primary'), a(s2.links.candidate, '✉ Open Gmail – e-mail to the candidate'), a(s2.links.calendar, '📅 Open Google Calendar – invite both (add Meet there)'),
+      h('div', { class: 'small muted' }, 'Each opens a ready draft in hr@cruxindia.co.in. Nothing is sent until you press Send there. The buttons stay on the candidate until feedback is recorded.')), [{ label: 'Done', cls: 'primary', fn: (e2, c3) => c3() }]);
+  }) }]);
+}
+function candFeedbackDlg(c, rd, d, draw) {
+  const def = d.rounds.find(r => r.type === rd.type), m = { rating: '', result: '', comments: '' }, checks = def.checklist.map(() => false);
+  const body = h('div', {}, h('p', { class: 'small muted' }, rd.label + ' · ' + fmtDT(rd.at) + (rd.interviewer_email ? ' · ' + rd.interviewer_email : '')),
+    h('label', { class: 'f' }, 'Checklist'), def.checklist.map((x, k) => h('label', { class: 'row', style: 'gap:6px;margin:3px 0' }, h('input', { type: 'checkbox', style: 'width:auto', onchange: e => checks[k] = e.target.checked }), x)),
+    h('div', { class: 'grid' }, field({ k: 'rating', l: 'Rating', t: 'opts', o: [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']] }, m),
+      field({ k: 'result', l: 'Result', t: 'opts', o: [['NEXT', 'Next round'], ['SELECT', 'Select'], ['HOLD', 'Hold'], ['REJECT', 'Not selected']] }, m)),
+    field({ k: 'comments', l: 'Comments (paste the interviewer\'s reply if they e-mailed it)', t: 'textarea' }, m));
+  modal('Feedback – ' + c.name, body, [{ label: 'Cancel', fn: (e, cl) => cl() }, { label: 'Save feedback', cls: 'primary', fn: (e, cl) => act(e.target, async () => {
+    const x = await call('cand.update', { cand_id: c.cand_id, action: 'feedback', i: rd.i, checks: checks, rating: m.rating, result: m.result, comments: m.comments }); cl(); draw(x);
+    toast({ NEXT: 'Saved – schedule the next round', SELECT: c.name + ' selected – start onboarding', HOLD: 'Saved – on hold', REJECT: 'Saved – not selected' }[m.result] || 'Saved'); }) }]);
+}
+
 /* ================= One HR journey per hire: request → approvals → recruitment → onboarding → joining kit → e-mail → checklist ================= */
 VIEWS.journey = async p => {
   const jr = await call('journey.get', { req: p.req, onb: p.onb, with_data: true });
@@ -563,6 +651,7 @@ VIEWS.journey = async p => {
   const govO = () => (jr.data && jr.data.gov && jr.data.gov.record) || { onb_id: jr.onb.onb_id, subject_name: jr.onb.subject_name };
   const jrRefresh = () => go('journey', { onb: jr.onb && jr.onb.onb_id, req: jr.onb ? undefined : jr.req && jr.req.req_id }, true);
   const jrChip = st => {
+    if (st.where === 'jr-cand' && !document.getElementById('jr-cand')) return scroll('jr-req');
     if (st.where === 'jr-req' && reqDone) { const d = document.getElementById('jr-req-det'); if (d) d.open = true; return scroll('jr-req'); }
     if (jr.onb && st.status !== 'DONE' && st.key === 'DETAILS') return govSendFlow({ target: null }, govO(), jrRefresh);
     if (jr.onb && st.status !== 'DONE' && st.key === 'ROLE') return govJump(govO(), 'ROLE', jrRefresh);
@@ -582,7 +671,11 @@ VIEWS.journey = async p => {
   const [nReq, nGov, nOnb] = await Promise.all([jr.req ? safe(VIEWS.detail({ id: jr.req.req_id, embedded: true })) : null,
     jr.onb && jr.onb.payroll !== 'BA' ? safe(VIEWS.govemp({ id: jr.onb.onb_id, embedded: true, jump: p.jump && p.jump !== 'ONB' ? p.jump : undefined })) : null,
     jr.onb ? safe(VIEWS.onbDetail({ id: jr.onb.onb_id, embedded: true })) : null]);
-  if (nReq) add('jr-req', '1–3 · Request, approvals and recruitment', reqDone && jr.onb ? h('details', { id: 'jr-req-det' }, h('summary', { class: 'small' }, 'Done – ' + jr.req.req_id + ' approved and recruited. Show the request, approvals and messages'), nReq) : nReq);
+  if (nReq) add('jr-req', '1–2 · Request and approvals', reqDone && jr.onb ? h('details', { id: 'jr-req-det' }, h('summary', { class: 'small' }, 'Done – ' + jr.req.req_id + ' approved. Show the request, approvals and messages'), nReq) : nReq);
+  if (jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0) {
+    const nCand = await safe(candSection(jr.req.req_id, jr.req));
+    add('jr-cand', '3 · Candidates and interviews', jr.onb && jr.req.left <= 0 ? h('details', {}, h('summary', { class: 'small' }, 'Show candidates and interview rounds'), nCand) : nCand);
+  }
   if (!jr.onb) {
     const canStart = jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0;
     add('jr-start', '4 · Start onboarding', h('div', { class: 'card' }, canStart ? [h('p', {}, 'When the candidate is selected, start onboarding here. Everything after this – role, salary, particulars, the joining kit and the e-mail – happens on this page.'),

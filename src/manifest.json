@@ -115,6 +115,16 @@
     "file": "Signatures.gs"
   },
   {
+    "name": "CandidateService",
+    "type": "SERVER_JS",
+    "file": "CandidateService.gs"
+  },
+  {
+    "name": "DigestService",
+    "type": "SERVER_JS",
+    "file": "DigestService.gs"
+  },
+  {
     "name": "RoleDesign",
     "type": "SERVER_JS",
     "file": "RoleDesign.gs"

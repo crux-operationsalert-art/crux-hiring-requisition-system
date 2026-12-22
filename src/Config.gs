@@ -129,6 +129,7 @@ var SCHEMA = {
   Staff: ['staff_id', 'emp_code', 'name', 'branch', 'designation', 'client', 'doj', 'doj_text', 'lwd', 'status', 'status_raw', 'status_locked', 'phone', 'email', 'gender', 'address',
     'aadhaar_last4', 'basic_salary', 'remarks', 'onb_id', 'source', 'created_at', 'updated_at', 'updated_by'],
   Staff_Cases: ['case_id', 'staff_id', 'kind', 'subtype', 'status', 'data', 'checklist', 'docs', 'created_by', 'created_at', 'closed_at', 'history'],
+  Candidates: ['cand_id', 'req_id', 'name', 'mobile', 'email', 'source', 'resume_file_id', 'stage', 'rounds', 'notes', 'reason', 'onb_id', 'created_by', 'created_at', 'updated_at', 'history'],
   Invoice_Drafts: ['inv_id', 'ba_code', 'ba_firm', 'ba_email', 'period_from', 'period_to', 'rec_ids', 'lines', 'amount', 'tax_amount', 'total',
     'status', 'created_by', 'created_at', 'verified_by', 'verified_at', 'invoice_ref', 'invoice_date', 'issued_by', 'issued_at', 'void_reason',
     'pdf_file_id', 'remarks']
@@ -140,7 +141,7 @@ var KEYS = { Users: 'user_id', Requests: 'req_id', Approvals: 'appr_id', Activit
   Conversation: 'msg_id', Stage_Log: 'stage_id', BA_Receivables: 'rec_id', Doc_Templates: 'tpl_id', Doc_Clauses: 'clause_key',
   HR_Documents: 'doc_id', Onboarding: 'onb_id', Charge_Control: 'cc_id', Invoice_Drafts: 'inv_id',
   Position_Charters: 'charter_id', Role_Assignments: 'asg_id', Statutory_Rules: 'rule_id', Salary_Structures: 'sal_id', Doc_Packages: 'pkg_id',
-  Policy_Library: 'policy_id', Business_Metrics: 'metric_id', Staff: 'staff_id', Staff_Cases: 'case_id' };
+  Policy_Library: 'policy_id', Business_Metrics: 'metric_id', Staff: 'staff_id', Staff_Cases: 'case_id', Candidates: 'cand_id' };
 
 /**
  * Requisition lifecycle – the single source of truth for allowed status changes.

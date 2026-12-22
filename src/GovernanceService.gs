@@ -626,7 +626,7 @@ function journeyGet_(ctx, a) {
   const steps = [
     S('REQUEST', 'Request raised', md || (req && st !== 'DRAFT'), !req && !md, md ? 'MD-directed direct requirement' : '', 'jr-req'),
     S('APPROVALS', md ? 'Approvals (bypassed – MD-directed)' : 'Approvals', approved, req && !approved, req && !approved ? 'Pending with ' + (req.pending_with || 'approver') : '', 'jr-req'),
-    S('RECRUITMENT', 'Recruitment and selection', recruited, approved && !recruited, approved && !recruited ? 'Status: ' + st.toLowerCase().replace(/_/g, ' ') : '', 'jr-req'),
+    S('RECRUITMENT', 'Candidates and interviews', recruited, approved && !recruited, approved && !recruited ? (req && candSummary_(req.req_id)) || 'Add candidates' : '', 'jr-cand'),
     S('START', 'Onboarding started', !!onb, recruited && !onb, recruited && !onb ? 'Start onboarding for the selected candidate' : '', 'jr-start'),
     S('DETAILS', 'Joining details, salary and particulars', detailsOk, onb && !detailsOk, note(['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'TERMS', 'OPEN']), 'gov-sec-docs'),
     S('ROLE', 'Role design – KRAs, KPIs and SOP', roleOk, onb && !roleOk, note(['ROLE', 'KPI']), 'gov-sec-roles'),
@@ -650,6 +650,7 @@ var HIRE_BUCKETS_ = [['APPROVAL', 'Waiting for approval'], ['RECRUIT', 'Recruiti
 function hiringList_(ctx) {
   govReq_(ctx);
   const reqs = readAll_('Requests').filter(r => r.status !== 'DRAFT'), onbs = readAll_('Onboarding').filter(o => o.kind === ONB_KIND.EMPLOYEE && o.status !== 'CANCELLED');
+  const candSum = {}; uniq_(readAll_('Candidates').map(c => c.req_id)).forEach(id => candSum[id] = candSummary_(id));
   const pk = {}; readAll_('Doc_Packages').filter(p => p.audience === 'EMPLOYEE').forEach(p => { if (!pk[p.onb_id] || num_(p.version) > num_(pk[p.onb_id].version)) pk[p.onb_id] = p; });
   const person = o => {
     const p = pk[o.onb_id], blocking = govDisc_(o).filter(d => !d.resolved && d.blocking).length, ba = o.payroll === 'BA';
@@ -666,7 +667,7 @@ function hiringList_(ctx) {
     let bucket = closed ? 'CLOSED' : !approved ? (r.status === 'ON_HOLD' ? 'RECRUIT' : 'APPROVAL') : ps.length ? ps.map(x => x.bucket).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] : 'RECRUIT';
     if (approved && left > 0 && bucket === 'DONE' && r.status !== 'FILLED') bucket = 'RECRUIT';
     const next = closed ? ST_LABEL[r.status] : !approved ? (ST_LABEL[r.status] || r.status) + (r.pending_with ? ' – ' + r.pending_with : '') :
-      left > 0 && !ps.length ? 'Recruiting – start onboarding when the candidate is selected (' + left + ' to fill)' : ps.length ? ps.map(x => x.name + ': ' + x.next).join(' · ') + (left > 0 && r.status !== 'FILLED' ? ' · ' + left + ' more to fill' : '') : 'Done';
+      left > 0 && !ps.length ? (candSum[r.req_id] ? 'Recruiting – ' + candSum[r.req_id] : 'Recruiting – add candidates and schedule interviews') + ' (' + left + ' to fill)' : ps.length ? ps.map(x => x.name + ': ' + x.next).join(' · ') + (left > 0 && r.status !== 'FILLED' ? ' · ' + left + ' more to fill' : '') : 'Done';
     return { req_id: r.req_id, designation: r.designation, department: r.department, location: r.location, status: r.status, status_label: ST_LABEL[r.status] || r.status, positions: num_(r.positions), left: left,
       requester: r.requester_name || r.requester_email, submitted_at: r.submitted_at, people: ps, bucket: bucket, next: next, md: ps.some(x => x.md) };
   }).filter(x => x.bucket !== 'CLOSED' || (Date.now() - new Date(x.submitted_at || 0).getTime()) < 120 * 864e5);

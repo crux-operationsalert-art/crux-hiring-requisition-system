@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, runDailyJobs, runHourlyJobs, readAll_, DB_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, addHours_, inWorkHours_, rateSuggest_ };';
 const quietConsole = { log: () => { }, error: () => { }, warn: () => { } };
@@ -32,7 +32,7 @@ const set = (adm, k, v) => call(adm, 'admin.settingSave', { key: k, value: v });
 // ---------- setup ----------
 S.props.GIS_CLIENT_ID = CID; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f,2026-12-09-g';
 const log = X.setup();
-ok('setup() creates folders, spreadsheet, 29 tabs (14 + 6 v2.0 + 7 governance v3 + 2 People)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 29, Object.keys(Object.values(S.ss)[0].sheets).join(','));
+ok('setup() creates folders, spreadsheet, 30 tabs (14 + 6 v2.0 + 7 governance v3 + 2 People + Candidates)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 30, Object.keys(Object.values(S.ss)[0].sheets).join(','));
 ok('setup() seeds confirmed HR mailbox hr@cruxindia.co.in and Finance BA notices on', X.settings_().HR_EMAIL === 'hr@cruxindia.co.in' && X.settings_().FINANCE_NOTIFY_BA_INFO === 'TRUE');
 ok('setup() creates Conversation, Stage_Log, BA_Receivables tabs and TAT matrix', ['Conversation', 'Stage_Log', 'BA_Receivables'].every(t => Object.values(S.ss)[0].sheets[t]) && rows('Lookup_Master').filter(l => l.category === 'TAT').length >= 10);
 S.activeUser = ''; ok('setup() refuses to run for a web user', /script owner/.test((() => { try { X.setup(); } catch (e) { return e.message; } })())); S.activeUser = undefined;
@@ -212,7 +212,7 @@ set(admin, 'WORK_START', '0'); set(admin, 'WORK_END', '24'); set(admin, 'WORK_DA
 fresh(); const openSt = X.readAll_('Stage_Log').find(s => s.req_id === assistId && !s.exited_at); X.writeRow_('Stage_Log', openSt, { due_at: new Date(Date.now() - 5 * 36e5).toISOString() }); X.finish_();
 S.triggers.push({ getUniqueId: () => 'H1', getHandlerFunction: () => 'runHourlyJobs' });
 fresh(); const tj = X.runHourlyJobs({ triggerUid: 'H1' });
-ok('L13. TAT breach emailed to owner + escalation, logged in thread', tj.breached === 1 && S.mails.some(m => /TAT BREACHED/.test(m.subject) && /hr@/.test(m.to)) && call(hr, 'req.get', { id: assistId }).conversation.some(m => /TAT breached/.test(m.text)));
+ok('L13. TAT breach: ONE digest e-mail per person (owner + escalation) listing it as overdue, logged in thread; no per-requisition breach mail', tj.breached === 1 && !S.mails.some(m => /TAT BREACHED/.test(m.subject)) && S.mails.filter(m => /^Your pending items/.test(m.subject) && /hr@/.test(m.to)).length === 1 && S.mails.some(m => /^Your pending items/.test(m.subject) && m.body.indexOf(assistId) >= 0 && /Overdue/.test(m.body)) && call(hr, 'req.get', { id: assistId }).conversation.some(m => /TAT breached/.test(m.text)));
 fresh(); ok('L14. Breach not re-sent within repeat window', X.runHourlyJobs({ triggerUid: 'H1' }).breached === 0);
 ['INTERVIEWS'].forEach(st => call(hr, 'hr.update', { id: assistId, patch: { status: st } }));
 call(hr, 'hr.update', { id: assistId, patch: { status: 'OFFER_RELEASED', offer_date: '2026-12-01' } });

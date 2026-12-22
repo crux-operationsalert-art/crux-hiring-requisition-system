@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -618,7 +618,8 @@ call(nAppr, 'req.nudge', { id: nq.req_id, kind: 'ASK_DETAILS', note: 'Which bran
 ok('F4. Approver asks the requester for details by email; the reply comes back into the requisition', S.mails.some(m => m.subject.indexOf('[' + nq.req_id + '] Details needed by ') === 0 && /branch\.pune@/.test(m.to) && /Which branch/.test(m.body) && /Just reply to this email/.test(m.body)));
 const dry = call(hr, 'admin.remindAll', { dryRun: true }), mailsB = S.mails.length, all = call(hr, 'admin.remindAll', {});
 ok('F5. HR sends reminders to everyone with a pending action (preview first); each email goes to the person it is pending with', dry.count > 0 && dry.count === all.count && dry.items.some(x => x.req_id === nq.req_id) &&
-  S.mails.slice(mailsB).some(m => m.subject.indexOf('[' + nq.req_id + '] Reminder: action pending with you') === 0 && m.to.indexOf(nq.dept_head_email) >= 0 && /Department Head approval is pending with you/.test(m.body)) &&
+  S.mails.slice(mailsB).some(m => /^Your pending items/.test(m.subject) && m.to.indexOf(nq.dept_head_email) >= 0 && m.body.indexOf(nq.req_id) >= 0) &&
+  (() => { const tos = S.mails.slice(mailsB).filter(m => /^Your pending items/.test(m.subject)).map(m => m.to); return tos.length === new Set(tos).size; })() &&
   /permission/i.test(err(bm, 'admin.remindAll', {})));
 // migration of an existing (pre-04-Dec) install
 fresh(); const stU = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY'), stV = X.readAll_('Settings').find(x => x.key === 'UND_TEMPLATE_SALARY_RECOVERY_VERSION');

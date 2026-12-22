@@ -109,7 +109,8 @@ const Utilities = {
   zip: (blobs, name) => blob(zipStore(blobs.map(b => ({ name: b.getName(), data: b.getBytes() }))), 'application/zip', name),
   getUuid: () => crypto.randomUUID(),
   formatDate: (d, tz, fmt) => { const x = new Date(new Date(d).getTime() + 330 * 60000);
-    return fmt.replace(/yyyy|MMM|MM|dd|HH|mm|ss|u/g, t => ({ u: x.getUTCDay() === 0 ? 7 : x.getUTCDay(), yyyy: x.getUTCFullYear(), MMM: MON[x.getUTCMonth()], MM: pad(x.getUTCMonth() + 1), dd: pad(x.getUTCDate()), HH: pad(x.getUTCHours()), mm: pad(x.getUTCMinutes()), ss: pad(x.getUTCSeconds()) }[t])); },
+    const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], h12 = x.getUTCHours() % 12 || 12;
+    return fmt.replace(/'([^']*)'|yyyy|EEE|MMM|MM|dd|HH|mm|ss|u|h|a/g, (t, lit) => lit !== undefined ? lit : ({ u: x.getUTCDay() === 0 ? 7 : x.getUTCDay(), yyyy: x.getUTCFullYear(), EEE: DAY[x.getUTCDay()], MMM: MON[x.getUTCMonth()], MM: pad(x.getUTCMonth() + 1), dd: pad(x.getUTCDate()), HH: pad(x.getUTCHours()), mm: pad(x.getUTCMinutes()), ss: pad(x.getUTCSeconds()), h: h12, a: x.getUTCHours() < 12 ? 'AM' : 'PM' }[t])); },
   DigestAlgorithm: { SHA_256: 'sha256' }, Charset: { UTF_8: 'utf8' },
   computeDigest: (alg, s) => Array.from(crypto.createHash('sha256').update(String(s), 'utf8').digest()).map(b => b > 127 ? b - 256 : b),
   base64Encode: b => Buffer.from(b.map(x => x & 0xff)).toString('base64'),

@@ -74,21 +74,20 @@ function nudge_(ctx, id, kind, note) {
   return { sent: opt.to, label: opt.label, conv: convList_(ctx, findById_('Requests', r.req_id)) };
 }
 
-/** HR / Admin: remind everyone who has an action pending on an open requisition (one email per requisition). */
+/** HR / Admin: remind everyone – ONE e-mail per person listing everything pending with them (not one per requisition). */
 function remindAll_(ctx, dryRun) {
   requireRole_(ctx, ['HR', 'ADMIN']);
-  const out = [];
-  readAll_('Requests').filter(r => r.status !== ST.DRAFT && TERMINAL.indexOf(r.status) < 0 && STAGE_OWNER[r.status]).forEach(r => {
-    const owner = stageOwner_(r, r.status); if (!owner.emails.length) return;
-    out.push({ req_id: r.req_id, designation: r.designation, status: ST_LABEL[r.status] || r.status, to: owner.emails.join(', '), role: owner.role });
-    if (dryRun) return;
-    try {
-      if (r.status === ST.PENDING_BA_UNDERTAKING) { undResend_(ctx, r.req_id); return; }
-      const days = Math.max(0, Math.floor((Date.now() - new Date(r.status_since || r.updated_at).getTime()) / 864e5));
-      notify_('REMINDER', r, { to: owner.emails.join(','), days: days, pendingText: pendingText_(r), internal: r.status !== ST.RETURNED });
-      convAdd_(ctx, r, 'NUDGE', 'Reminder sent by HR to ' + owner.role + ': ' + owner.emails.map(nudgeName_).join(', '), 'ALL');
-    } catch (e) { out[out.length - 1].error = e.message; }
-  });
-  if (!dryRun) audit_(ctx, 'REMIND_ALL', 'Requests', '', '', 'count', '', String(out.length), out.map(x => x.req_id).join(', ').slice(0, 900));
-  return { count: out.length, items: out, dryRun: !!dryRun };
+  const per = digestItems_(), out = [];
+  Object.keys(per).forEach(e => per[e].forEach(x => { if (!out.some(o => o.req_id === x.req_id && o.to === e)) out.push({ req_id: x.req_id, designation: x.what, status: x.kind, to: e, role: x.role }); }));
+  readAll_('Requests').filter(r => r.status === ST.PENDING_BA_UNDERTAKING).forEach(r => out.push({ req_id: r.req_id, designation: r.designation, status: 'BA undertaking – fresh signing link', to: 'BA', role: 'BA' }));
+  if (!dryRun) {
+    // the button reminds everyone with anything pending, urgent or not
+    Object.keys(per).forEach(e => per[e].forEach(x => { if (x.kind === 'PENDING') x.kind = 'DUE_SOON'; }));
+    readAll_('Requests').filter(r => r.status === ST.PENDING_BA_UNDERTAKING).forEach(r => { try { undResend_(ctx, r.req_id); } catch (e) { console.warn(e.message); } });
+    const sent = digestSendFrom_(ctx, per);
+    readAll_('Requests').filter(r => out.some(o => o.req_id === r.req_id)).forEach(r => convAdd_(ctx, r, 'NUDGE', 'Reminder digest sent by HR to ' + uniq_(out.filter(o => o.req_id === r.req_id).map(o => nudgeName_(o.to))).join(', '), 'ALL'));
+    audit_(ctx, 'REMIND_ALL', 'Requests', '', '', 'people', '', String(sent.length), sent.map(x => x.to).join(', ').slice(0, 900));
+    return { count: out.length, people: sent.length, items: out, dryRun: false };
+  }
+  return { count: out.length, people: Object.keys(per).length, items: out, dryRun: true };
 }

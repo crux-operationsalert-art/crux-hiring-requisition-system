@@ -151,3 +151,24 @@ This repository is public. This file holds no employee names, salaries or person
 
 ### v5.6 – Preview before every e-mail (HR instruction 22-Dec-2026)
 No e-mail leaves without a preview: exit/staff letters, bonafide/experience certificates, the joining kit and the welcome announcement each open a "check before sending" window showing From, To, CC (editable for letters and kit), BCC, Reply-to, subject, the message exactly as rendered with the signature, and every attachment (openable). Send attaches exactly the previewed letters (same reference numbers); a stale preview is refused. Tests: v3 P20, P21, G6p, W0; UI U5p.
+
+## v5.8 – One reminder e-mail per person + recruitment inside the hire page (22-Dec-2026)
+
+**Objective.** (1) Stop the flood of reminder e-mails: one e-mail per person per day listing everything pending with them. (2) Run screening and interviews inside the existing hire page (no new tab), with as few steps as possible.
+
+**Evidence (live Email_Log, 18–22 Dec).** 20 "TAT BREACHED" e-mails, 5 every morning (one per requisition HR-2026-0001/3/4/5/9), each to hr@ plus operations.alert / Shantanu / Sneha / Anuja / Virendra / Manish.
+
+**Scope / requirements**
+| # | Requirement | Design |
+|---|---|---|
+| R1 | One reminder e-mail per person | Hourly TAT scan no longer mails per requisition. Once a working day each person gets ONE digest: overdue items, items due soon, interview feedback pending – each with a link. HR "Remind everyone" also sends one e-mail per person. Stage log still records breaches/escalations. |
+| R2 | Candidates inside the hire page | Section "Candidates and interviews" on the hire (journey) page, under the request. Add candidate (name, mobile, e-mail, source, optional résumé) in one dialog; duplicate mobile/e-mail warned. |
+| R3 | Schedule interview + Gmail link to interviewer | One dialog: round, interviewer, date/time, mode. Saves the round and gives one-click "Open in Gmail" (pre-filled e-mail to the interviewer, from hr@) and "Add to Google Calendar" (invite with Meet), plus a Gmail draft for the candidate. Nothing is sent by the app. |
+| R4 | Checklist and comments per round (HR and other rounds) | "Record feedback": checklist for the round type, rating 1–5, result (move on / reject / hold), comments. |
+| R5 | Selection → onboarding | "Select" marks the candidate selected and opens "Start onboarding" pre-filled (name, e-mail, mobile). |
+| R6 | Requisition status follows silently | First candidate → Finding candidates/Shortlisting; first interview → Interviews (no e-mails, gates respected). |
+| R7 | Forgotten items | No-show / reschedule / cancel a round; rejection reason; withdrawn candidate; feedback pending flagged in the digest; personal data minimal (no CTC/ID numbers stored beyond notes HR types). |
+
+**Assumptions.** "gmail link" = a Gmail compose link opened in HR's own Gmail (hr@), so HR sees and sends it; the calendar invite is created in Google Calendar by HR (one click), which adds the Meet link.
+**Acceptance.** Unit + UI tests for digest (one mail per person), candidate flow, links; live deploy.
+**Result v5.8 (22-Dec).** R1 digest – DigestService.gs (hourly scan updates the stage log only; one digest per person per working day; "Remind everyone" = one e-mail per person). R2–R7 – CandidateService.gs + hire-page section "3 · Candidates and interviews". Verified: unit v1 L13 (no per-requisition breach mail; one digest to hr@), v2 F5 (one e-mail per person), v3 C1–C11; UI U16–U19. Not built (kept simple): interviewers entering feedback themselves (HR records it or pastes their reply); a "withdrew" button (use "Not selected" with the reason).

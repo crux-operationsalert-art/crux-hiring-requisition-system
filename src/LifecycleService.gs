@@ -179,11 +179,11 @@ function tatScan_() {
     const now = new Date(), due = new Date(s.due_at), tat = num_(s.tat_hours), left = (due - now) / 36e5;
     const owner = stageOwner_(r, s.stage), esc = tatHours_(s.stage, r.priority).escalate;
     const base = { stage: ST_LABEL[s.stage], due: d_(s.due_at), tat: tat, owner: owner.role + ' ' + owner.emails.join(', '), to: owner.emails.join(','), escalate: esc };
+    // No e-mail per requisition any more: the stage log is updated here and each person gets ONE digest a day (digestDaily_).
     if (left > 0 && left <= tat * pct && !s.due_soon_sent) {
-      notify_('TAT_DUE_SOON', r, base); withLock_(() => writeRow_('Stage_Log', findById_('Stage_Log', s.stage_id), { due_soon_sent: now_() })); out.dueSoon++;
+      withLock_(() => writeRow_('Stage_Log', findById_('Stage_Log', s.stage_id), { due_soon_sent: now_() })); out.dueSoon++;
     } else if (left <= 0 && (!s.breach_sent_at || hoursBetween_(s.breach_sent_at) >= repeatH)) {
       const first = !s.breach_sent_at;
-      notify_('TAT_BREACH', r, Object.assign(base, { overdue: Math.round(-left) }));
       withLock_(() => writeRow_('Stage_Log', findById_('Stage_Log', s.stage_id), { breached: 'TRUE', breach_sent_at: now_(), escalations: num_(s.escalations) + 1 }));
       convSystem_(null, r, (first ? 'TAT breached' : 'TAT escalation #' + (num_(s.escalations) + 1)) + ' at stage ' + ST_LABEL[s.stage] + ' (owner ' + owner.role + ', overdue ' + Math.round(-left) + ' h).');
       first ? out.breached++ : out.escalated++;

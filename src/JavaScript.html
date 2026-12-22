@@ -71,7 +71,7 @@ function modal(title, body, buttons) {
 function ask(title, label, opts) {
   opts = opts || {};
   return new Promise(res => {
-    const ta = h(opts.input ? 'input' : 'textarea', { placeholder: opts.ph || '', value: opts.value || '' });
+    const ta = h(opts.input ? 'input' : 'textarea', { type: opts.input && opts.type ? opts.type : null, placeholder: opts.ph || '', value: opts.value || '' });
     modal(title, h('div', {}, opts.note ? h('div', { class: 'alert info' }, opts.note) : null, h('label', { class: 'f' }, label), ta), [
       { label: 'Cancel', fn: (e, c) => { c(); res(null); } },
       { label: opts.ok || 'OK', cls: opts.cls || 'primary', fn: (e, c) => { const v = ta.value.trim(); if (opts.required !== false && !v) { toast('Required', true); return; } c(); res(v); } }]);
@@ -898,9 +898,9 @@ VIEWS.hr = async p => {
     ['Interviews', r => r.status === 'INTERVIEWS'], ['Offer released', r => r.status === 'OFFER_RELEASED'], ['On hold', r => r.status === 'ON_HOLD']];
   const remindAll = e => act(e.target, () => call('admin.remindAll', { dryRun: true })).then(p => {
     if (!p.count) return toast('Nothing is pending with anyone right now.');
-    modal('Send reminders to everyone with a pending action', h('div', {}, h('p', {}, p.count + ' requisition(s) – one email to each person the action is pending with. BA undertakings get a fresh link.'),
-      table([{ l: 'Req', k: 'req_id' }, { l: 'Position', k: 'designation' }, { l: 'Stage', k: 'status' }, { l: 'Pending with', f: x => x.role + ': ' + x.to }], p.items)),
-      [{ label: 'Cancel', fn: (ev, c) => c() }, { label: 'Send ' + p.count + ' reminder(s)', cls: 'primary', fn: (ev, c) => act(ev.target, () => call('admin.remindAll', {}), 'Reminders sent').then(() => c()) }]); });
+    modal('Send reminders to everyone with a pending action', h('div', {}, h('p', {}, 'ONE e-mail per person (' + p.people + ' people) listing everything pending with them – not one per requisition. BA undertakings get a fresh signing link.'),
+      table([{ l: 'Person', k: 'to' }, { l: 'Req', k: 'req_id' }, { l: 'What', k: 'designation' }], p.items.slice().sort((a, b) => a.to.localeCompare(b.to)))),
+      [{ label: 'Cancel', fn: (ev, c) => c() }, { label: 'Send ' + p.people + ' e-mail(s)', cls: 'primary', fn: (ev, c) => act(ev.target, () => call('admin.remindAll', {}), 'Reminders sent – one e-mail per person').then(() => c()) }]); });
   return h('div', {}, h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'HR Talent Acquisition desk'), h('button', { class: 'sm primary', onclick: remindAll }, 'Send reminders to all pending')), filterBar(f, nf => go('hr', { filters: nf })),
     h('div', { class: 'stats', style: 'margin-bottom:12px' }, groups.map(g => h('div', { class: 'stat' }, h('b', {}, rows.filter(g[1]).length), h('span', {}, g[0])))),
     table(reqCols.concat([{ l: 'Recruiter', k: 'recruiter_email' }, { l: 'Age (days)', f: r => r.submitted_at ? Math.floor((Date.now() - new Date(r.submitted_at)) / 864e5) : '' }]), rows, r => go(staff() && r.status !== 'DRAFT' ? 'journey' : 'detail', staff() && r.status !== 'DRAFT' ? { req: r.req_id } : { id: r.req_id }), 'No requisitions match.'));

@@ -30,7 +30,7 @@ function sheet_(name) {
   return sh;
 }
 /** Tabs that may be created, and columns that may be appended, without running setup() (added in v3; data already there is untouched). */
-var SELF_HEAL_TABS_ = ['Staff', 'Staff_Cases', 'Position_Charters', 'Role_Assignments', 'Statutory_Rules', 'Salary_Structures', 'Doc_Packages', 'Policy_Library', 'Business_Metrics', 'Onboarding', 'HR_Documents'];
+var SELF_HEAL_TABS_ = ['Candidates', 'Staff', 'Staff_Cases', 'Position_Charters', 'Role_Assignments', 'Statutory_Rules', 'Salary_Structures', 'Doc_Packages', 'Policy_Library', 'Business_Metrics', 'Onboarding', 'HR_Documents'];
 
 function headers_(name) {
   if (DB_.head[name] && DB_.head[name].length) return DB_.head[name];
