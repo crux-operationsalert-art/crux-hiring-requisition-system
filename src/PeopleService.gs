@@ -357,7 +357,7 @@ function caseSend_(ctx, a) {
   const existing = J_(c0.docs, []);
   // Who signs: HR by default; a saved signatory when HR picks one (kept on the case for the letters that follow).
   if (a.signatory !== undefined && String(a.signatory || 'HR') !== String(d.signatory_id || 'HR')) {
-    const sg = sigById_(a.signatory); if (!sg) throw new Error('Choose who signs the letters.');
+    const sg = sigById_(a.signatory); if (!sg) throw new Error('That signatory is no longer in the saved list – reload the page and choose who signs again.');
     withLock_(() => { const c = findById_('Staff_Cases', a.case_id), dd = J_(c.data, {}); dd.signatory_id = sg.id === 'HR' ? '' : sg.id; writeRow_('Staff_Cases', c, { data: JSON.stringify(dd) }); });
     a.fresh = true;
   }
