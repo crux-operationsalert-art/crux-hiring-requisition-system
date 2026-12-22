@@ -92,6 +92,34 @@ function fileToPayload(f) {
   return new Promise((res, rej) => { if (!f) return rej(new Error('Choose a file.')); if (f.size > 10 * 1024 * 1024) return rej(new Error('File exceeds 10 MB.'));
     const r = new FileReader(); r.onload = () => res({ name: f.name, mimeType: f.type, base64: String(r.result).split(',')[1] }); r.onerror = () => rej(new Error('Could not read file.')); r.readAsDataURL(f); });
 }
+/** Shows an e-mail exactly as it will go – From, To, CC, BCC, Reply-to, subject, body with signature, attachments – before anything is sent.
+ *  p: preview from the server; o: { title, open(att) → {name,mime,base64}|{mime:'text/html',html}, inline: { cid: dataUrl }, send({to, cc}) , editTo, editCc, sendLabel } */
+function mailPreview(p, o) {
+  const toIn = h('input', { type: 'email', value: [].concat(p.to || []).join(', '), style: 'width:100%' }), ccIn = h('textarea', { rows: 2, style: 'width:100%;font-size:12px' }, (p.cc || []).join(', '));
+  let html = p.html || '<pre style="font-family:Arial,sans-serif;font-size:14px;white-space:pre-wrap;margin:0">' + String(p.body || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</pre>';
+  Object.keys(o.inline || {}).forEach(k => { html = html.split('cid:' + k).join(o.inline[k]); });
+  const frame = h('iframe', { srcdoc: '<base target="_blank"><body style="margin:12px;font-family:Arial,sans-serif">' + html + '</body>', style: 'width:100%;height:42vh;border:1px solid #dfe6f1;border-radius:6px;background:#fff' });
+  const row = (k, v) => h('tr', {}, h('td', { style: 'width:90px;padding:4px 8px 4px 0;vertical-align:top;color:#5b6b82' }, k), h('td', { style: 'padding:4px 0' }, v));
+  const atts = (p.attachments || []).map((a, i) => h('div', { class: 'row', style: 'gap:8px;align-items:center;padding:3px 0' }, h('span', {}, '📎'),
+    h('span', { class: 'grow' }, h('b', {}, a.name), h('span', { class: 'small muted' }, ' – ' + a.label + (a.signed_by ? ' · signed ' + a.signed_by + (a.signed ? ' (signature + stamp)' : ' (no signature image)') : ''))),
+    o.open && !a.inline ? h('button', { class: 'sm', onclick: () => docViewer('Attachments – ' + (p.subject || ''), p.attachments.filter(x => !x.inline).map(x => ({ label: x.label, get: () => o.open(x) })), p.attachments.filter(x => !x.inline).indexOf(a)) }, 'Open') : null));
+  const body = h('div', {},
+    !p.route_ok ? h('div', { class: 'alert bad' }, 'Cannot send yet – ' + (p.route_note || 'no sending route')) : null,
+    p.already_sent ? h('div', { class: 'alert warn small' }, 'This was already sent once – sending again needs the reason you gave.') : null,
+    h('table', { style: 'width:100%;border-collapse:collapse;font-size:13px' },
+      row('From', h('b', {}, p.from)),
+      row('To', o.editTo === false ? h('span', {}, [].concat(p.to).join(', ')) : toIn),
+      row('CC', o.editCc === false ? h('span', {}, (p.cc || []).join(', ') || '—') : ccIn),
+      (p.bcc || []).length ? row('BCC', h('details', {}, h('summary', {}, p.bcc.length + ' people (hidden from each other)'), h('div', { class: 'small' }, p.bcc.join(', ')))) : null,
+      row('Reply-to', p.reply_to || p.from), row('Subject', h('b', {}, p.subject)),
+      row('Attached', atts.length ? h('div', {}, atts) : '—')),
+    h('div', { class: 'small muted', style: 'margin:8px 0 4px' }, 'The message, exactly as the recipient will see it (with the signature):'), frame,
+    h('div', { class: 'small muted', style: 'margin-top:6px' }, 'Sent from ' + p.from + ' – the copy stays in its Sent folder. Nothing goes until you press Send.'));
+  wideModal(o.title || 'Check the e-mail before sending', body, [{ label: 'Cancel – do not send', fn: (e, c) => c() },
+    { label: o.sendLabel || 'Send now', cls: 'primary', fn: (e, c) => act(e.target, async () => { if (!p.route_ok) throw new Error(p.route_note || 'No sending route.');
+      const to = toIn.value.trim(); if (o.editTo !== false && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(to)) throw new Error('Give one valid To address.');
+      await o.send({ to: o.editTo === false ? undefined : to, cc: o.editCc === false ? undefined : ccIn.value }); c(); }) }]);
+}
 /** A photo or scan of a signature → a PNG with a clear background, cropped to the ink (done here, before upload). */
 function signatureToPng(f) {
   return new Promise((res, rej) => { if (!f) return rej(new Error('Choose the signature image.')); if (!/^image\//.test(f.type)) return rej(new Error('The signature must be an image (photo or scan).'));

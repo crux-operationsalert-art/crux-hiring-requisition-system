@@ -44,17 +44,28 @@ function bannerRecipients_(o, bccText) {
 function bannerRecipientsApi_(ctx, onbId) { govReq_(ctx); const o = onbRow_(onbId), r = bannerRecipients_(o); r.saved_list = setting_('WELCOME_BCC') || props_().getProperty('WELCOME_BCC') || '';
   const last = readAll_('Activity_Log').filter(l => l.action === 'WELCOME_SENT' && (l.entity_id === onbId || l.record_id === onbId)).pop(); r.last_sent = last ? (last.at || last.timestamp || last.created_at) : ''; return r; }
 /** Send the welcome announcement: the banner inline (and attached) in its own e-mail, separate from the joining kit. */
-function bannerSend_(ctx, onbId, a) {
-  govReq_(ctx);
-  const o = onbRow_(onbId), r = bannerRecipients_(o, a.bcc);
-  if (!r.bcc.length && !a.allow_no_bcc) throw new Error('Add the BCC list (who should receive the announcement).');
+/** The announcement e-mail as it will go (shared by the preview and the send). */
+function bannerMail_(ctx, o, a) {
+  const r = bannerRecipients_(o, a.bcc);
   if (str_(a.official_email) && isEmail_(a.official_email)) { r.to = uniq_(r.to.filter(x => x !== r.official).concat([String(a.official_email).toLowerCase()])); r.bcc = r.bcc.filter(x => r.to.indexOf(x) < 0); }
-  const saved = bannerSave_(ctx, onbId, a.png), f = bannerDraft_(ctx, onbId), png = DriveApp.getFileById(saved.file_id).getBlob().setName('welcome.png');
-  const subj = 'Welcome ' + o.subject_name + ' – ' + o.designation + (o.location ? ', ' + o.location : '');
+  const f = bannerDraft_(ctx, o.onb_id), subj = 'Welcome ' + o.subject_name + ' – ' + o.designation + (o.location ? ', ' + o.location : '');
   const txt = str_(a.message, 2000) || ('Dear All,\n\nPlease join us in welcoming ' + o.subject_name + ', who has joined Crux as ' + o.designation + '. ' + (f.intro || '') + '\n\nPlease extend your support and a warm welcome.');
   const sign = signaturePlain_(signer_()), hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in';
   const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1d2433">' + esc_(txt).replace(/\n/g, '<br>') + '<br><br><img src="cid:welcome" style="max-width:100%;border-radius:6px" alt="Welcome ' + esc_(o.subject_name) + '"><br><br>' + esc_(sign).replace(/\n/g, '<br>') + '</div>';
-  hrSend_(r.to, subj, txt + '\n\n' + sign, { html: html, bcc: r.bcc, replyTo: hrm, inline: { welcome: png }, attachments: [png.copyBlob().setName(saved.name)] });
+  return { r: r, subj: subj, txt: txt, sign: sign, html: html, hrm: hrm };
+}
+/** What the announcement will look like – nothing is sent or saved. */
+function bannerPreview_(ctx, onbId, a) {
+  govReq_(ctx); const o = onbRow_(onbId), m = bannerMail_(ctx, o, a || {}), rt = hrRoute_();
+  return { from: hrAddr_(), route_ok: rt.ok, route_note: rt.ok ? '' : rt.note, to: m.r.to, cc: [], bcc: m.r.bcc, reply_to: m.hrm, subject: m.subj, body: m.txt + '\n\n' + m.sign, html: m.html,
+    attachments: [{ label: 'Welcome banner (also shown inside the e-mail)', name: 'Welcome_' + o.subject_name.replace(/[^\w]+/g, '_') + '.png', inline: 'welcome' }] };
+}
+function bannerSend_(ctx, onbId, a) {
+  govReq_(ctx);
+  const o = onbRow_(onbId), m = bannerMail_(ctx, o, a), r = m.r;
+  if (!r.bcc.length && !a.allow_no_bcc) throw new Error('Add the BCC list (who should receive the announcement).');
+  const saved = bannerSave_(ctx, onbId, a.png), png = DriveApp.getFileById(saved.file_id).getBlob().setName('welcome.png');
+  hrSend_(r.to, m.subj, m.txt + '\n\n' + m.sign, { html: m.html, bcc: r.bcc, replyTo: m.hrm, inline: { welcome: png }, attachments: [png.copyBlob().setName(saved.name)] });
   if (a.bcc !== undefined && str_(a.bcc) !== String(setting_('WELCOME_BCC'))) putSetting_(ctx, 'WELCOME_BCC', str_(a.bcc, 20000), 'Welcome announcement – BCC list');
   audit_(ctx, 'WELCOME_SENT', 'Onboarding', onbId, o.req_id, 'welcome', '', r.to.length + ' to, ' + r.bcc.length + ' bcc', 'To: ' + r.to.join(', ') + ' · BCC ' + r.bcc.length + ' recipients');
   return { to: r.to, bcc_count: r.bcc.length, file: saved.name, sent_at: now_() };

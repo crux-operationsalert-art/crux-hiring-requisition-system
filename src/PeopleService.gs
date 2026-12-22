@@ -366,14 +366,19 @@ function caseSend_(ctx, a) {
   if (a.supersede && !prevDocs.length) throw new Error('Nothing has been e-mailed yet for this case, so there is nothing to replace.');
   if (a.supersede) a.fresh = true;
   const prev = prevDocs.length ? { dates: uniq_(prevDocs.map(x => longDate_(String(x.emailed_at || x.at).slice(0, 10)))), refs: prevDocs.map(x => x.ref), reason: str_(a.reason, 300) } : null;
-  const recs = types.map(t => (a.fresh ? null : existing.slice().reverse().find(x => x.type === t && !x.emailed_to)) || caseMakeDoc_(ctx, a.case_id, t));
+  // Sending after a preview: attach exactly the letters that were previewed (same refs), never new ones.
+  const byRef = Array.isArray(a.refs) && a.refs.length ? a.refs.map(r => existing.find(x => x.ref === r && !x.emailed_to)) : null;
+  if (byRef && byRef.some(x => !x)) throw new Error('These letters changed since the preview – open the preview again.');
+  const recs = byRef || types.map(t => (a.fresh ? null : existing.slice().reverse().find(x => x.type === t && !x.emailed_to)) || caseMakeDoc_(ctx, a.case_id, t));
   let emailed = '';
-  if (a.email) {
+  if (a.email || a.preview) {
     const to = str_(a.to, 120).toLowerCase() || d.email || s.email; if (!to || !isEmail_(to) || kitEmailProblem_(to)) throw new Error('Give a valid e-mail address for ' + s.name + (to ? ' (' + (kitEmailProblem_(to) || 'not valid') + ')' : '') + '.');
     const hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', c = findById_('Staff_Cases', a.case_id);
     const subj = (prev ? 'Revised – please ignore the earlier e-mail – ' : '') + (c.kind === 'EXIT' ? { RESIGN_NOTICE: 'Resignation', RESIGN_SHORT: 'Resignation', ABSCONDED: 'Unauthorised absence', TERMINATED: 'Employment' }[c.subtype] + ' – ' : '') + recs.map(r => r.label).join(', ') + ' – ' + s.name;
     const body = caseMailBody_(c, s, recs, prev) + '\n\n' + signaturePlain_(signer_());
-    const cc = docCc_(to, branchCc_(s.branch).concat(emails_(str_(a.cc, 1000))));
+    const cc = a.cc_exact !== undefined ? emails_(str_(a.cc_exact, 2000)).filter(e => e !== to) : docCc_(to, branchCc_(s.branch).concat(emails_(str_(a.cc, 1000))));
+    if (a.preview) { const rt = hrRoute_(); return { preview: { from: hrAddr_(), route_ok: rt.ok, route_note: rt.ok ? '' : rt.note, to: to, cc: cc, reply_to: hrm, subject: subj.slice(0, 240), body: body,
+      attachments: recs.map(r => ({ ref: r.ref, label: r.label, name: r.name + '.pdf', pdf: r.pdf, signed_by: r.signed_by || '', signed: !!r.signed })), supersedes: prev ? prev.refs : [] } }; }
     hrSend_(to, subj.slice(0, 240), body, { html: esc_(body).replace(/\n/g, '<br>'), cc: cc, replyTo: hrm, attachments: recs.map(r => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf')) });
     emailed = to;
   }

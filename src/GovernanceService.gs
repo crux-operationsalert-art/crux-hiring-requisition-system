@@ -396,6 +396,21 @@ function govPreflight_(ctx, onbId) {
  * a.sender: 'RELAY' (from hr@ through the HR relay) or 'APP' (from the app account, named Crux India HR, replies to hr@).
  * Safe against double clicks and retries; nothing is marked issued unless the email went.
  */
+/** The joining-kit e-mail parts of a package: documents, policy, attachment names, the message. */
+function govMailParts_(o, pk) {
+  const pdocs = J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(d => d && d.audience === 'EMPLOYEE' && d.pdf_file_id), doc = pdocs.find(d => d.doc_type === 'APPOINTMENT_PACK') || pdocs[0];
+  const pol = govCompanyPolicy_(), att = pdocs.map(d => ({ label: ({ APPOINTMENT_PACK: 'Appointment letter', SOP: 'SOP', CNDA: 'Confidentiality Agreement', ASSET_FORM: 'Asset Issue Form', JOB_DESCRIPTION: 'Job description' }[d.doc_type] || d.title || d.doc_type), name: kitFileName_(o, d.doc_type, d.version, true, govKit_(o, {})) + '.pdf', file_id: d.pdf_file_id, doc_id: d.doc_id }));
+  if (pol) att.push({ label: 'Company policy and code of conduct', name: kitPolicyFileName_(pol), file_id: pol.file_id, policy: true });
+  return { pdocs: pdocs, pol: pol, att: att, mail: govWelcomeMail_(o, doc, pol, pdocs) };
+}
+/** Exactly what "Send" will e-mail – shown to HR before sending. Nothing is sent. */
+function govMailPreview_(ctx, onbId) {
+  govReq_(ctx);
+  const pf = govPreflight_(ctx, onbId); if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; '));
+  const o = onbRow_(onbId), pk = govLatestPkg_(onbId, 'EMPLOYEE'), mp = govMailParts_(o, pk);
+  return { from: hrAddr_(), route_ok: pf.from_ok, route_note: pf.from_ok ? '' : pf.from_note, to: pf.recipient, cc: pf.cc, bcc: [], reply_to: emails_(setting_('HR_EMAIL'))[0] || hrAddr_(), subject: mp.mail.subject, body: mp.mail.plain, html: mp.mail.html,
+    attachments: mp.att.map(x => ({ label: x.label, name: x.name, doc_id: x.doc_id || '', policy: !!x.policy })), already_sent: pf.status === 'ALREADY_SENT' };
+}
 function govSend_(ctx, onbId, a) {
   govReq_(ctx); a = a || {};
   const pf = govPreflight_(ctx, onbId);
@@ -410,12 +425,11 @@ function govSend_(ctx, onbId, a) {
     if (pk.email_status === 'SENDING' && (Date.now() - new Date(pk.sent_at || pk.created_at).getTime()) < 120000) throw new Error('This package is being sent right now.');
     writeRow_('Doc_Packages', pk, { email_status: 'SENDING', sent_at: now_(), send_key: uid_('SK') }); finish_();
   } finally { lock.releaseLock(); }
-  const pdocs = J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(d => d && d.audience === 'EMPLOYEE' && d.pdf_file_id), doc = pdocs.find(d => d.doc_type === 'APPOINTMENT_PACK') || pdocs[0];
-  const pol = govCompanyPolicy_(), files = pdocs.map(d => DriveApp.getFileById(d.pdf_file_id).getBlob().setName(kitFileName_(o, d.doc_type, d.version, true, govKit_(o, {})) + '.pdf'));
-  if (pol) files.push(DriveApp.getFileById(pol.file_id).getBlob().setName(kitPolicyFileName_(pol)));
-  const mail = govWelcomeMail_(o, doc, pol, pdocs), to = pf.recipient;
+  const mp = govMailParts_(o, pk), pdocs = mp.pdocs, mail = mp.mail, to = pf.recipient, cc = a.cc_exact !== undefined ? emails_(str_(a.cc_exact, 2000)).filter(e => e !== to) : pf.cc;
+  const files = mp.att.map(x => DriveApp.getFileById(x.file_id).getBlob().setName(x.name));
+  pf.cc = cc;
   try {
-    const sent = hrSend_(to, mail.subject, mail.plain, { html: mail.html, cc: pf.cc, attachments: files, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR') }), ref = sent.id || '';
+    const sent = hrSend_(to, mail.subject, mail.plain, { html: mail.html, cc: cc, attachments: files, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR') }), ref = sent.id || '';
     const from = sent.from + ' (' + sent.via + ')';
     withLock_(() => {
       const p2 = findById_('Doc_Packages', pk.pkg_id), h = J_(p2.history, []); h.push({ at: now_(), by: ctx.email, action: a.resend_reason ? 'RESENT' : 'SENT', note: (a.resend_reason || '') + ' · from ' + from });

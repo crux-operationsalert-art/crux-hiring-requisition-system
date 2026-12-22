@@ -146,3 +146,6 @@ This repository is public. This file holds no employee names, salaries or person
 | Tell Vicky to ignore the earlier e-mail | "Send corrected e-mail": fresh signed letters; subject "Revised – please ignore…"; body cites dates/refs; earlier letters marked replaced | v3 P17 |
 | Remove jurisdiction paragraph from letters | Removed from all staff letters; kept in the appointment letter clause 20, CNDA and exit undertaking (agreements) | v3 P6, P15 |
 | (found) "from ." when DOJ missing | Relieving omits period; experience certificate needs DOJ (editable in Details) | v3 P16b |
+
+### v5.6 – Preview before every e-mail (HR instruction 22-Dec-2026)
+No e-mail leaves without a preview: exit/staff letters, bonafide/experience certificates, the joining kit and the welcome announcement each open a "check before sending" window showing From, To, CC (editable for letters and kit), BCC, Reply-to, subject, the message exactly as rendered with the signature, and every attachment (openable). Send attaches exactly the previewed letters (same reference numbers); a stale preview is refused. Tests: v3 P20, P21, G6p, W0; UI U5p.

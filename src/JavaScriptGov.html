@@ -107,9 +107,10 @@ async function bannerDialog(o) {
     { label: 'Save to the employee folder', fn: e => act(e.target, async () => { const r = await call('banner.save', { id: o.onb_id, png: png() }); toast('Saved as ' + r.name); }) },
     { label: 'Send the welcome announcement', cls: 'primary', fn: (e, c) => act(e.target, async () => {
       const n = new Set((bccIn.value.match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(x => x.toLowerCase())).size;
-      if (!(await confirmBox('Send the welcome announcement?', 'To: ' + (rc.to || []).concat(offIn.value.trim() ? [offIn.value.trim()] : []).join(', ') + '\nBCC: ' + n + ' people (hidden from each other)', 'Send now'))) return;
-      const r = await call('banner.send', { id: o.onb_id, png: png(), bcc: bccIn.value, official_email: offIn.value.trim(), message: msg.value });
-      c(); toast('Welcome announcement sent – To ' + r.to.join(', ') + ', BCC ' + r.bcc_count); }) }]);
+      if (!n) throw new Error('Add the BCC list (who should receive the announcement).');
+      const args = { id: o.onb_id, bcc: bccIn.value, official_email: offIn.value.trim(), message: msg.value }, img = png(), pv = await call('banner.preview', args);
+      mailPreview(pv, { title: 'Welcome announcement – check before sending', editTo: false, editCc: false, inline: { welcome: 'data:image/png;base64,' + img }, sendLabel: 'Send to ' + (pv.to.length + pv.bcc.length) + ' people',
+        send: async () => { const r = await call('banner.send', Object.assign({ png: img }, args)); c(); toast('Welcome announcement sent – To ' + r.to.join(', ') + ', BCC ' + r.bcc_count); } }); }, 'Preview ready') }]);
   setTimeout(redraw, 50);
 }
 function govJump(o, target, refresh) {
@@ -401,7 +402,11 @@ function govSendDialog(o, pf, done) {
     c(); govSendDialog(o, next, done); }, 'Decisions recorded – documents regenerated') });
   if (pf.status === 'READY' || pf.status === 'ALREADY_SENT') buttons.push({ label: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send now', cls: 'primary', fn: (x, c) => act(x.target, async () => {
     if (dirty.size) throw new Error('You changed something above – click "Apply changes and regenerate" first, then send.');
-    await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined }); c(); done(); }, 'Sent to ' + pf.recipient) });
+    if (pf.status === 'ALREADY_SENT' && !reason.value.trim()) throw new Error('Give the reason for sending again.');
+    const pv = await call('gov.mailPreview', { id: o.onb_id });
+    mailPreview(pv, { title: 'Joining kit e-mail to ' + pf.employee + ' – check before sending', editTo: false, sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail',
+      open: x => x.doc_id ? call('gov.download', { doc_id: x.doc_id }) : Promise.reject(new Error('The company policy is attached from the policy library.')),
+      send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, cc_exact: v.cc }); toast('Sent to ' + pf.recipient); c(); done(); } }); }, 'Preview ready') });
   modal('Issue onboarding documents – ' + pf.employee, body, buttons);
 }
 function govSalVersions(list, done) {

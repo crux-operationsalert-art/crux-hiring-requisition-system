@@ -111,8 +111,12 @@ function staffLetterDlg(r) {
     body.appendChild(h('div', { class: 'grid' }, field({ k: 'gender', l: 'Salutation', t: 'select', o: [['', '–'], ['F', 'Ms.'], ['M', 'Mr.']] }, m), field({ k: 'email', l: 'E-mail it to (optional)', t: 'email' }, m)));
   }; draw();
   const run = (e, c, email) => act(e.target, async () => { const x = await call('staff.case', { staff_id: r.staff_id, kind: 'LETTER', subtype: m.subtype, data: m });
-    const cs = x.cases[0]; const y = await call('staff.doc', { case_id: cs.case_id, type: m.subtype, email: email, to: m.email }); c();
-    dlFile(null, () => call('staff.file', { case_id: cs.case_id, file_id: y.last.pdf })); go('person', { id: r.staff_id }); }, email ? 'Letter e-mailed' : 'Letter ready');
+    const cs = x.cases[0];
+    if (email) { const base = { case_id: cs.case_id, types: [m.subtype], to: m.email, fresh: true }, pv = (await call('staff.send', Object.assign({ preview: true }, base))).preview; c();
+      mailPreview(pv, { title: 'E-mail the ' + (m.subtype === 'BONAFIDE' ? 'bonafide' : 'experience') + ' certificate to ' + r.name + ' – check before sending', sendLabel: 'Send this e-mail', open: a => call('staff.file', { case_id: cs.case_id, file_id: a.pdf }),
+        send: async v => { await call('staff.send', { case_id: cs.case_id, types: [m.subtype], email: true, to: v.to, cc_exact: v.cc, refs: pv.attachments.map(a => a.ref) }); toast('Letter e-mailed to ' + v.to); go('person', { id: r.staff_id }); } }); return; }
+    const y = await call('staff.doc', { case_id: cs.case_id, type: m.subtype, email: false, to: m.email }); c();
+    dlFile(null, () => call('staff.file', { case_id: cs.case_id, file_id: y.last.pdf })); go('person', { id: r.staff_id }); }, email ? 'Preview ready' : 'Letter ready');
   modal('Letter for ' + r.name, body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Create PDF', fn: (e, c) => run(e, c, false) }, { label: 'Create and e-mail', cls: 'primary', fn: (e, c) => run(e, c, true) }]);
 }
 function staffExitDlg(r) {
@@ -144,9 +148,14 @@ VIEWS.person = async p => {
     const sendIt = async (el, supersede) => { if (!sel.size) throw new Error('Tick at least one letter.');
       let reason = '';
       if (supersede) { reason = await ask('Corrected e-mail – the employee is asked to ignore the earlier one', 'Reason shown to the employee (optional)', { required: false, value: 'the earlier letters were sent without the authorised signature and the Company stamp', note: 'Earlier e-mail(s) being replaced: ' + live.map(x => x.label + ' ' + x.ref + ' (' + fmtD(String(x.emailed_at || x.at).slice(0, 10)) + ')').join('; ') + '. Fresh signed letters will be made for what you have ticked.' }); if (reason === null) return; }
-      const to = await ask((supersede ? 'Corrected e-mail – ' : 'E-mail ') + sel.size + ' letter(s) together – from ' + d.from, 'Send to', { input: true, value: c.data.email || s.email || '', note: 'Signed by ' + sgSel.options[sgSel.selectedIndex].text + ' with the Company stamp. Copy (CC): ' + (d.cc.join(', ') || 'none') + (ccExtra.value.trim() ? ', ' + ccExtra.value.trim() : '') + '. Sent from ' + d.from + ' – the copy stays in its Sent folder.' }); if (!to) return;
-      return act(el, async () => { const y = await call('staff.send', { case_id: c.case_id, types: Array.from(sel), email: true, to: to, cc: ccExtra.value.trim(), signatory: signer, supersede: !!supersede, reason: reason || '' });
-        toast(y.last.refs.length + ' letter(s) sent in one e-mail to ' + y.last.emailed_to + (supersede ? ' – the earlier e-mail is marked as replaced' : '')); reload(); }); };
+      return act(el, async () => {
+        const base = { case_id: c.case_id, types: Array.from(sel), to: c.data.email || s.email || '', cc: ccExtra.value.trim(), signatory: signer, supersede: !!supersede, reason: reason || '' };
+        const pv = (await call('staff.send', Object.assign({ preview: true }, base))).preview;
+        mailPreview(pv, { title: (supersede ? 'Corrected e-mail' : 'E-mail') + ' to ' + s.name + ' – check before sending', sendLabel: 'Send this e-mail',
+          open: x => call('staff.file', { case_id: c.case_id, file_id: x.pdf }),
+          send: async v => { const y = await call('staff.send', Object.assign({}, base, { email: true, to: v.to, cc_exact: v.cc, refs: pv.attachments.map(x => x.ref) }));
+            toast(y.last.refs.length + ' letter(s) sent in one e-mail to ' + y.last.emailed_to + (supersede ? ' – the earlier e-mail is marked as replaced' : '')); reload(); } });
+      }, 'Preview ready'); };
     const docBtns = c.status === 'OPEN' && c.kind === 'EXIT' ? h('div', { style: 'margin:8px 0;padding:8px;background:#f6f8fb;border-radius:8px' }, h('b', { class: 'small' }, 'Letters – tick the ones to send together in one e-mail'),
       c.past ? h('div', { class: 'small muted' }, 'The last working day has passed – the letters and the e-mail say "was", and the wording follows the checklist ticks below (handover, assets, undertaking, settlement).') : null,
       h('div', { style: 'margin:6px 0' }, types.map(t => { const sentTo = (c.docs.filter(x => x.type === t && x.emailed_to && !x.superseded).pop() || {}).emailed_to;
