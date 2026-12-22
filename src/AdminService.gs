@@ -376,7 +376,8 @@ const DATA_FIXES_ = [
   { id: '2026-12-15-o', note: 'Joining kit spec v1.0: authorised signatory Virendra Pal, Managing Director; role designs drafted for charters that only had placeholder KPIs; old "(proposed)" terms replaced by the spec terms', run: ctx => kitSpecMigrate_(ctx) },
   { id: '2026-12-16-p', note: 'Requisitions follow their onboardings (candidates, offer / filled, HR checks verified from approvals) – stops false TAT reminders; joiners whose kit was sent are added to the staff register', run: ctx => reqSyncAll_(ctx) + ' · ' + staffLinkAll_(ctx) },
   { id: '2026-12-16-q', note: 'Staff register: one key per person (employee codes are shared within branches); void letters/exits opened on a shared code (they could land on the wrong person)', run: ctx => staffRekey_(ctx) },
-  { id: '2026-12-18-r', note: 'HR signs every document by default (HR instruction 18-Dec): authorised signatory Shantanu Suravase, AVP Human Resources and Business Intelligence', run: ctx => hrSignatoryDefault_(ctx) }
+  { id: '2026-12-18-r', note: 'HR signs every document by default (HR instruction 18-Dec): authorised signatory Shantanu Suravase, AVP Human Resources and Business Intelligence', run: ctx => hrSignatoryDefault_(ctx) },
+  { id: '2026-12-22-s', note: 'People with an exit in progress: status follows the last working day (Serving notice → Resigned / Terminated once it has passed)', run: ctx => staffSyncExits_(ctx) }
 ];
 function hrSignatoryDefault_(ctx) {
   if (!setting_('DOC_SIGNATORY_NAME')) return 'no signatory configured yet – set it in Settings';

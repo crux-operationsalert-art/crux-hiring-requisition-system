@@ -54,6 +54,7 @@ function dailyJobs_() {
 function hourlyJobs_() {
   let out = {};
   try { out = tatScan_(); } catch (e) { console.error(e); }
+  try { out.exits = staffSyncExits_(null); } catch (e) { console.error('exit status', e); }
   try { out.digest = digestDaily_(); } catch (e) { console.error('digest', e); }
   try { out.mail = processMailQueue_(); } catch (e) { console.error(e); }
   return out;

@@ -24,7 +24,7 @@ function staffHr_(ctx) { if (!isStaff_(ctx)) throw new Error('The staff register
 function staffKey_(branch, code, name) { return (String(branch).trim() + ':' + String(code).trim() + ':' + String(name || '').replace(/[^A-Za-z]/g, '')).toUpperCase().replace(/\s+/g, ''); }
 /** Give every register row its own key and void any letter/exit that was opened on a shared key (it may have landed on the wrong person). */
 function staffRekey_(ctx) {
-  const all = readAll_('Staff'), cnt = {}; all.forEach(s => { cnt[s.staff_id] = (cnt[s.staff_id] || 0) + 1; });
+  const all = readAll_('Staff'), cnt = {}, oldId = all.map(s => s.staff_id); all.forEach(s => { cnt[s.staff_id] = (cnt[s.staff_id] || 0) + 1; });
   const map = {}, shared = {}; let changed = 0;
   all.forEach(s => { const nid = staffKey_(s.branch, s.emp_code, s.name); if (cnt[s.staff_id] > 1) shared[s.staff_id] = 1; else map[s.staff_id] = nid;
     if (nid !== s.staff_id) { writeRow_('Staff', s, { staff_id: nid }); changed++; } });
@@ -34,6 +34,7 @@ function staffRekey_(ctx) {
       const h = J_(c.history, []); h.push({ at: now_(), by: 'system', action: 'VOID', note: 'Opened on a register record whose employee code is shared by two people (' + c.staff_id + '), so it may be attached to the wrong person. Voided; its letters were not e-mailed and are moved to Drive trash. Start it again from the right person.' });
       J_(c.docs, []).forEach(d => [d.pdf, d.docx].forEach(id => { if (!id || d.emailed_to) return; try { DriveApp.getFileById(id).setTrashed(true); trashed++; } catch (e) { /* already gone */ } }));
       writeRow_('Staff_Cases', c, { status: 'VOID', closed_at: now_(), history: JSON.stringify(h) }); voided++;
+      const pv = J_(c.data, {}).prev_status, ps = pv && all.find((x, i) => oldId[i] === c.staff_id && x.status === staffExitStatus_(c)); if (ps) writeRow_('Staff', ps, { status: pv, updated_at: now_(), updated_by: 'system' });
       audit_(ctx, 'STAFF_CASE_VOID', 'Staff_Cases', c.case_id, '', 'status', c.status, 'VOID', 'Shared employee code ' + c.staff_id);
     } else if (map[c.staff_id] && map[c.staff_id] !== c.staff_id) { writeRow_('Staff_Cases', c, { staff_id: map[c.staff_id] }); moved++; }
   });
@@ -131,6 +132,26 @@ function caseView_(c) { const st = c.kind === 'EXIT' ? caseState_(c) : { past: f
   return Object.assign({}, c, { _row: undefined, data: J_(c.data, {}), checklist: J_(c.checklist, []), docs: J_(c.docs, []), history: J_(c.history, []), past: st.past, suggest: caseSuggest_(c), types: caseDocTypes_(c),
     signatory: sg ? { id: sg.id || 'HR', name: sg.name, designation: sg.designation, has_image: !!sg.file_id } : null }); }
 /** Recommended exit checklist by type (tick-only; each tick needs a note). */
+/** Status of a person with an exit in progress – follows the last working day, not the checklist:
+ *  resigned / terminated with the last working day still ahead → "Serving notice"; once it has passed → "Resigned" / "Terminated";
+ *  absconded → "Absconded" from the start. The checklist and letters can still be completed afterwards. */
+function staffExitStatus_(c) {
+  const d = J_(c.data, {}), past = !!d.lwd && d.lwd <= today_();
+  return { RESIGN_NOTICE: past ? 'RESIGNED' : 'NOTICE', RESIGN_SHORT: past ? 'RESIGNED' : 'NOTICE', ABSCONDED: 'ABSCONDED', TERMINATED: past ? 'TERMINATED' : 'NOTICE' }[c.subtype] || '';
+}
+function staffSyncExit_(ctx, c) {
+  if (!c || c.kind !== 'EXIT' || c.status !== 'OPEN') return false;
+  const s = findById_('Staff', c.staff_id), to = staffExitStatus_(c), d = J_(c.data, {}); if (!s || !to || s.status === to) return false;
+  if (!d.prev_status) { d.prev_status = s.status || 'WORKING'; writeRow_('Staff_Cases', c, { data: JSON.stringify(d) }); }   // so a voided exit can put it back
+  writeRow_('Staff', s, { status: to, lwd: d.lwd || d.absent_from || s.lwd, status_locked: 'TRUE', updated_at: now_(), updated_by: ctx ? ctx.email : 'system' });
+  audit_(ctx, 'STAFF_STATUS', 'Staff', s.staff_id, '', 'status', s.status, to, (EXIT_TYPES_[c.subtype] || c.subtype) + (d.lwd ? ' · last working day ' + d.lwd : ''));
+  return true;
+}
+/** Every open exit (daily, and once as a data fix): status follows the last working day. */
+function staffSyncExits_(ctx) {
+  let n = 0; withLock_(() => readAll_('Staff_Cases').filter(c => c.kind === 'EXIT' && c.status === 'OPEN').forEach(c => { if (staffSyncExit_(ctx, c)) n++; }));
+  return n + ' status(es) updated';
+}
 function exitChecklist_(type) {
   const L = [];
   if (type === 'RESIGN_NOTICE' || type === 'RESIGN_SHORT') L.push(['RESIGNATION', 'Resignation received in writing (date recorded)'], ['ACCEPTANCE', 'Resignation acceptance letter issued with the last working day']);
@@ -184,7 +205,7 @@ function caseOpen_(ctx, a) {
     const id = 'CASE-' + uid_('').slice(0, 8);
     append_('Staff_Cases', { case_id: id, staff_id: s.staff_id, kind: kind, subtype: sub, status: 'OPEN', data: JSON.stringify(d), checklist: JSON.stringify(kind === 'EXIT' ? exitChecklist_(sub) : []), docs: '[]',
       created_by: ctx.email, created_at: now_(), closed_at: '', history: JSON.stringify([{ at: now_(), by: ctx.email, action: 'OPENED', note: kind === 'EXIT' ? EXIT_TYPES_[sub] : STAFF_DOC_LABEL_[sub] }]) });
-    if (kind === 'EXIT' && (sub === 'RESIGN_NOTICE')) writeRow_('Staff', s, { status: 'NOTICE', status_locked: 'TRUE', updated_at: now_(), updated_by: ctx.email });
+    if (kind === 'EXIT') staffSyncExit_(ctx, findById_('Staff_Cases', id));
     audit_(ctx, 'STAFF_CASE_OPENED', 'Staff_Cases', id, '', 'type', '', kind + ':' + sub, s.name);
     return staffGet_(ctx, s.staff_id);
   });
