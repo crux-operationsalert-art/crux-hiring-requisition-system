@@ -127,7 +127,7 @@ function staffSave_(ctx, id, p) {
 }
 
 /* ---------------- cases: letters and exits ---------------- */
-function caseView_(c) { const st = c.kind === 'EXIT' ? caseState_(c) : { past: false }, sg = sigById_(J_(c.data, {}).signatory_id) || govHrSignatory_();
+function caseView_(c) { const st = c.kind === 'EXIT' ? caseState_(c) : { past: false }, sg = sigEffective_(sigById_(J_(c.data, {}).signatory_id) || govHrSignatory_());
   return Object.assign({}, c, { _row: undefined, data: J_(c.data, {}), checklist: J_(c.checklist, []), docs: J_(c.docs, []), history: J_(c.history, []), past: st.past, suggest: caseSuggest_(c), types: caseDocTypes_(c),
     signatory: sg ? { id: sg.id || 'HR', name: sg.name, designation: sg.designation, has_image: !!sg.file_id } : null }); }
 /** Recommended exit checklist by type (tick-only; each tick needs a note). */
@@ -306,7 +306,7 @@ function caseMakeDoc_(ctx, caseId, type) {
     if ((Date.now() - new Date(n1.at).getTime()) < 7 * 864e5) throw new Error('The 7 days given in the absence notice (sent ' + d_(n1.at) + ') have not passed yet.'); d.notice1_date = String(n1.at).slice(0, 10);
     withLock_(() => writeRow_('Staff_Cases', findById_('Staff_Cases', caseId), { data: JSON.stringify(d) })); }
   const seq = J_(c0.docs, []).length + 1, ref = 'CRUX/HR/' + ({ BONAFIDE: 'BON', EXPERIENCE: 'EXP', RESIGN_ACCEPT: 'RSA', RELIEVING: 'REL', EXIT_UNDERTAKING: 'EXU', ABSENCE_NOTICE: 'ABS', ABANDON_LETTER: 'ABD', TERMINATION: 'TRM' }[type]) + '/' + today_().slice(0, 4) + '/' + String(s.emp_code).replace(/[^\w-]/g, '') + '-' + seq;
-  const markup = staffLetterMarkup_(type, s, findById_('Staff_Cases', caseId), ref), sg = sigById_(d.signatory_id) || govHrSignatory_() || { name: '', designation: '' }, lh = letterhead_();
+  const markup = staffLetterMarkup_(type, s, findById_('Staff_Cases', caseId), ref), sg = sigEffective_(sigById_(d.signatory_id) || govHrSignatory_()) || { name: '', designation: '' }, lh = letterhead_();
   const sigs = { COMPANY: { head: 'For ' + shortLegal_(lh), lines: [sg.name, sg.designation, longDate_(today_())].filter(Boolean), image: true }, EMPLOYEE: { lines: [s.name, s.designation, 'Date:'] } };
   const fname = (String(s.name).replace(/[^\w]+/g, '_') + '_' + STAFF_DOC_LABEL_[type].replace(/[^\w]+/g, '_') + '_' + today_()).slice(0, 120);
   const ro = { title: STAFF_DOC_LABEL_[type] + ' – ' + s.name, sigs: sigs, initials: type === 'EXIT_UNDERTAKING' ? 'EMPLOYEE' : '', sigImage: true, signFileId: sg.file_id || '' };

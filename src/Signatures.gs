@@ -10,6 +10,15 @@ function sigById_(id) {
   if (!id || id === 'HR') return govHrSignatory_();
   const x = sigLib_().find(s => s.id === id); return x ? { id: x.id, name: x.name, designation: x.designation, file_id: x.file_id || '', source: 'OTHER' } : null;
 }
+/** Who actually signs: the chosen person only if their signature image is on file (also found by name in the saved list);
+ *  with no uploaded signature, HR signs. fallback_from records whom HR signed in place of. */
+function sigEffective_(c) {
+  if (c && c.file_id) return c;
+  const hr = govHrSignatory_(); if (!c || !c.name || (hr && c.name.toLowerCase() === hr.name.toLowerCase())) return hr || c;
+  const lib = sigLib_().find(x => x.file_id && x.name.toLowerCase() === String(c.name).toLowerCase());
+  if (lib) return { id: lib.id, name: lib.name, designation: lib.designation, file_id: lib.file_id, source: 'OTHER' };
+  return hr ? Object.assign({}, hr, { fallback_from: c.name }) : c;
+}
 function sigListApi_(ctx) {
   if (!isStaff_(ctx) && !has_(ctx, 'MD')) throw new Error('Signatories are managed by HR.');
   const hr = govHrSignatory_();
