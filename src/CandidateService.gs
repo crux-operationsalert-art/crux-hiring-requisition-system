@@ -161,10 +161,10 @@ function candDigestItems_() {
   const out = [], now = nowLocal_(), soon = Utilities.formatDate(new Date(Date.now() + 36 * 36e5), 'Asia/Kolkata', "yyyy-MM-dd'T'HH:mm");
   readAll_('Candidates').forEach(c => {
     const r = findById_('Requests', c.req_id); if (!r || ['CLOSED_UNFILLED', 'REJECTED', 'CANCELLED'].indexOf(r.status) >= 0) return;
-    const to = [r.recruiter_email, candHr_()].filter(isEmail_)[0], link = appUrl_() + '?page=journey&req=' + encodeURIComponent(r.req_id);
+    const to = [r.recruiter_email, candHr_()].filter(isEmail_)[0], link = appUrl_() + '?page=req&id=' + encodeURIComponent(r.req_id);
     J_(c.rounds, []).filter(x => x.status === 'SCHEDULED').forEach(x => {
-      if (x.at && x.at <= now) out.push({ email: to, item: { kind: 'FEEDBACK', req_id: r.req_id, what: c.name + ' – ' + x.label + ' (' + r.designation + ')', when: 'interview was ' + candNice_(x.at) + (x.interviewer_email ? ' with ' + x.interviewer_email : ''), link: link } });
-      else if (x.at && x.at <= soon) out.push({ email: to, item: { kind: 'INTERVIEW', req_id: r.req_id, what: c.name + ' – ' + x.label + ' (' + r.designation + ')', when: candNice_(x.at) + (x.interviewer_email ? ' with ' + x.interviewer_email : ''), link: link } });
+      if (x.at && x.at <= now) out.push({ email: to, item: { kind: 'FEEDBACK', action: 'Record feedback', req_id: r.req_id, what: c.name + ' – ' + x.label + ' (' + r.designation + ')', when: 'interview was ' + candNice_(x.at) + (x.interviewer_email ? ' with ' + x.interviewer_email : ''), link: link } });
+      else if (x.at && x.at <= soon) out.push({ email: to, item: { kind: 'INTERVIEW', action: 'See interview', req_id: r.req_id, what: c.name + ' – ' + x.label + ' (' + r.designation + ')', when: candNice_(x.at) + (x.interviewer_email ? ' with ' + x.interviewer_email : ''), link: link } });
     });
   });
   return out;

@@ -203,9 +203,21 @@ function processMailQueue_() {
   rows.forEach(e => {
     const p = J_(e.payload, null);
     if (!p) return withLock_(() => writeRow_('Email_Log', e, { status: 'FAILED', error: 'Payload missing' }));
+    if (!mailClaim_(e)) return;   // another run (hourly job / every-minute queue) already took this e-mail – never send it twice
     sendLogged_(e.event, e.req_id, p, num_(e.attempts) + 1, e); sent++;
   });
   return sent;
+}
+/** Claim one queued e-mail for this run: under the script lock, re-read its status straight from the sheet and mark it SENDING.
+ *  Two runs reading the queue at the same moment used to send the same e-mail twice (seen 22–23 Dec: every digest arrived twice). */
+function mailClaim_(e) {
+  return withLock_(() => {
+    const sh = sheet_('Email_Log'), col = headers_('Email_Log').indexOf('status') + 1; if (col < 1 || !e._row) return true;
+    const cur = String(sh.getRange(e._row, col, 1, 1).getValues()[0][0]);
+    if (cur !== String(e.status)) return false;
+    sh.getRange(e._row, col, 1, 1).setValues([['SENDING']]); SpreadsheetApp.flush(); e.status = 'SENDING';
+    return true;
+  });
 }
 
 /** Last n data rows of a large tab, read directly (no full-sheet read). */

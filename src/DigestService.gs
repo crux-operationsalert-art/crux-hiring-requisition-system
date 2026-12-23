@@ -3,6 +3,9 @@
  * The hourly TAT scan keeps the stage log up to date (due soon / breached / escalations) and, once a working day,
  * sends the digest. HR's "Remind everyone" button sends the same digest immediately.
  */
+/** What the button in the digest says, per stage. */
+var DIGEST_ACTION_ = { PENDING_DEPT_HEAD: 'Approve or return', PENDING_FINANCE: 'Approve or return', RETURNED: 'Edit and resubmit', DRAFT: 'Complete and submit',
+  APPROVED: 'Start hiring', SOURCING: 'Add candidates', SCREENING: 'Shortlist candidates', INTERVIEWS: 'Update interviews', OFFER_RELEASED: 'Confirm joining' };
 function digestItems_() {
   const now = new Date(), pct = num_(setting_('TAT_DUE_SOON_PCT', 25)) / 100, per = {};
   const add = (email, item) => { email = String(email || '').toLowerCase().trim(); if (!email || !isEmail_(email)) return; (per[email] = per[email] || []).push(item); };
@@ -14,7 +17,7 @@ function digestItems_() {
     const kind = left !== null && left <= 0 ? 'OVERDUE' : left !== null && left <= tat * pct ? 'DUE_SOON' : 'PENDING';
     const item = { kind: kind, req_id: r.req_id, what: (ST_LABEL[s.stage] || s.stage) + ' – ' + (r.designation || '') + (r.location ? ', ' + r.location : ''),
       when: kind === 'OVERDUE' ? 'overdue ' + Math.max(1, Math.round(-left / 24)) + ' day(s) (due ' + d_(s.due_at) + ')' : due ? 'due ' + d_(s.due_at) : 'waiting since ' + d_(r.status_since || r.updated_at),
-      link: appUrl_() + '?page=req&id=' + encodeURIComponent(r.req_id), role: owner.role };
+      link: appUrl_() + '?page=req&id=' + encodeURIComponent(r.req_id), role: owner.role, action: DIGEST_ACTION_[s.stage] || 'Open' };
     owner.emails.forEach(e => add(e, item));
     if (kind === 'OVERDUE') recipients_('ESCALATION', r, { escalate: tatHours_(s.stage, r.priority).escalate }).filter(e => owner.emails.indexOf(e) < 0)
       .forEach(e => add(e, Object.assign({}, item, { kind: 'ESCALATED', role: owner.role + ' (' + owner.emails.join(', ') + ')' })));
@@ -33,11 +36,12 @@ function digestSendFrom_(ctx, per, dryRun) {
     const n = items.length, over = items.filter(x => x.kind === 'OVERDUE' || x.kind === 'ESCALATED').length;
     const subject = 'Your pending items – ' + n + ' item' + (n > 1 ? 's' : '') + (over ? ' (' + over + ' overdue)' : '') + ' – ' + Utilities.formatDate(new Date(), 'Asia/Kolkata', 'dd MMM yyyy');
     const groups = Object.keys(head).filter(k => items.some(x => x.kind === k));
-    const plain = 'Hello,\n\nHere is everything pending with you today, in one e-mail.\n\n' + groups.map(k => head[k] + ':\n' + items.filter(x => x.kind === k).map((x, i) => (i + 1) + '. ' + (x.req_id ? x.req_id + ' – ' : '') + x.what + ' – ' + x.when + '\n   ' + x.link).join('\n')).join('\n\n') + '\n\n' + signaturePlain_(signer_());
+    const plain = 'Hello,\n\nHere is everything pending with you today, in one e-mail.\n\n' + groups.map(k => head[k] + ':\n' + items.filter(x => x.kind === k).map((x, i) => (i + 1) + '. ' + (x.req_id ? x.req_id + ' – ' : '') + x.what + ' – ' + x.when + '\n   ' + (x.action || 'Open') + ': ' + x.link).join('\n')).join('\n\n') + '\n\n' + signaturePlain_(signer_());
     const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f1f3d;max-width:680px"><p>Hello,</p><p>Here is everything pending with you today, in one e-mail.</p>' +
       groups.map(k => '<p style="margin:16px 0 6px;font-weight:bold;color:' + (k === 'OVERDUE' || k === 'ESCALATED' ? '#b3261e' : '#05247a') + '">' + esc_(head[k]) + '</p><table style="border-collapse:collapse;width:100%">' +
         items.filter(x => x.kind === k).map(x => '<tr><td style="padding:7px 10px;border:1px solid #dfe6f1;width:22%;background:#f6f8fb">' + esc_(x.req_id || '') + '</td><td style="padding:7px 10px;border:1px solid #dfe6f1">' + esc_(x.what) +
-          '<div style="color:#5b6b85;font-size:12px">' + esc_(x.when) + (x.kind === 'ESCALATED' ? ' · with ' + esc_(x.role) : '') + '</div></td><td style="padding:7px 10px;border:1px solid #dfe6f1;width:70px"><a href="' + esc_(x.link) + '">Open</a></td></tr>').join('') + '</table>').join('') +
+          '<div style="color:#5b6b85;font-size:12px">' + esc_(x.when) + (x.kind === 'ESCALATED' ? ' · with ' + esc_(x.role) : '') + '</div></td><td style="padding:7px 10px;border:1px solid #dfe6f1;width:150px;text-align:center">' +
+          '<a href="' + esc_(x.link) + '" style="display:inline-block;background:' + (k === 'OVERDUE' ? '#b3261e' : '#05247a') + ';color:#ffffff;text-decoration:none;font-weight:bold;font-size:13px;padding:8px 12px;border-radius:6px">' + esc_((k === 'ESCALATED' ? 'Follow up' : x.action || 'Open')) + ' &rarr;</a></td></tr>').join('') + '</table>').join('') +
       signatureHtml_(signer_()) + '</div>';
     out.push({ to: email, items: n, overdue: over });
     if (dryRun) return;

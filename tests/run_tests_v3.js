@@ -383,6 +383,19 @@ const re1 = call(hr, 'sign.add', { name: 'Manish Gyan Shukla', designation: 'Chi
 ok('P23. Saving the same signatory again keeps their entry (same id, new signature) – a page that chose them can still send', re1.added === sgA.added && re1.list.filter(x => x.name === 'Manish Gyan Shukla').length === 1 &&
   call(hr, 'staff.send', { case_id: vcase.case_id, types: ['EXPERIENCE'], signatory: sgA.added }).cases.find(c => c.case_id === vcase.case_id).signatory.id === sgA.added);
 ok('P24. Exit status follows the last working day for everyone: resigned without full notice, last day 11 Dec (past) → "Resigned" while the checklist is still open', rows('Staff').find(x => x.staff_id === vkId).status === 'RESIGNED' && rows('Staff_Cases').find(c => c.case_id === vcase.case_id).status === 'OPEN');
+// 23-Dec: one digest per person, each task with its own button; a queued e-mail is never sent twice
+const dg0 = (S.mails || []).length; X.props_().deleteProperty('DIGEST_DAY'); X.digestSend_(null, false);
+const elog = S.ss[Object.keys(S.ss)[0]].sheets.Email_Log.data, eh = elog[0], sti = eh.indexOf('status'), qRows = elog.map((r, i) => [r, i]).filter(([r]) => r[sti] === 'QUEUED');
+// another run has already claimed the first queued e-mail
+elog[qRows[0][1]][sti] = 'SENDING';
+X.processMailQueue_(); X.finish_();
+const dgm = (S.mails || []).slice(dg0).filter(m => /^Your pending items/.test(m.subject)), tos2 = dgm.map(m => m.to);
+ok('D1. A queued e-mail already claimed by another run is not sent again', dgm.length === 0 && qRows.length >= 1);
+elog[qRows[0][1]][sti] = 'QUEUED'; X.processMailQueue_(); X.finish_(); X.processMailQueue_(); X.finish_();
+const dgm2 = (S.mails || []).slice(dg0).filter(m => /^Your pending items/.test(m.subject));
+ok('D1b. Released, it goes exactly once even when the queue runs twice', dgm2.length === 1 && elog[qRows[0][1]][sti] === 'SENT');
+const hh = dgm2[0] ? (dgm2[0].opts.htmlBody || dgm2[0].opts.html || dgm2[0].html || '') : '';
+ok('D2. Each task in the digest has its own button saying what to do (e.g. "Record feedback", "Start hiring")', /(Record feedback|Start hiring|Approve or return|Add candidates|See interview|Follow up) &rarr;<\/a>/.test(hh) && (hh.match(/&rarr;<\/a>/g) || []).length >= 1);
 if (process.env.DUMP_STAFF) { ['TERMINATION', 'EXIT_UNDERTAKING'].forEach(t => call(hr, 'staff.doc', { case_id: tm.cases[0].case_id, type: t })); require('fs').mkdirSync('/tmp/staffdocs', { recursive: true }); rows('Staff_Cases').forEach(c => JSON.parse(c.docs || '[]').forEach(d => require('fs').writeFileSync('/tmp/staffdocs/' + d.type + '.docx', Buffer.from(S.drive[d.docx].bytes)))); }
 if (process.env.DUMP_KIT) { fresh(); require('fs').mkdirSync('/tmp/kit', { recursive: true }); rows('HR_Documents').filter(d => ['APPOINTMENT_PACK', 'SOP', 'CNDA', 'ASSET_FORM'].indexOf(d.doc_type) >= 0 && d.docx_file_id && !d.superseded_by).forEach(d => { const f = S.drive[d.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/kit/' + f.name, Buffer.from(f.bytes)); }); }
 if (process.env.DUMP_DOCX) { fresh(); ['A','B'].forEach(k => require('fs').writeFileSync('/tmp/jd/emp_' + k + '.html', X.jdPosterHtml_(X.jdPosterForOnb_(X.onbRow_((k === 'A' ? A : B).onb_id)), 'EMPLOYEE'))); const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }

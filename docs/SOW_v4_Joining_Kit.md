@@ -175,3 +175,6 @@ No e-mail leaves without a preview: exit/staff letters, bonafide/experience cert
 
 ### v5.8.2 – Exit status follows the last working day (22-Dec)
 Before: a person's status changed only when the whole exit checklist was closed (except "serving notice"), so Vicky Salvi (resigned, LWD 11-Dec, 9/11 ticks) still showed Working. Now for every open exit: LWD ahead → Serving notice; LWD passed → Resigned / Terminated; absconded → Absconded; checked hourly and applied once to existing exits (data fix s – on live data only Vicky changes). A voided exit restores the earlier status. Also: re-saving a signatory keeps its id (fix for "Choose who signs the letters"). Tests v3 P23, P24.
+
+### v5.8.3 – Digest delivered once, with a button per task (23-Dec)
+Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails stopped after the 22-Dec 11:13 deploy; but each daily digest arrived twice (logged once) – the hourly job and the every-minute mail queue picked up the same queued row together. Fix: each queued e-mail is claimed under the script lock (re-read from the sheet, marked SENDING) before sending, for ALL app e-mails. Digest: every task has its own button named for the action (Approve or return / Start hiring / Add candidates / Record feedback / Follow up…); interview links fixed to the hire page. Tests v3 D1, D1b, D2.
