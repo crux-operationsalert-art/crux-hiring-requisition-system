@@ -729,8 +729,8 @@ function lifecycleCard(r) {
     r.fill_target_at ? h('div', { class: 'lc' }, h('b', {}, 'Time-to-fill target'), fmtD(r.fill_target_at)) : null),
     h('h3', {}, 'Requirements before HR can start sourcing'), h('div', { class: 'gates' }, r.gates.map(g => h('div', { class: g.met ? 'met' : 'miss' }, (g.met ? '✓ ' : '○ ') + g.label))),
     r.stages.length ? h('details', { open: r.stages.some(s => s.breached) ? true : null }, h('summary', {}, 'Stage history & TAT (' + r.stages.length + ')'),
-      table([{ l: 'Stage', f: s => s.label + (s.cycle > 1 ? ' (c' + s.cycle + ')' : '') }, { l: 'Owner', f: s => [s.owner, h('div', { class: 'small muted' }, s.owner_email)] }, { l: 'Entered', f: s => fmtDT(s.entered_at) },
-        { l: 'Due', f: s => fmtDT(s.due_at) }, { l: 'TAT h', k: 'tat_hours' }, { l: 'Taken h', k: 'hours_taken' }, { l: 'Result', f: s => s.open ? badge(s.breached ? 'FAILED' : 'PENDING', s.breached ? 'Open – overdue' : 'Open') : badge(s.breached ? 'FAILED' : 'APPROVED', s.breached ? 'Breached' : 'Within TAT') }, { l: 'Escalations', k: 'escalations' }], r.stages)) : null);
+      table([{ l: 'Stage', f: s => s.label + (s.cycle > 1 ? ' (c' + s.cycle + ')' : '') }, { l: 'Owner', f: s => [s.open ? h('b', {}, 'Now with: ' + s.owner) : s.owner, h('div', { class: 'small muted' }, s.owner_email)] }, { l: 'Entered', f: s => fmtDT(s.entered_at) },
+        { l: 'Due', f: s => fmtDT(s.due_at) }, { l: 'TAT h', k: 'tat_hours' }, { l: 'Taken h', k: 'hours_taken' }, { l: 'Result', f: s => s.open ? badge(s.breached ? 'FAILED' : 'PENDING', s.breached ? 'Pending now – overdue' : 'Pending now') : badge(s.breached ? 'FAILED' : 'APPROVED', (s.outcome ? String(s.outcome).charAt(0) + String(s.outcome).slice(1).toLowerCase().replace(/_/g, ' ') + ' – ' : 'Done – ') + (s.breached ? 'late' : 'on time')) }, { l: 'Escalations', k: 'escalations' }], r.stages)) : null);
 }
 /** Reminder / ask-for-details buttons: different for each person and stage (worked out by the server). */
 function nudgeBar(r, onDone) {
