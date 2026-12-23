@@ -12,7 +12,7 @@ const NUDGE_GAP_HOURS_ = 2;
 /** What the action pending with the stage owner is, in plain words. */
 function pendingText_(r) {
   switch (r.status) {
-    case ST.PENDING_DEPT_HEAD: return 'Department Head approval is pending with you.';
+    case ST.PENDING_DEPT_HEAD: return 'Your approval' + (firstApprovalRole_(r) === 'Reporting manager' ? ' as reporting manager' : '') + ' is pending.';
     case ST.PENDING_FINANCE: return 'Finance budget approval is pending with you.';
     case ST.PENDING_BA_UNDERTAKING: return 'Your acceptance of the BA undertaking is pending.';
     case ST.RETURNED: return 'This requisition was sent back to you – please update and resubmit it, or cancel it if it is no longer needed.';

@@ -113,8 +113,18 @@ async function bannerDialog(o) {
         send: async () => { const r = await call('banner.send', Object.assign({ png: img }, args)); c(); toast('Welcome announcement sent – To ' + r.to.join(', ') + ', BCC ' + r.bcc_count); } }); }, 'Preview ready') }]);
   setTimeout(redraw, 50);
 }
+/** On the hire page only one step's section shows at a time: open the section holding this element first. */
+function jrReveal(el) {
+  if (!el || !el.closest) return el;
+  const sec = el.closest('.jr-sec'), wrap = sec && sec.closest('.jr-tabs');
+  if (sec && wrap && !wrap.classList.contains('all') && !sec.classList.contains('show')) {
+    wrap.querySelectorAll('.jr-sec').forEach(x => x.classList.toggle('show', x === sec)); if (S.jr) S.jr.tab = sec.id;
+    wrap.querySelectorAll('.jr-step').forEach(c => { const t = document.getElementById(c.dataset.where), cs = t && (t.classList.contains('jr-sec') ? t : t.closest('.jr-sec')); c.classList.toggle('viewing', cs === sec); });
+  }
+  return el;
+}
 function govJump(o, target, refresh) {
-  const sec = id => { const el = document.getElementById(id); if (!el) return; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); };
+  const sec = id => { const el = jrReveal(document.getElementById(id)); if (!el) return; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); };
   const send = () => govSendFlow({ target: null }, o, refresh);
   const roleFix = async () => { const rd = await call('gov.preflight', { id: o.onb_id }), ck = rd.audit.checks.find(c => c.key === 'ROLE') || {};
     if (rd.decisions.some(d => d.key === 'ASG_VALIDATE') && /^[^;]*assignment not validated$/.test(ck.note || '')) return govSendDialog(o, rd, refresh);
@@ -150,7 +160,7 @@ function govEmpCompact(d, o, rd, refresh, open, done) {
     h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: () => govKitView(o, kitDocs) }, 'Read the kit'), h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'E-mail the joining kit')));
   const rec = [['Joining date', o.joining_date ? fmtD(o.joining_date) : '—'], ['Salary', o.comp_amount ? o.comp_basis + ' ' + inr(o.comp_amount) : '—'], ['Reporting to', o.reporting_to], ['Personal e-mail', o.issue_email || o.personal_email], ['Gender', o.gender], ['Employee code', o.employee_code]];
   return h('div', {},
-    h('div', { class: 'card', id: 'gov-sec-docs', style: 'border-left:4px solid ' + (sent ? '#1e8e3e' : '#0a9bff') },
+    h('div', { class: 'card', id: 'gov-sec-docs', style: 'border-left:3px solid ' + (sent ? 'var(--ok)' : 'var(--navy)') },
       h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Next step'), h('span', { class: 'badge ' + (full ? 'ok' : 'warn') }, 'Checks ' + rd.audit.score + '/' + rd.audit.max)), next,
       bad.length ? h('details', { style: 'margin-top:8px' }, h('summary', { class: 'small' }, 'What exactly is missing'), h('ul', { class: 'small' }, bad.map(c => h('li', { class: 'gov-link', role: 'button', onclick: () => govJump(o, c.key, refresh) }, c.label.split(':')[0] + (c.note ? ' – ' + c.note : '') + '  → fix')))) : null),
     h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Joining kit'), pkE ? h('span', { class: 'small muted' }, 'v' + pkE.version + ' · ' + (pkE.status === 'FINAL' ? 'final' : 'draft') + ' · ' + fmtDT(pkE.created_at)) : null),
@@ -222,7 +232,7 @@ VIEWS.govemp = async p => {
       o.hiring_source === 'MD_DIRECT' ? h('span', { class: 'badge warn' }, 'MD-directed direct requirement') : null),
     inJ ? null : h('div', { class: 'muted' }, o.designation + ' · ' + o.department + ' · ' + o.location + ' · ' + o.onb_id + (o.req_id ? ' · ' + o.req_id : '')),
     h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin:10px 0' }, inJ ? h('span', { class: 'small muted' }, 'Record stages:') : null, d.stages.map(st => gStage(st, k => govJump(o, k.replace(/^STAGE_/, 'STAGE_'), refresh)))),
-    open.length ? h('div', { class: 'card', id: 'gov-sec-open', style: 'border-left:4px solid var(--risk)' }, h('h2', {}, 'Open issues (' + open.length + ')'),
+    open.length ? h('div', { class: 'card', id: 'gov-sec-open', style: 'border-left:3px solid var(--risk)' }, h('h2', {}, 'Open issues (' + open.length + ')'),
       h('div', { class: 'small muted' }, 'Blocking items keep documents in DRAFT and stop the email. Every resolution needs evidence and is audited.'),
       open.map(x => h('div', { style: 'padding:8px 0;border-bottom:1px solid #eee' }, h('div', {}, h('span', { class: 'badge ' + (x.blocking ? 'bad' : 'warn') }, x.blocking ? 'Blocking' : 'Note'), ' ', h('b', {}, x.key)),
         h('div', { style: 'margin:4px 0' }, x.text), (x.evidence || []).length ? h('ul', { class: 'small' }, x.evidence.map(e => h('li', {}, e))) : null,
@@ -535,19 +545,32 @@ VIEWS.govcharter = async p => {
 
 /* ================= Hiring: every hire in one list, one next step each; click → the hire's page ================= */
 VIEWS.hiring = async p => {
-  const d = await readCall('hiring.list'), f = Object.assign({ bucket: '', q: '' }, p.filters || {});
-  const rows = d.rows.filter(r => (!f.bucket || r.bucket === f.bucket) && (!f.q || (r.req_id + ' ' + r.designation + ' ' + r.location + ' ' + r.people.map(x => x.name).join(' ')).toLowerCase().indexOf(f.q.toLowerCase()) >= 0));
-  const set = (k, v) => go('hiring', { filters: Object.assign({}, f, { [k]: v }) }, true);
-  const q = h('input', { placeholder: 'Search name, role, branch or HR-2026-…', value: f.q, onkeydown: e => { if (e.key === 'Enter') set('q', e.target.value.trim()); } });
+  const d = await readCall('hiring.list'), f = Object.assign({ bucket: '', q: '', tat: '' }, p.filters || {}), late = d.rows.filter(r => r.tat === 'OVERDUE').length;
+  const tone = r => ({ DONE: 'ok', CLOSED: 'grey', SEND: 'warn', APPROVAL: r.status === 'RETURNED' ? 'warn' : '' }[r.bucket] || 'warn');
+  const tbl = h('div'), chips = h('div', { class: 'opts' });
+  const draw = () => {
+    S.params.filters = Object.assign({}, f);
+    const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = d.rows.filter(r => (!f.bucket || r.bucket === f.bucket) && (!f.tat || r.tat === f.tat) && (!words.length || words.every(w => (r.req_id + ' ' + r.designation + ' ' + r.location + ' ' + (r.department || '') + ' ' + r.people.map(x => x.name).join(' ')).toLowerCase().indexOf(w) >= 0)));
+    chips.innerHTML = '';
+    chips.appendChild(h('span', { class: 'opt' + (!f.bucket && !f.tat ? ' on' : ''), onclick: () => { f.bucket = ''; f.tat = ''; draw(); } }, 'All', h('span', { class: 'n' }, String(d.rows.length))));
+    if (late || f.tat) chips.appendChild(h('span', { class: 'opt' + (f.tat === 'OVERDUE' ? ' on' : ''), style: f.tat === 'OVERDUE' ? '' : 'color:var(--risk);border-color:var(--risk-b)', onclick: () => { f.tat = f.tat ? '' : 'OVERDUE'; f.bucket = ''; draw(); } }, 'Overdue', h('span', { class: 'n' }, String(late))));
+    d.buckets.filter(x => x.n || x.key === f.bucket).forEach(x => chips.appendChild(h('span', { class: 'opt' + (f.bucket === x.key ? ' on' : ''), onclick: () => { f.bucket = x.key; f.tat = ''; draw(); } }, x.label, h('span', { class: 'n' }, String(x.n)))));
+    tbl.innerHTML = '';
+    tbl.appendChild(table([{ l: 'Hire', f: r => [h('b', {}, r.designation), h('div', { class: 'small muted' }, r.req_id + ' · ' + r.location + (r.md ? ' · MD-directed' : ''))] },
+      { l: 'People', f: r => r.people.length ? h('div', {}, r.people.map(x => h('div', { class: 'who', style: 'margin:2px 0' }, avatar(x.name), h('div', {}, h('a', { onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id }); } }, x.name),
+          h('div', { class: 'small muted' }, (x.percent ? x.percent + '% of the checklist' : 'Onboarding started'), x.blocking ? h('a', { class: 'small', style: 'color:var(--risk);margin-left:8px;white-space:nowrap', onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id, open: 1 }); } }, x.blocking + ' to decide') : null)))))
+        : h('span', { class: 'small muted' }, r.positions + ' to fill') },
+      { l: 'Next step', f: r => h('div', {}, h('span', { class: 'badge ' + tone(r) }, r.status === 'RETURNED' ? 'Sent back to the requester' : (d.buckets.find(b => b.key === r.bucket) || {}).label), h('div', { class: 'small muted', style: 'margin-top:4px' }, r.next)) }],
+      rows, r => go('journey', r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }),
+      f.q ? 'No hire matches "' + f.q + '". Check the spelling or clear the search.' : 'No hires in this list – pick another filter above.'));
+  };
+  let t = null;
+  const q = h('input', { type: 'search', placeholder: 'Search a name, role, branch or HR-2026-…', value: f.q, oninput: e => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); draw(); }, 120); } });
+  draw();
   return h('div', {},
-    pageHead(null, 'Hiring', h('button', { onclick: () => go('gov', { tab: 'md' }) }, '+ MD-directed hire'), ['Every hire from request to the end of onboarding. Open a row to see all its steps in order.']),
-    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:10px' }, h('span', { class: 'opt' + (!f.bucket ? ' on' : ''), onclick: () => set('bucket', '') }, 'All (' + d.rows.length + ')'),
-      d.buckets.filter(b => b.n || b.key === f.bucket).map(b => h('span', { class: 'opt' + (f.bucket === b.key ? ' on' : ''), onclick: () => set('bucket', b.key) }, b.label + ' (' + b.n + ')'))),
-    h('div', { class: 'row', style: 'gap:6px;margin-bottom:8px' }, q, h('button', { class: 'sm', onclick: () => set('q', q.value.trim()) }, 'Search'), f.q ? h('button', { class: 'sm ghost', onclick: () => set('q', '') }, 'Clear') : null),
-    table([{ l: 'Hire', f: r => [h('b', {}, r.designation), h('div', { class: 'small muted' }, r.req_id + ' · ' + r.location + (r.md ? ' · MD-directed' : ''))] },
-      { l: 'People', f: r => r.people.length ? h('div', {}, r.people.map(x => h('div', {}, h('a', { onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id }); } }, x.name), x.blocking ? h('a', { class: 'small', style: 'color:var(--risk);margin-left:8px;white-space:nowrap', onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id, open: 1 }); } }, x.blocking + ' to decide') : null, x.percent ? h('span', { class: 'small muted' }, ' · ' + x.percent + '%') : null))) : h('span', { class: 'small muted' }, r.positions + ' to fill') },
-      { l: 'Next step', f: r => h('div', { class: 'small' }, h('span', { class: 'badge ' + ({ DONE: 'ok', CLOSED: 'grey', SEND: 'warn', APPROVAL: r.status === 'RETURNED' ? 'warn' : '' }[r.bucket] || 'warn') }, r.status === 'RETURNED' ? 'Sent back to the requester' : (d.buckets.find(b => b.key === r.bucket) || {}).label), h('div', { style: 'margin-top:3px' }, r.next)) }],
-      rows, r => go('journey', r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }), f.q ? 'No hire matches "' + f.q + '". Check the spelling or clear the search.' : 'No hires in this list – pick another filter above.'));
+    pageHead(null, 'Hiring', h('button', { onclick: () => go('gov', { tab: 'md' }) }, '+ MD-directed hire'), ['Every hire from request to the end of onboarding. Open a row to work on it, one step at a time.']),
+    h('div', { class: 'toolbar' }, chips), h('div', { class: 'toolbar' }, h('div', { class: 'q' }, icon('search'), q)), tbl);
 };
 
 /* ================= Candidates and interviews – part of the hire page (add → schedule → Gmail / Calendar → feedback → select → onboarding) ================= */
@@ -639,53 +662,87 @@ function candFeedbackDlg(c, rd, d, draw) {
 }
 
 /* ================= One HR journey per hire: request → approvals → recruitment → onboarding → joining kit → e-mail → checklist ================= */
+/* The hire page: the trail on top works as tabs – one step's work on screen at a time, the next step always named with a button.
+   Every section is still built (one server call), so links between sections keep working; "Show all steps" lays them out in one column. */
+const JR_NEXT = { REQUEST: 'Open the request', APPROVALS: 'See the approvals', RECRUITMENT: 'Candidates and interviews', START: 'Start onboarding', DETAILS: 'Fill in joining details',
+  ROLE: 'Set role and KPIs', KIT: 'Check and generate the kit', SENT: 'E-mail the joining kit', ONBOARDING: 'Open the checklist' };
 VIEWS.journey = async p => {
   const jr = await call('journey.get', { req: p.req, onb: p.onb, with_data: true });
   if (jr.data) { if (jr.req) seedRC('req.get', { id: jr.req.req_id }, jr.data.req); if (jr.onb) { seedRC('gov.employee', { id: jr.onb.onb_id }, jr.data.gov); seedRC('onb.get', { id: jr.onb.onb_id }, jr.data.onb); } }
-  S.jr = { req: jr.req && jr.req.req_id, onb: jr.onb && jr.onb.onb_id };
-  const scroll = id => { const el = document.getElementById(id); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); } };
-  const chip = (st, i) => h('div', { class: 'jr-step ' + st.status.toLowerCase(), role: 'button', title: st.note || (st.status === 'DONE' ? 'Done' : 'Go to this step'), onclick: () => jrChip(st) },
+  S.jr = { req: jr.req && jr.req.req_id, onb: jr.onb && jr.onb.onb_id, tab: p.tab };
+  const wrap = h('div', { class: 'jr-tabs' + (S.jrAll ? ' all' : '') });
+  const find = id => document.getElementById(id) || wrap.querySelector('#' + id);
+  const secOf = el => el ? (el.classList.contains('jr-sec') ? el : el.closest('.jr-sec')) : null;
+  const markChips = () => wrap.querySelectorAll('.jr-step').forEach(c => { const sec = secOf(find(c.dataset.where)) || find('jr-later'); c.classList.toggle('viewing', !wrap.classList.contains('all') && !!sec && sec.classList.contains('show')); });
+  const showSec = id => { wrap.querySelectorAll('.jr-sec').forEach(x => x.classList.toggle('show', x.id === id)); S.jr.tab = id; markChips(); };
+  const scroll = id => {
+    const el = find(id), sec = secOf(el) || (id === 'jr-later' ? find('jr-later') : null); if (!el && !sec) return;
+    if (sec && !wrap.classList.contains('all')) showSec(sec.id);
+    const target = el && el !== sec ? el : trail;
+    setTimeout(() => { target.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (el && el !== sec) { el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); } }, 30);
+  };
+  const chip = (st, i) => h('div', { class: 'jr-step ' + st.status.toLowerCase(), role: 'tab', tabindex: '0', 'data-where': st.where, title: st.note || (st.status === 'DONE' ? 'Done' : 'Go to this step'), onclick: () => jrChip(st),
+    onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jrChip(st); } } },
     h('span', { class: 'n' }, st.status === 'DONE' ? '✓' : String(i + 1)), h('div', {}, h('b', {}, st.label), st.note ? h('div', { class: 'small' }, st.note) : null));
   const reqDone = ['REQUEST', 'APPROVALS', 'RECRUITMENT'].every(k => (jr.steps.find(x => x.key === k) || {}).status === 'DONE');
   const govO = () => (jr.data && jr.data.gov && jr.data.gov.record) || { onb_id: jr.onb.onb_id, subject_name: jr.onb.subject_name };
-  const jrRefresh = () => go('journey', { onb: jr.onb && jr.onb.onb_id, req: jr.onb ? undefined : jr.req && jr.req.req_id }, true);
+  const jrRefresh = () => go('journey', { onb: jr.onb && jr.onb.onb_id, req: jr.onb ? undefined : jr.req && jr.req.req_id, tab: S.jr && S.jr.tab }, true);
+  const canStart = jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0;
+  const startOnb = () => onbStartModal({ kind: 'EMPLOYEE', req_id: jr.req.req_id, subject_name: jr.req.candidate || '', employment_type: jr.req.employment_type });
   const jrChip = st => {
-    if (st.where === 'jr-cand' && !document.getElementById('jr-cand')) return scroll('jr-req');
-    if (st.where === 'jr-req' && reqDone) { const d = document.getElementById('jr-req-det'); if (d) d.open = true; return scroll('jr-req'); }
-    if (jr.onb && st.status !== 'DONE' && st.key === 'DETAILS') return govSendFlow({ target: null }, govO(), jrRefresh);
-    if (jr.onb && st.status !== 'DONE' && st.key === 'ROLE') return govJump(govO(), 'ROLE', jrRefresh);
+    if (!find(st.where)) return scroll(['DETAILS', 'ROLE', 'KIT', 'SENT', 'ONBOARDING'].indexOf(st.key) >= 0 ? 'jr-later' : 'jr-req');
+    if (st.where === 'jr-req' && reqDone) { const d = find('jr-req-det'); if (d) d.open = true; return scroll('jr-req'); }
+    if (jr.onb && st.status !== 'DONE' && st.key === 'DETAILS') { scroll('jr-gov'); return govSendFlow({ target: null }, govO(), jrRefresh); }
+    if (jr.onb && st.status !== 'DONE' && st.key === 'ROLE') { scroll('jr-gov'); return govJump(govO(), 'ROLE', jrRefresh); }
     if (jr.onb && st.key === 'SENT' && st.status !== 'DONE') return scroll('gov-sec-docs');
     return scroll(st.where === 'gov-sec-roles' ? 'gov-sec-docs' : st.where);
   };
   const title = jr.onb ? jr.onb.subject_name + ' – ' + jr.onb.designation : jr.req.designation;
-  const wrap = h('div', {},
-    pageHead(['All hires', () => go('hiring')], title, jr.onb && jr.onb.md ? h('span', { class: 'badge warn' }, 'MD-directed') : null,
-      [jr.req ? { docket: jr.req.req_id, title: 'Requisition number' } : null, jr.onb ? { docket: jr.onb.onb_id, title: 'Onboarding record' } : null, jr.onb ? jr.onb.location : jr.req.location,
-        jr.req && jr.req.positions > 1 ? jr.req.positions + ' positions' : null]),
-    h('div', { class: 'jr-steps' }, jr.steps.map(chip)),
-    jr.others.length || (jr.req && jr.req.left > 0 && jr.onb) ? h('div', { class: 'alert info' }, jr.others.length ? 'Other people on this requisition: ' : '', jr.others.map(x => h('a', { style: 'margin-right:10px', onclick: () => go('journey', { onb: x.onb_id }) }, x.subject_name)),
-      jr.req && jr.req.left > 0 && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0 ? h('button', { class: 'sm primary', style: 'margin-left:8px', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: jr.req.req_id, employment_type: jr.req.employment_type }) }, '+ Start onboarding for the next candidate (' + jr.req.left + ' of ' + jr.req.positions + ' left)') : null) : null);
+  const cur = jr.steps.find(x => x.key === jr.current), allDone = jr.steps.every(x => x.status === 'DONE');
+  // approved but HR has not started: the next thing is HR's own check (verify, assign a recruiter) – in the request section
+  const hrStart = !!(jr.req && jr.req.status === 'APPROVED' && !jr.onb && jr.data && jr.data.req && jr.data.req.can && jr.data.req.can.hr);
+  const govHere = !!(cur && jr.onb && jr.onb.payroll !== 'BA' && ['DETAILS', 'ROLE', 'KIT', 'SENT'].indexOf(cur.key) >= 0);
+  const allBtn = h('button', { class: 'sm ghost', title: 'Show every step on one page', onclick: () => { S.jrAll = !S.jrAll; wrap.classList.toggle('all', S.jrAll); allBtn.textContent = S.jrAll ? 'One step at a time' : 'Show all steps'; markChips(); } }, S.jrAll ? 'One step at a time' : 'Show all steps');
+  const trail = h('div', { class: 'jr-steps', role: 'tablist', 'aria-label': 'Steps of this hire' }, jr.steps.map(chip));
+  const next = h('div', { class: 'jr-next' }, hrStart ? [h('span', { class: 'lbl' }, 'Next'), h('div', { class: 'grow' }, h('b', {}, 'Start hiring'), h('span', { class: 'muted' }, ' – verify the request and assign a recruiter')),
+      h('button', { class: 'primary sm', onclick: () => scroll('hr-panel') }, 'Verify and assign')]
+    : cur ? [h('span', { class: 'lbl' }, 'Next'), h('div', { class: 'grow' }, h('b', {}, cur.label), cur.note ? h('span', { class: 'muted' }, ' – ' + cur.note) : null),
+      // the joining-kit steps have their own "Next step" card with the button right below – no second button here
+      govHere ? null : h('button', { class: 'primary sm', onclick: () => cur.key === 'START' && canStart ? startOnb() : jrChip(cur) }, JR_NEXT[cur.key] || 'Open this step')]
+    : [h('span', { class: 'lbl' }, allDone ? 'Every step is done' : 'Nothing waiting on this hire right now'), h('span', { class: 'grow' })], allBtn);
+  wrap.appendChild(pageHead(['All hires', () => go('hiring')], title, jr.onb && jr.onb.md ? h('span', { class: 'badge warn' }, 'MD-directed') : jr.req ? badge(jr.req.status, (jr.data && jr.data.req && jr.data.req.status_label) || null) : null,
+    [jr.req ? { docket: jr.req.req_id, title: 'Requisition number' } : null, jr.onb ? { docket: jr.onb.onb_id, title: 'Onboarding record' } : null, jr.onb ? jr.onb.location : jr.req.location,
+      jr.req && jr.req.positions > 1 ? jr.req.positions + ' positions' + (jr.req.left > 0 ? ' · ' + jr.req.left + ' to fill' : '') : null]));
+  wrap.appendChild(trail); wrap.appendChild(next);
+  if (jr.others.length || (jr.req && jr.req.left > 0 && jr.onb)) wrap.appendChild(h('div', { class: 'alert info' }, jr.others.length ? 'Other people on this requisition: ' : '', jr.others.map(x => h('a', { style: 'margin-right:10px', onclick: () => go('journey', { onb: x.onb_id }) }, x.subject_name)),
+    jr.req && jr.req.left > 0 && canStart ? h('button', { class: 'sm primary', style: 'margin-left:8px', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: jr.req.req_id, employment_type: jr.req.employment_type }) }, '+ Start onboarding for the next candidate (' + jr.req.left + ' of ' + jr.req.positions + ' left)') : null));
   const add = (id, label, node) => { wrap.appendChild(h('div', { id: id, class: 'jr-sec' }, h('div', { class: 'jr-h' }, label), node)); };
   const safe = pr => pr.catch(e => h('div', { class: 'alert bad' }, e.message));
   const [nReq, nGov, nOnb] = await Promise.all([jr.req ? safe(VIEWS.detail({ id: jr.req.req_id, embedded: true })) : null,
     jr.onb && jr.onb.payroll !== 'BA' ? safe(VIEWS.govemp({ id: jr.onb.onb_id, embedded: true, jump: p.jump && p.jump !== 'ONB' ? p.jump : undefined })) : null,
     jr.onb ? safe(VIEWS.onbDetail({ id: jr.onb.onb_id, embedded: true })) : null]);
   if (nReq) add('jr-req', '1–2 · Request and approvals', reqDone && jr.onb ? h('details', { id: 'jr-req-det' }, h('summary', { class: 'small' }, 'Done – ' + jr.req.req_id + ' approved. Show the request, approvals and messages'), nReq) : nReq);
-  if (jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0) {
+  if (canStart) {
     const nCand = await safe(candSection(jr.req.req_id, jr.req));
     add('jr-cand', '3 · Candidates and interviews', jr.onb && jr.req.left <= 0 ? h('details', {}, h('summary', { class: 'small' }, 'Show candidates and interview rounds'), nCand) : nCand);
   }
   if (!jr.onb) {
-    const canStart = jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0;
     add('jr-start', '4 · Candidate selected – start onboarding', h('div', { class: 'card' }, canStart ? [h('p', {}, 'When the candidate is selected, start onboarding here. Everything after this – role, salary, particulars, the joining kit and the e-mail – happens on this page.'),
-      h('button', { class: 'primary', onclick: () => onbStartModal({ kind: 'EMPLOYEE', req_id: jr.req.req_id, subject_name: jr.req.candidate || '', employment_type: jr.req.employment_type }) }, '+ Start onboarding for the selected candidate')]
+      h('button', { class: 'primary', onclick: startOnb }, '+ Start onboarding for the selected candidate')]
       : h('div', { class: 'muted' }, 'Available once the request is approved.')));
+    add('jr-later', '5–9 · Joining details, role, kit and checklist', h('div', { class: 'jr-gap' }, h('b', {}, 'These steps open when onboarding starts'),
+      canStart ? h('div', {}, 'Select a candidate in step 3, then press "Start onboarding" – joining details, role, the joining kit and the checklist then appear here.') : h('div', {}, 'First the request needs its approvals (step 2).')));
   } else if (jr.onb.payroll !== 'BA') {
     add('jr-gov', '5–8 · Joining details, role, salary and the joining kit', nGov);
   }
   if (nOnb) add('jr-onb', '9 · Onboarding checklist', nOnb);
-  const target = p.jump === 'ONB' ? 'jr-onb' : !p.jump && p.step ? (jr.steps.find(x => x.key === p.step) || {}).where : !p.jump && jr.current ? (jr.steps.find(x => x.key === jr.current) || {}).where : '';
-  if (p.open) setTimeout(() => scroll('gov-sec-open'), 900); else if (target) setTimeout(() => scroll(target), 400);
+  // which section opens first: the one asked for, else the current step's, else the last one reached
+  const want = !p.jump && !p.open && !p.step && p.tab && wrap.querySelector('#' + p.tab) ? p.tab : null;
+  const tgt = p.jump === 'ONB' ? 'jr-onb' : p.open ? 'gov-sec-open' : !p.jump && p.step ? (jr.steps.find(x => x.key === p.step) || {}).where : hrStart ? 'jr-req' : !p.jump && cur ? cur.where : p.jump ? 'jr-gov' : '';
+  const first = want || (secOf(tgt && wrap.querySelector('#' + tgt)) || {}).id || (allDone && wrap.querySelector('#jr-onb') ? 'jr-onb' : null) || (wrap.querySelector('.jr-sec') || {}).id;
+  if (first) showSec(first);
+  // the page opens at the top (trail and section in view); it moves down only when a link asked for a particular place
+  if (p.open) setTimeout(() => scroll('gov-sec-open'), 500); else if ((p.jump || p.step) && tgt && !want && tgt !== first && wrap.querySelector('#' + tgt)) setTimeout(() => scroll(tgt), 300);
   return wrap;
 };
 

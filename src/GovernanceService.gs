@@ -666,10 +666,10 @@ function hiringList_(ctx) {
     const order = HIRE_BUCKETS_.map(x => x[0]);
     let bucket = closed ? 'CLOSED' : !approved ? (r.status === 'ON_HOLD' ? 'RECRUIT' : 'APPROVAL') : ps.length ? ps.map(x => x.bucket).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0] : 'RECRUIT';
     if (approved && left > 0 && bucket === 'DONE' && r.status !== 'FILLED') bucket = 'RECRUIT';
-    const next = closed ? ST_LABEL[r.status] : !approved ? (ST_LABEL[r.status] || r.status) + (r.pending_with ? ' – ' + pendingNice_(r.pending_with) : '') :
+    const next = closed ? ST_LABEL[r.status] : !approved ? statusLabel_(r) + (r.pending_with ? ' – ' + pendingNice_(r.pending_with).replace(/^[^:]+:\s*/, '') : '') :
       left > 0 && !ps.length ? (candSum[r.req_id] ? 'Recruiting – ' + candSum[r.req_id] : 'Recruiting – add candidates and schedule interviews') + ' (' + left + ' to fill)' : ps.length ? ps.map(x => x.name + ': ' + x.next).join(' · ') + (left > 0 && r.status !== 'FILLED' ? ' · ' + left + ' more to fill' : '') : 'Done';
-    return { req_id: r.req_id, designation: r.designation, department: r.department, location: r.location, status: r.status, status_label: ST_LABEL[r.status] || r.status, positions: num_(r.positions), left: left,
-      requester: r.requester_name || r.requester_email, submitted_at: r.submitted_at, people: ps, bucket: bucket, next: next, md: ps.some(x => x.md) };
+    return { req_id: r.req_id, designation: r.designation, department: r.department, location: r.location, status: r.status, status_label: statusLabel_(r), positions: num_(r.positions), left: left,
+      requester: r.requester_name || r.requester_email, submitted_at: r.submitted_at, people: ps, bucket: bucket, next: next, md: ps.some(x => x.md), tat: closed ? '' : tatState_(r) };
   }).filter(x => x.bucket !== 'CLOSED' || (Date.now() - new Date(x.submitted_at || 0).getTime()) < 120 * 864e5);
   const order = HIRE_BUCKETS_.map(x => x[0]);
   out.sort((a, b) => order.indexOf(a.bucket) - order.indexOf(b.bucket) || String(b.submitted_at).localeCompare(String(a.submitted_at)));

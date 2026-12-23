@@ -98,8 +98,13 @@ function pendingNice_(s) {
     return niceName_(n && n.toLowerCase() !== e.split('@')[0].toLowerCase() && !isEmail_(n) ? n : e); };
   return m[1] + ': ' + m[2].split(/,\s*/).map(nm).join(', ');
 }
+/** Status words for one request: "Waiting for reporting manager" instead of the generic Department Head label when that is the route. */
+function statusLabel_(r) {
+  if (r.status === ST.PENDING_DEPT_HEAD) { const role = firstApprovalRole_(r); return 'Waiting for ' + (role === 'Department Head' ? 'Department Head' : role.toLowerCase()); }
+  return ST_LABEL[r.status] || r.status;
+}
 function summary_(r) {
-  return { req_id: r.req_id, status: r.status, status_label: ST_LABEL[r.status] || r.status, track: r.track, designation: r.designation,
+  return { req_id: r.req_id, status: r.status, status_label: statusLabel_(r), track: r.track, designation: r.designation,
     positions: r.positions, department: r.department, location: r.location, zone: r.zone, requester_name: niceName_(r.requester_name || r.requester_email),
     requester_email: r.requester_email, submitted_at: r.submitted_at, created_at: r.created_at, updated_at: r.updated_at,
     status_since: r.status_since, dept_head_email: r.dept_head_email, recruiter_email: r.recruiter_email, priority: r.priority,
@@ -111,7 +116,7 @@ function fullView_(ctx, r) {
   const v = {};
   SCHEMA.Requests.forEach(k => v[k] = r[k]);
   ['jd_snapshot', 'ba_details', 'hr_checks', 'interview_log', 'attachments', 'checklist'].forEach(k => v[k] = J_(r[k], k === 'interview_log' || k === 'attachments' ? [] : {}));
-  v.status_label = ST_LABEL[r.status]; v.track_label = TRACK_LABEL[r.track];
+  v.status_label = statusLabel_(r); v.track_label = TRACK_LABEL[r.track]; v.first_approval = firstApproval_(r);
   if (!isStaff_(ctx)) HR_INTERNAL_FIELDS_.forEach(k => { if (k in v) v[k] = k === 'hr_checks' ? {} : ''; });
   if (!isStaff_(ctx) && !isOwner_(ctx, r) && String(r.dept_head_email).toLowerCase() !== ctx.email) v.interview_log = [];
   if (!isStaff_(ctx) && !has_(ctx, 'FINANCE') && !isOwner_(ctx, r) && String(r.dept_head_email).toLowerCase() !== ctx.email) FIN_DETAIL_FIELDS_.forEach(k => { if (k in v) v[k] = ''; });

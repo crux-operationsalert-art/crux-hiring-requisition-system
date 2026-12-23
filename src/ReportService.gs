@@ -10,13 +10,13 @@ function dashboard_(ctx, f) {
     cards: [
       ['Total requisitions', rows.filter(r => r.status !== ST.DRAFT).length, ''], ['Drafts', c([ST.DRAFT]), 'DRAFT'],
       ['New (last 7 days)', rows.filter(r => r.submitted_at && daysBetween_(r.submitted_at) <= 7).length, ''],
-      ['Pending Dept Head', c([ST.PENDING_DEPT_HEAD]), 'PENDING_DEPT_HEAD'], ['Pending Finance', c([ST.PENDING_FINANCE]), 'PENDING_FINANCE'],
-      ['Pending BA undertaking', c([ST.PENDING_BA_UNDERTAKING]), 'PENDING_BA_UNDERTAKING'], ['Returned', c([ST.RETURNED]), 'RETURNED'],
+      ['Waiting for first approval', c([ST.PENDING_DEPT_HEAD]), 'PENDING_DEPT_HEAD'], ['Waiting for Finance', c([ST.PENDING_FINANCE]), 'PENDING_FINANCE'],
+      ['Waiting for BA undertaking', c([ST.PENDING_BA_UNDERTAKING]), 'PENDING_BA_UNDERTAKING'], ['Sent back to the requester', c([ST.RETURNED]), 'RETURNED'],
       ['Approved – ready to source', c([ST.APPROVED]), 'APPROVED'], ['In-progress recruitment', c([ST.SOURCING, ST.SCREENING]), 'SOURCING'],
       ['Interviews', c([ST.INTERVIEWS]), 'INTERVIEWS'], ['Offers released', c([ST.OFFER_RELEASED]), 'OFFER_RELEASED'],
       ['Positions filled', rows.filter(r => r.status === ST.FILLED).reduce((a, r) => a + num_(r.positions), 0), 'FILLED'],
       ['On hold', c([ST.ON_HOLD]), 'ON_HOLD'], ['Rejected / cancelled', c([ST.REJECTED, ST.CANCELLED]), 'CANCELLED'],
-      ['TAT breached (open stages)', rows.filter(r => tatState_(r) === 'OVERDUE').length, 'TAT:OVERDUE'],
+      ['Overdue (past the agreed time)', rows.filter(r => tatState_(r) === 'OVERDUE').length, 'TAT:OVERDUE'],
       ['TAT due soon', rows.filter(r => tatState_(r) === 'DUE_SOON').length, 'TAT:DUE_SOON']
     ].concat(has_(ctx, 'FINANCE') || isStaff_(ctx) ? (() => { const rv = readAll_('BA_Receivables');
       return [['BA receivables due (₹)', rv.filter(x => ['DUE', 'RECOVERING'].indexOf(x.status) >= 0).reduce((a, x) => a + num_(x.total) - num_(x.adjusted_total), 0), 'RECV'],

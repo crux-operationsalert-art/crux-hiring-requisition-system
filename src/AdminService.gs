@@ -378,8 +378,17 @@ const DATA_FIXES_ = [
   { id: '2026-12-16-q', note: 'Staff register: one key per person (employee codes are shared within branches); void letters/exits opened on a shared code (they could land on the wrong person)', run: ctx => staffRekey_(ctx) },
   { id: '2026-12-18-r', note: 'HR signs every document by default (HR instruction 18-Dec): authorised signatory Shantanu Suravase, AVP Human Resources and Business Intelligence', run: ctx => hrSignatoryDefault_(ctx) },
   { id: '2026-12-22-s', note: 'People with an exit in progress: status follows the last working day (Serving notice → Resigned / Terminated once it has passed)', run: ctx => staffSyncExits_(ctx) },
-  { id: '2026-12-23-t', note: 'New company introduction on every stored JD page (reference JD PDFs re-made; joining-kit JD pages not yet issued re-made)', run: ctx => jdRefreshIntroAll_(ctx) }
+  { id: '2026-12-23-t', note: 'New company introduction on every stored JD page (reference JD PDFs re-made; joining-kit JD pages not yet issued re-made)', run: ctx => jdRefreshIntroAll_(ctx) },
+  { id: '2026-12-23-u', note: 'Requests waiting for their first approval name the approver by role ("Reporting manager: …" when it went to the manager)', run: ctx => firstApprovalPendingFix_(ctx) }
 ];
+function firstApprovalPendingFix_(ctx) {
+  let n = 0;
+  readAll_('Requests').filter(r => r.status === ST.PENDING_DEPT_HEAD && r.dept_head_email).forEach(r => {
+    const own = stageOwner_(r, ST.PENDING_DEPT_HEAD), pw = own.role + (own.emails.length ? ': ' + own.emails.join(', ') : '');
+    if (pw !== r.pending_with) { writeRow_('Requests', r, { pending_with: pw }); n++; }
+  });
+  return n + ' request(s) updated';
+}
 function hrSignatoryDefault_(ctx) {
   if (!setting_('DOC_SIGNATORY_NAME')) return 'no signatory configured yet – set it in Settings';
   if (/shantanu/i.test(setting_('DOC_SIGNATORY_NAME'))) return 'already HR';

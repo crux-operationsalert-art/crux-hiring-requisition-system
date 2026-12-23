@@ -263,7 +263,7 @@ var DEFAULT_SETTINGS = [
 
 var EMAIL_EVENTS = {
   SUBMITTED: { to: 'REQUESTER,HR', subject: '[{{reqId}}] Requisition submitted – {{designation}}', action: 'No action needed. You will be notified at each stage.' },
-  DH_PENDING: { to: 'DEPT_HEAD', subject: '[{{reqId}}] Department Head approval required – {{designation}}', action: 'Please review and approve, reject or return the requisition.' },
+  DH_PENDING: { to: 'DEPT_HEAD', subject: '[{{reqId}}] Your approval is needed – {{designation}}', action: 'Please review and approve, reject or return the requisition.' },
   DH_DECISION: { to: 'REQUESTER,HR', subject: '[{{reqId}}] Department Head decision: {{decision}}', action: '{{nextStep}}' },
   FIN_PENDING: { to: 'FINANCE', subject: '[{{reqId}}] Finance budget approval required – {{designation}}', action: 'Please review compensation and approve the budget and cost centre.' },
   FIN_DECISION: { to: 'REQUESTER,HR,DEPT_HEAD', subject: '[{{reqId}}] Finance decision: {{decision}}', action: '{{nextStep}}' },

@@ -60,7 +60,7 @@ with sync_playwright() as p:
     page.locator('summary', has_text='History').click(); page.wait_for_timeout(300); t = text(page)
     ok('U5e. After sending, the next step says it was e-mailed and points to the checklist; the kit documents are one click away', 'e-mailed to' in t0 and 'Next: tick off the onboarding checklist' in t0 and page.locator('#gov-sec-docs + .card button', has_text='SOP').count() >= 1)
     ok('U5c. Sent: register shows the issued joining kit (letter, SOP, Agreement, Asset Issue Form) with PDF and Word, and the internal file', 'Appointment letter' in t and 'SOP' in t and 'Confidentiality Agreement' in t and 'Asset Issue Form' in t and 'ISSUED' in t.upper() and 'Word' in t and 'Internal HR file' in t)
-    ok('U5d. Everything happened on ONE journey page: steps from request to onboarding checklist, with the kit e-mailed step done', 'Kit e-mailed' in t and 'Onboarding checklist' in t and page.locator('.jr-step.done', has_text='Kit e-mailed').count() == 1 and page.locator('#jr-onb').count() == 1)
+    ok('U5d. Everything happened on ONE journey page: steps from request to onboarding checklist, with the kit e-mailed step done', 'Kit e-mailed' in t and page.locator('.jr-step', has_text='Checklist').count() == 1 and page.locator('.jr-step.done', has_text='Kit e-mailed').count() == 1 and page.locator('#jr-onb').count() == 1)
     open_as(page, 'hr', 'gov', {'tab': 'charters'}); t = text(page); page.screenshot(path=f'{SHOTS}/04_charter_library.png', full_page=True)
     ok('U6. Charter library lists Branch Manager, AVP CC&S and the EA schedule', 'Branch Manager' in t and 'AVP' in t and 'Additional responsibility schedule' in t)
     page.get_by_text('Branch Manager').first.click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/05_bm_charter.png', full_page=True)
@@ -78,7 +78,7 @@ with sync_playwright() as p:
     # People: current staff – letter and exit
     open_as(page, 'hr', 'people'); t = text(page)
     page.screenshot(path=f'{SHOTS}/10_people.png', full_page=True)
-    ok('U13. People tab lists working staff by default with Letter and Exit buttons; resigned staff under their own filter', 'Test Staff One' in t and 'Test Staff Left' not in t and page.locator('button', has_text='Letter').count() >= 2 and page.locator('button', has_text='Exit').count() >= 2 and 'Resigned (1)' in t)
+    ok('U13. People tab lists working staff by default with Letter and Exit buttons; resigned staff under their own filter', 'Test Staff One' in t and 'Test Staff Left' not in t and page.locator('button', has_text='Letter').count() >= 2 and page.locator('button', has_text='Exit').count() >= 2 and page.locator('.opt', has_text='Resigned').locator('.n').inner_text().strip() == '1')
     page.locator('tr', has_text='Test Staff One').locator('button', has_text='Letter').click(); page.wait_for_timeout(400)
     m = page.inner_text('.modal'); ok('U14. Letter dialog offers bonafide with police verification as a purpose', 'Bonafide certificate' in m and 'Police verification' in m)
     page.locator('.modal button', has_text='Create PDF').click(); idle(page); page.wait_for_timeout(800); t = text(page)
@@ -90,7 +90,8 @@ with sync_playwright() as p:
     ok('U15. Absconded exit: notice and final letter buttons, checklist with handover/assets/F&F, close disabled until all ticked', 'Absence notice' in t and 'treated as abandoned' in t and 'Checklist 0/' in t and 'Handover completed' in t and page.locator('button', has_text='step(s) left').is_disabled())
     # Candidates and interviews on the hire page (no separate tab)
     rid = page.evaluate("call('hiring.list').then(d => (d.rows.find(r => r.people && r.people.some(p => /Test Avp Lead/.test(p.name))) || {}).req_id)")
-    page.evaluate(f"go('journey', {{ req: '{rid}' }})"); idle(page); page.wait_for_timeout(800); t = text(page)
+    page.evaluate(f"go('journey', {{ req: '{rid}' }})"); idle(page); page.wait_for_timeout(800)
+    page.locator('.jr-step', has_text='Candidates').first.click(); page.wait_for_timeout(400); t = text(page)  # the trail works as tabs: one step on screen at a time
     ok('U16. The hire page has "Candidates and interviews" with one "+ Add candidate" button (no separate tab)', 'Candidates and interviews' in t and page.locator('#jr-cand button', has_text='+ Add candidate').count() == 1)
     page.locator('#jr-cand summary').first.click() if page.locator('#jr-cand summary').count() else None
     page.locator('#jr-cand button', has_text='+ Add candidate').click(); page.wait_for_timeout(300)

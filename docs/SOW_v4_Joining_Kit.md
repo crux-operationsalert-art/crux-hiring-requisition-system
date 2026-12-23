@@ -222,3 +222,23 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 
 **Decision log.** Kept the word "requisition" (the company's own form name). Product title changed to "HR – hiring to exit" (tool now covers joining and exits). Issued documents are never rewritten.
 **v6.1 (Version 45, 17:41 IST).** After checking the live app signed in as Admin: profile names that are only an e-mail or "first.last" now read as names (top bar, requester column, "Now with"); counters sit in an even grid; the nine-step hire trail fits on one line on a laptop. Live check: dashboard, Hiring, HR-2026-0011 (deep link from the e-mail), People and a person page all open correctly.
+
+## v7 – 23-Dec-2026: "Reporting manager approval – name", and a calmer, quicker app
+**Request (17:45 IST).** (1) Call the first approval "Reporting manager approval" with the approver's name. (2) The tool still "feels like an immature, vast and ordinary Google Script tool": work more on UI/UX, flow and experience.
+
+**Diagnosis (from screenshots of every page as each real user, on a copy of live data).** "Vast": every page stacked every card at once (the hire page ran request → candidates → kit → checklist in one long scroll; a request showed nine cards). "Ordinary": the whole screen re-drew with "Loading…" on every click, a top bar plus a long side menu, generic cards, browser Back left the app. "Immature": the same action twice on screen, jargon ("Dept Head", "TAT breached"), wide gaps before commas (tabular punctuation).
+
+**Decisions.** One sidebar and no top bar on a computer; the hire trail works as tabs (one step on screen, "Next" names what is due); a request is two columns (content left, where it stands right); quick search for everything; type changed to Schibsted Grotesk (file numbers keep the Atkinson mono so 0/O never mix); nothing removed, every existing button kept.
+
+| Requirement | Work done | Evidence | Status |
+|---|---|---|---|
+| "Reporting manager approval – name" | `firstApproval_` / `firstApprovalRole_`: gates, status ("Waiting for reporting manager"), HR verification tick, request header, approval e-mail ("Your approval is needed"), reminders, help page and dashboard counters use the routed role and name; data fix `2026-12-23-u` rewrites "Now with" on requests already waiting | Unit tests v7 (3 new); UI test updated | Done |
+| Calmer shell | Persistent sidebar (search, New requisition, grouped menu, user menu with profile and sign-out); pages swap in place with a thin progress bar and a skeleton (no full redraw); browser Back/Forward work and addresses can be shared (`google.script.history`) | Screenshots desktop + 390 px | Done |
+| Find anything | Quick search (Ctrl K / ⌘ K or /): hires, people, requisitions, pages; keyboard-driven | Screenshot | Done |
+| Home = what needs you | Needs-you list (overdue first, one button each) + "At a glance" (requisitions, HR operations) in a side column; count on Home in the menu | Screenshots per role | Done |
+| Hire page, one step at a time | Trail = tabs; "Next" bar with one button (HR's "verify and assign" when approved); "Show all steps" for the old long view; links between sections still open the right tab | UI v3 updated (step click), all green | Done |
+| Request page | Two columns: actions, details in tabs (Position, JD, Pay, BA, Documents, History), conversation; right: who has it now, every step with names and dates, key facts, HR checks; approver panel shows what is asked, pay and why | Screenshots | Done |
+| Lists | Instant search (no Enter), chips with counts, avatars, "Overdue" chip on Hiring; My requisitions without own-name column, empty state with one button | Screenshots | Done |
+| Polish | Buttons show a spinner while working; toasts centred; dialogs animate, focus the first field, Esc closes; spacing between stacked fields; empty rows hidden in details | UI 58 + 42 + 33 green | Done |
+
+**Not changed.** Server rules, permissions, e-mail preview before sending, issued documents. Performance management and payroll still out of scope.

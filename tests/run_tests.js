@@ -5,7 +5,7 @@ const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { api, setup, runDailyJobs, runHourlyJobs, readAll_, DB_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, addHours_, inWorkHours_, rateSuggest_ };';
+  '\nglobalThis.__x = { api, setup, runDailyJobs, runHourlyJobs, readAll_, DB_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, addHours_, inWorkHours_, rateSuggest_, gates_ };';
 const quietConsole = { log: () => { }, error: () => { }, warn: () => { } };
 const ctx = vm.createContext(Object.assign({ console: quietConsole, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
@@ -316,6 +316,17 @@ const rt = call(admin, 'admin.routingSave', { department: 'Back Office', head: '
 ok('v1.3 Admin sets Department Head in one click and an invite goes out', rt.departments.find(d => d.department === 'Back Office').head === 'head.bo@cruxindia.co.in' && S.mails.some(m => /invited/.test(m.subject) && /head.bo@/.test(m.to)));
 const rr2 = call(mgrUser, 'req.submit', { id: call(mgrUser, 'req.saveDraft', { data: Object.assign({}, draftData, { department: 'Back Office', designation: 'MIS Executive' }) }).req_id });
 ok('v1.3 Department Head takes priority once set', rr2.dept_head_email === 'head.bo@cruxindia.co.in');
+{ // 23-Dec: the first approval is named by who actually approves – "Reporting manager approval – Zm Ravi" / "Department Head approval – Head Bo"
+  const v1 = call(mgrUser, 'req.get', { id: rr.req_id }), v2 = call(mgrUser, 'req.get', { id: rr2.req_id });
+  const g1 = X.gates_(X.findById_('Requests', rr.req_id)).find(g => g.key === 'dept'), g2 = X.gates_(X.findById_('Requests', rr2.req_id)).find(g => g.key === 'dept');
+  ok('v7 First approval routed to the reporting manager is called "Reporting manager approval – name" (gate, status, header)',
+    g1.label === 'Reporting manager approval – Zm Ravi' && v1.status_label === 'Waiting for reporting manager' && v1.first_approval.role === 'Reporting manager',
+    g1.label + ' | ' + v1.status_label + ' | ' + JSON.stringify(v1.first_approval));
+  ok('v7 First approval with a Department Head keeps "Department Head approval – name"',
+    g2.label === 'Department Head approval – Head Bo' && v2.status_label === 'Waiting for Department Head', g2.label + ' | ' + v2.status_label);
+  ok('v7 The approver e-mail subject no longer claims "Department Head" (reads "Your approval is needed")',
+    S.mails.some(m => m.subject.indexOf('[' + rr.req_id + '] Your approval is needed') === 0 && m.to.indexOf('zm.ravi@') >= 0));
+}
 // shift hours: 10:00–19:00 IST, Mon–Sat
 set(admin, 'WORK_START', '10'); set(admin, 'WORK_END', '19'); set(admin, 'WORK_DAYS', '1,2,3,4,5,6');
 fresh();

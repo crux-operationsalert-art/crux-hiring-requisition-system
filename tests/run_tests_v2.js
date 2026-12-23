@@ -531,7 +531,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment (the 18-Dec fix makes HR – Shantanu Suravase – the authorised signatory)', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && X.settings_().DOC_SIGNATORY_DESIGNATION === 'AVP Human Resources and Business Intelligence' &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 19 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 20 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&
@@ -562,7 +562,7 @@ ok('H7. A reporting manager given at signup gets a profile with their name and a
 /* ---------- R-series: detailed emails and replies by email (05-Dec-2026) ---------- */
 call(admin, 'admin.settingSave', { key: 'MAIL_RELAY_URL', value: 'https://script.google.com/macros/s/mail-relay/exec' });
 const rq = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Case volume in Pune has grown 40% since October and TAT is slipping' }) }).req_id });
-const dhMail = S.mails.filter(m => m.subject.indexOf('[' + rq.req_id + '] Department Head approval required') === 0).pop();
+const dhMail = S.mails.filter(m => m.subject.indexOf('[' + rq.req_id + '] Your approval is needed') === 0).pop();
 const dhHtml = dhMail && dhMail.opts.htmlBody || '';
 ok('E1. Approval email carries the details needed to decide (why, role, pay, yearly cost, due by) and Approve / Send back / Reject reply buttons',
   /Why needed/.test(dhHtml) && /Case volume in Pune/.test(dhHtml) && /Monthly gross per person/.test(dhHtml) && /Total yearly cost/.test(dhHtml) && /Action due by/.test(dhHtml) &&

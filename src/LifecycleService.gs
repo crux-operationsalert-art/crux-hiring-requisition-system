@@ -36,7 +36,7 @@ function hoursBetween_(a, b) { return Math.round((new Date(b || new Date()) - ne
 /** Resolve the owner of a stage to a label + email list. */
 function stageOwner_(r, stage) {
   const role = STAGE_OWNER[stage];
-  if (role === 'DEPT_HEAD') return { role: 'Department Head', emails: emails_(r.dept_head_email) };
+  if (role === 'DEPT_HEAD') return { role: firstApprovalRole_(r), emails: emails_(r.dept_head_email) };
   if (role === 'FINANCE') return { role: 'Finance', emails: emails_(setting_('FINANCE_EMAILS')) };
   if (role === 'BA') { const u = r.und_id ? findById_('BA_Undertakings', r.und_id) : null; return { role: 'BA signatory', emails: emails_(u ? u.ba_email : (J_(r.ba_details, {}).ba_signatory_email || '')) }; }
   if (role === 'REQUESTER') return { role: 'Requester', emails: emails_(r.requester_email) };
@@ -70,16 +70,39 @@ function allowedNext_(r) {
   return base;
 }
 
+/** The first approval in the words people use: "Reporting manager" when the request was routed to (or will go to) the requester's manager,
+ *  otherwise "Department Head" (or the alternate / escalation approver named in the route note). */
+function firstApprovalRole_(r) {
+  const note = String(r.dept_head_route_note || '');
+  if (/^Reporting manager/i.test(note)) return 'Reporting manager';
+  if (/^Alternate|alternate approver/i.test(note)) return 'Alternate approver';
+  if (/escalation approver/i.test(note)) return 'Escalation approver';
+  if (note) return 'Department Head';
+  if ([ST.DRAFT, ST.RETURNED].indexOf(r.status) >= 0 || !r.dept_head_email) {
+    try { const na = nextApprover_(r); if (na && /^Reporting manager/i.test(na.note)) return 'Reporting manager'; } catch (e) { /* fall through */ }
+  }
+  return setting_('APPROVAL_ROUTE', 'DEPT_HEAD_FIRST') === 'MANAGER_FIRST' && !note && !r.dept_head_email ? 'Reporting manager' : 'Department Head';
+}
+/** { role, name, email, label: "Reporting manager approval – Virendra Pal" } for the request's first approval. */
+function firstApproval_(r) {
+  let email = '', name = '', role = firstApprovalRole_(r);
+  try { const na = [ST.DRAFT, ST.RETURNED, ST.PENDING_DEPT_HEAD].indexOf(r.status) >= 0 ? nextApprover_(r) : null;
+    if (na && na.email) { email = na.email; name = na.name; if (/^Reporting manager/i.test(na.note)) role = 'Reporting manager'; } } catch (e) { /* keep defaults */ }
+  if (!email) email = String(r.dept_head_email || '').toLowerCase();
+  if (!name && email) name = pendingNice_('x: ' + email).slice(3);
+  return { role: role, name: name, email: email, label: role + ' approval' + (name ? ' – ' + name : '') };
+}
+
 /** HR may start sourcing only when every approval and requirement is in place. */
 function gates_(r) {
   const hr = J_(r.hr_checks, {}), isCo = r.track === TRACKS.COMPANY, u = r.und_id ? findById_('BA_Undertakings', r.und_id) : null;
   const g = [
-    { key: 'dept', label: 'Department Head approval', met: r.dept_head_decision === 'APPROVED' },
+    { key: 'dept', label: firstApproval_(r).label, met: r.dept_head_decision === 'APPROVED' },
     isCo ? { key: 'fin', label: 'Finance budget approval', met: r.fin_decision === 'APPROVED' }
       : { key: 'und', label: 'BA undertaking accepted', met: !!u && /^ACCEPTED/.test(u.status) },
     { key: 'jd', label: 'Job description on record', met: !!(J_(r.jd_snapshot, {}).role_summary || r.jd_file_id) },
     { key: 'complete', label: 'HR: form completeness verified', met: !!hr.complete },
-    { key: 'dept_verified', label: 'HR: Dept Head approval verified', met: !!hr.dept_verified },
+    { key: 'dept_verified', label: 'HR: ' + (firstApprovalRole_(r) === 'Department Head' ? 'Department Head' : firstApprovalRole_(r).toLowerCase()) + ' approval verified', met: !!hr.dept_verified },
     isCo ? { key: 'finance_verified', label: 'HR: Finance approval verified', met: !!hr.finance_verified }
       : { key: 'ba_verified', label: 'HR: BA undertaking / claim controls verified', met: !!hr.ba_verified },
     { key: 'recruiter', label: 'Recruiter assigned', met: !!r.recruiter_email }

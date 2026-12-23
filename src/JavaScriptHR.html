@@ -55,7 +55,7 @@ async function hrOpsDash() {
     else if (os.my_actions) todo.push({ ic: 'users', t: os.my_actions + ' onboarding item(s) waiting for you', s: has('FINANCE') ? 'Confirm the salary deduction in BA claims for hires on Crux payroll' : 'Upload or acknowledge the requested documents', b: [['Open', 'primary', () => go('onb', has('FINANCE') ? { filters: { owner: 'FINANCE', status: 'INCOMPLETE' } } : {})]] });
   }
   const node = cards.length ? h('div', { class: 'card' }, h('h2', {}, 'HR operations'), h('div', { class: 'stats' }, cards.map(c => h('div', { class: 'stat', onclick: c[2] }, h('div', {}, h('b', {}, c[1]), h('span', {}, c[0])))))) : null;
-  return { todo: todo, node: node };
+  return { todo: todo, node: node, cards: cards };
 }
 
 /* ---------- requisition detail hook ---------- */
@@ -81,23 +81,32 @@ function hrReqHook(r) {
 const STAFF_TONE = { WORKING: 'ok', ON_LEAVE: 'warn', NOTICE: 'warn', RESIGNED: 'grey', ABSCONDED: 'bad', TERMINATED: 'bad', LEFT: 'grey' };
 VIEWS.people = async p => {
   const d = await readCall('staff.list'), f = Object.assign({ status: 'WORKING', branch: '', q: '' }, p.filters || {});
-  const set = (k, v) => go('people', { filters: Object.assign({}, f, { [k]: v }) }, true);
-  const rows = d.rows.filter(r => (!f.status || r.status === f.status) && (!f.branch || r.branch === f.branch) && (!f.q || (r.name + ' ' + r.emp_code + ' ' + r.designation).toLowerCase().indexOf(f.q.toLowerCase()) >= 0));
-  const q = h('input', { placeholder: 'Search name, employee code or designation', value: f.q, onkeydown: e => { if (e.key === 'Enter') set('q', e.target.value.trim()); } });
   const imp = h('input', { type: 'file', accept: '.xlsx', style: 'display:none', onchange: e => { const fl = e.target.files[0]; if (!fl) return; act(null, async () => { const r = await call('staff.import', { file: await fileToPayload(fl) }); toast('Staff list loaded: ' + r.total + ' people (' + r.added + ' new, ' + r.updated + ' updated)'); go('people', p); }); } });
+  const tbl = h('div'), chips = h('div', { class: 'opts' });
+  const draw = () => {
+    S.params.filters = Object.assign({}, f);
+    const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = d.rows.filter(r => (!f.status || r.status === f.status) && (!f.branch || r.branch === f.branch) && (!words.length || words.every(w => (r.name + ' ' + r.emp_code + ' ' + r.designation + ' ' + r.branch).toLowerCase().indexOf(w) >= 0)));
+    chips.innerHTML = '';
+    chips.appendChild(h('span', { class: 'opt' + (!f.status ? ' on' : ''), onclick: () => { f.status = ''; draw(); } }, 'All', h('span', { class: 'n' }, String(d.rows.length))));
+    d.statuses.forEach(x => chips.appendChild(h('span', { class: 'opt' + (f.status === x.key ? ' on' : ''), onclick: () => { f.status = x.key; draw(); } }, x.label, h('span', { class: 'n' }, String(x.n)))));
+    tbl.innerHTML = '';
+    tbl.appendChild(table([{ l: 'Person', f: r => h('div', { class: 'who' }, avatar(r.name), h('div', {}, h('b', {}, r.name), h('div', { class: 'small muted' }, r.emp_code + ' · ' + r.branch))) }, { l: 'Designation', k: 'designation' },
+      { l: 'Joined', f: r => r.doj ? fmtD(r.doj) : h('span', { class: 'small' }, r.doj_text || '—') }, { l: 'Status', f: r => [h('span', { class: 'badge ' + (STAFF_TONE[r.status] || '') }, r.status_label), r.open.length ? h('div', { class: 'small muted', style: 'margin-top:4px' }, r.open.length + ' open') : null] },
+      { l: '', f: r => h('div', { class: 'row', style: 'gap:4px;justify-content:flex-end;flex-wrap:nowrap' }, h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffLetterDlg(r); } }, 'Letter'),
+        ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(r.status) >= 0 && !r.open.some(x => x.kind === 'EXIT') ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffExitDlg(r); } }, 'Exit') : null) }],
+      rows.slice(0, 300), r => go('person', { id: r.staff_id }), f.q ? 'Nobody matches "' + f.q + '". Check the spelling, or pick "All" and "All branches".' : 'Nobody in this list – pick another status above.'));
+    if (rows.length > 300) tbl.appendChild(h('div', { class: 'small muted', style: 'margin-top:8px' }, 'Showing 300 of ' + rows.length + ' – search to narrow.'));
+  };
+  let t = null;
+  const q = h('input', { type: 'search', placeholder: 'Search a name, employee code or designation', value: f.q, oninput: e => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); draw(); }, 120); } });
+  const br = h('select', { style: 'max-width:240px', onchange: e => { f.branch = e.target.value; draw(); } }, h('option', { value: '' }, 'All branches'), d.branches.map(b => h('option', { value: b, selected: b === f.branch || null }, b)));
+  draw();
   return h('div', {},
     pageHead(null, 'People', h('span', {}, imp, h('button', { onclick: () => imp.click() }, d.rows.length ? 'Refresh from the staff workbook' : 'Load the staff workbook (.xlsx)')),
       ['Current and past staff. "Letter" makes a bonafide or experience certificate; "Exit" runs a resignation, absconding or termination step by step.']),
     !d.rows.length ? h('div', { class: 'alert info' }, 'No staff loaded yet. Click "Load the staff workbook" and choose the PAN-India staff Excel file (one sheet per branch).') : null,
-    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:8px' }, h('span', { class: 'opt' + (!f.status ? ' on' : ''), onclick: () => set('status', '') }, 'All (' + d.rows.length + ')'),
-      d.statuses.map(x => h('span', { class: 'opt' + (f.status === x.key ? ' on' : ''), onclick: () => set('status', x.key) }, x.label + ' (' + x.n + ')'))),
-    h('div', { class: 'row', style: 'gap:6px;margin-bottom:8px;flex-wrap:wrap' }, h('select', { onchange: e => set('branch', e.target.value) }, h('option', { value: '' }, 'All branches'), d.branches.map(b => h('option', { value: b, selected: b === f.branch || null }, b))),
-      q, h('button', { class: 'sm', onclick: () => set('q', q.value.trim()) }, 'Search')),
-    table([{ l: 'Person', f: r => [h('b', {}, r.name), h('div', { class: 'small muted' }, r.emp_code + ' · ' + r.branch)] }, { l: 'Designation', k: 'designation' },
-      { l: 'Joined', f: r => r.doj ? fmtD(r.doj) : h('span', { class: 'small' }, r.doj_text || '—') }, { l: 'Status', f: r => [h('span', { class: 'badge ' + (STAFF_TONE[r.status] || '') }, r.status_label), r.open.length ? h('div', { class: 'small muted' }, r.open.length + ' open') : null] },
-      { l: '', f: r => h('div', { class: 'row', style: 'gap:4px' }, h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffLetterDlg(r); } }, 'Letter'),
-        ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(r.status) >= 0 && !r.open.some(x => x.kind === 'EXIT') ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffExitDlg(r); } }, 'Exit') : null) }],
-      rows.slice(0, 300), r => go('person', { id: r.staff_id }), f.q ? 'Nobody matches "' + f.q + '". Check the spelling, or pick "All" and "All branches".' : 'Nobody in this list – pick another status above.'), rows.length > 300 ? h('div', { class: 'small muted' }, 'Showing 300 of ' + rows.length + ' – search to narrow.') : null);
+    h('div', { class: 'toolbar' }, chips), h('div', { class: 'toolbar' }, h('div', { class: 'q' }, icon('search'), q), br), tbl);
 };
 function staffLetterDlg(r) {
   const exited = ['RESIGNED', 'ABSCONDED', 'TERMINATED', 'LEFT'].indexOf(r.status) >= 0, m = { subtype: exited ? 'EXPERIENCE' : 'BONAFIDE', purpose: 'POLICE', gender: r.gender || '', email: r.email || '' };
@@ -166,13 +175,13 @@ VIEWS.person = async p => {
           for (const x of y.last.pdfs) { const f = await call('staff.file', { case_id: c.case_id, file_id: x.pdf }); download(f.name, f.mime, f.base64); } reload(); }, 'Ready') }, 'Create PDFs (to check)'),
         h('button', { class: 'sm primary', onclick: e => sendIt(e.target, false) }, 'E-mail the ticked letters together'),
         live.length ? h('button', { class: 'sm', title: 'Sends fresh signed letters and tells the employee to ignore the earlier e-mail', onclick: e => sendIt(e.target, true) }, 'Send corrected e-mail (ignore the earlier one)') : null)) : null;
-    return h('div', { class: 'card', style: 'border-left:4px solid ' + (c.status === 'OPEN' ? '#0a9bff' : '#9aa6b8') },
+    return h('div', { class: 'card', style: 'border-left:3px solid ' + (c.status === 'OPEN' ? 'var(--navy)' : 'var(--rule-3)') },
       h('div', { class: 'row' }, h('h2', { class: 'grow' }, (c.kind === 'EXIT' ? d.exit_types[c.subtype] : LBL[c.subtype]) + (c.status === 'OPEN' ? '' : ' – closed')), h('span', { class: 'small muted' }, 'Started ' + fmtDT(c.created_at) + ' · ' + c.created_by)),
       c.kind === 'EXIT' ? h('div', { class: 'small muted' }, [c.data.resign_date && 'Resigned ' + fmtD(c.data.resign_date), c.data.lwd && 'Last working day ' + fmtD(c.data.lwd), c.data.absent_from && 'Absent from ' + fmtD(c.data.absent_from)].filter(Boolean).join(' · ')) : null,
       docBtns,
       c.checklist.length ? [h('div', { class: 'small', style: 'margin:6px 0' }, h('b', {}, 'Checklist ' + done + '/' + c.checklist.length), ' – tick each step with a note (date, who, reference).'),
         h('div', {}, c.checklist.map(it => h('div', { class: 'row', style: 'gap:8px;padding:6px 0;border-bottom:1px solid #eef1f6;align-items:flex-start' },
-          h('span', { style: 'width:22px;font-weight:700;color:' + (it.done ? '#1e8e3e' : '#9aa6b8') }, it.done ? '✓' : '○'), h('div', { class: 'grow' }, h('div', {}, it.label), it.done ? h('div', { class: 'small muted' }, it.note + ' · ' + it.by + ' · ' + fmtDT(it.at)) : null),
+          h('span', { style: 'width:22px;font-weight:700;color:' + (it.done ? 'var(--ok)' : 'var(--faint)') }, it.done ? '✓' : '○'), h('div', { class: 'grow' }, h('div', {}, it.label), it.done ? h('div', { class: 'small muted' }, it.note + ' · ' + it.by + ' · ' + fmtDT(it.at)) : null),
           c.status === 'OPEN' ? (it.done ? h('button', { class: 'sm ghost', onclick: e => act(e.target, () => call('staff.tick', { case_id: c.case_id, key: it.key, done: false }).then(reload)) }, 'Undo')
             : h('button', { class: 'sm ok', onclick: async e => { const n = await ask('Done – ' + it.label.split(' – ')[0], 'Note (date, who, reference)', { input: true }); if (n) act(e.target, () => call('staff.tick', { case_id: c.case_id, key: it.key, done: true, note: n }).then(reload), 'Ticked'); } }, 'Done')) : null)))] : null,
       c.docs.length ? h('div', { style: 'margin-top:8px' }, h('b', { class: 'small' }, 'Documents'), table([{ l: 'Document', f: x => [x.label, h('div', { class: 'small muted' }, x.ref + (x.signed_by ? ' · signed ' + x.signed_by + (x.signed ? '' : ' (no image)') : x.emailed_to ? ' · unsigned (old)' : '') + (x.superseded ? ' · replaced – employee told to ignore' : ''))] }, { l: 'When', f: x => fmtDT(x.at) }, { l: 'E-mailed to', k: 'emailed_to' },
@@ -181,7 +190,7 @@ VIEWS.person = async p => {
         done === c.checklist.length ? 'Close the exit' : 'Close the exit (' + (c.checklist.length - done) + ' step(s) left)') : null);
   };
   return h('div', {},
-    pageHead(['People', () => go('people')], s.name, h('span', { class: 'badge ' + (STAFF_TONE[s.status] || '') }, s.status_label),
+    pageHead(['People', () => go('people')], h('span', { class: 'person-h' }, avatar(s.name, 'lg'), h('span', {}, s.name)), h('span', { class: 'badge ' + (STAFF_TONE[s.status] || '') }, s.status_label),
       [s.emp_code ? { docket: s.emp_code, title: 'Employee code' } : null, s.designation, s.branch, s.client || null],
       [h('button', { class: 'primary', onclick: () => staffLetterDlg(s) }, 'Letter (bonafide / experience)'),
         ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(s.status) >= 0 && !d.cases.some(c => c.kind === 'EXIT' && c.status === 'OPEN') ? h('button', { onclick: () => staffExitDlg(s) }, 'Start exit') : null]),
@@ -453,7 +462,7 @@ VIEWS.onbDetail = async p => {
 };
 /** Go to the place where a pending onboarding item is done: the checklist row (with its button), the requisition, or the joining kit. */
 function onbGoItem(o, x) {
-  const flash = el => { if (!el) return false; el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); return true; };
+  const flash = el => { if (!el) return false; jrReveal(el); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('gov-flash'); setTimeout(() => el.classList.remove('gov-flash'), 2200); return true; };
   if (x.key === 'REQ_APPROVED' || x.key === 'BA_REQ_APPROVED') return o.req_id ? (document.getElementById('jr-req') ? flash(document.getElementById('jr-req')) : go('journey', { req: o.req_id })) : null;
   if ((x.key === 'APPT_ISSUED' || x.key === 'SIGNED_ACCEPTANCE') && o.kind === 'EMPLOYEE' && o.payroll !== 'BA') return document.getElementById('gov-sec-docs') ? flash(document.getElementById('gov-sec-docs')) : go('journey', { onb: o.onb_id, step: 'KIT' });
   if (!flash(document.getElementById('onb-it-' + x.key))) toast('Scroll down to "' + x.label + '" in the checklist', false);

@@ -123,7 +123,7 @@ with sync_playwright() as p:
     page.screenshot(path=f'{SHOTS}/09_hr_desk.png', full_page=True)
     page.locator('tr.click', has_text=req_id).click(); wait_idle(page)
     ok('Sourcing option greyed until HR requirements met', page.locator('option[value=SOURCING][disabled]').count() == 1 and page.locator('.lockmsg', has_text='Sourcing opens when these are done').count() == 1)
-    for o in ['Form complete', 'Dept Head approval verified', 'Finance approval verified']: page.locator('.opt', has_text=o).click()
+    for o in ['Form complete', re.compile('^(Department Head|Reporting manager) approval verified'), 'Finance approval verified']: page.locator('.opt', has_text=o).click()
     select(page, 'Assigned recruiter', 'hr@cruxindia.co.in')
     page.get_by_role('button', name='Save HR updates').click(); wait_idle(page)
     ok('All requirement gates green after HR verification', page.locator('.gates div.miss').count() == 0)
@@ -198,7 +198,7 @@ with sync_playwright() as p:
     page.locator('.side a', has_text='New requisition').click(); wait_idle(page)
     ok('Company track pre-selected for internal users (no "complete hiring track" error)', page.locator('.choice .c.on').count() == 1)
     page.screenshot(path=f'{SHOTS}/18_wizard.png', full_page=True)
-    page.locator('.side a', has_text='Dashboard').click(); wait_idle(page)
+    page.locator('.side a', has_text='Home').click(); wait_idle(page)
     ok('HR goes straight to dashboard (no sign-up)', page.locator('.hero h1', has_text=re.compile('^Good (morning|afternoon|evening)')).count() == 1 and page.locator('.choice').count() == 0)
     # admin tabs
     open_as(page, 'admin'); nav(page, 'Admin')
