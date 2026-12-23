@@ -210,3 +210,14 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 **Acceptance.** All suites green; every route covered; each role can complete its tasks from its home page; no function removed; works on a phone; no new personal data in the repo.
 
 **Risks.** Live users mid-work during deploy (deploy in one version, no data migration); UI tests coupled to old labels (update with the change).
+
+### v6 – results and change log (23-Dec-2026)
+| Requirement | Work done | Evidence | Status |
+|---|---|---|---|
+| Regenerate every JD/poster with the new intro | Data fix `2026-12-23-t`: 2 reference JD PDFs + 5 unissued joining-kit JD pages re-made; the one already e-mailed (Resham v1, 12-Dec) kept as sent | Live Drive: new files 23-Dec 14:09 IST; reference PDF text shows "over two decades", old text absent | Done (v43) |
+| Test every logic, flow and function | Route coverage hook (`tests/cov.js`); new tests R1–R5, U1–U3, J1–J4, K1–K3, A1–A11 (v1), V1–V6 (v2), S1–S4, P1–P2, M1, C1–C6, D1–D2, B1, K1, G1, I1 (v3); permission sweep (`tests/sweep_routes.js`); crawl of a copy of live data as all 13 real users | 201 of 206 API routes exercised successfully (rest: Drive-conversion import, ownership transfer, storage attach, two retired upload routes – error paths tested); unit 173 + 215 + 124, UI 58 + 42 + 33, all passing; no write route usable by a stranger; crawl: 0 page errors, 0 failed calls, 0 error toasts | Done |
+| Bugs found and fixed | Salary preview with nothing entered gave a technical error; attaching unknown storage gave a raw Google error; dashboard counter expected wrong total | Tests S1, A10 | Done |
+| Best UI/UX for everyone | New design system (Atkinson Hyperlegible Next – 0/O and 1/l never mix; quiet white chrome; status stamps; file numbers as dockets; red only for risk); "Now with" shows names not e-mails; late shown in days; one hire trail with short labels; Cancel moved last and quieter; in-app confirm dialogs replace browser pop-ups; HR recruitment fields hidden until approvals are in; requesters no longer see HR's internal checklist; clearer empty states; consistent "+ New requisition"; font loads without blocking (app opens even if Google Fonts is blocked); phone layout checked at 390 px | Screenshots of every page per role (local live copy); UI suites updated for the new page head | Done (v44) |
+| Scope | No new modules; performance management and payroll untouched | – | Kept |
+
+**Decision log.** Kept the word "requisition" (the company's own form name). Product title changed to "HR – hiring to exit" (tool now covers joining and exits). Issued documents are never rewritten.
