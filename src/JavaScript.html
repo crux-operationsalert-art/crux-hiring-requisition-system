@@ -256,14 +256,16 @@ function navItems() {
   items.push(['help', 'Help & escalation', 'help'], ['profile', 'My profile', 'user']);
   return items;
 }
+/** A display name for people whose profile name is an e-mail or "first.last": "sneha.radhe" → "Sneha Radhe". */
+function niceName(n) { n = String(n || '').trim(); if (/\s/.test(n) && n.indexOf('@') < 0) return n; const b = n.split('@')[0]; return /[._]/.test(b) || n.indexOf('@') > 0 ? b.split(/[._]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : n; }
 const ROLE_NAMES = { HR: 'HR', ADMIN: 'Admin', FINANCE: 'Finance', DOC_APPROVER: 'Document approver', MD: 'Managing Director' };
 function roleText() { const r = S.me.roles.filter(x => x !== 'REQUESTER').map(x => ROLE_NAMES[x] || x[0] + x.slice(1).toLowerCase()); return r.length ? r.join(', ') : S.me.user_type === 'BA_PARTNER' ? 'Business Associate' : 'Crux – Internal'; }
 function topBar(withMenu) {
   const c = CO();
   return h('div', { class: 'top' }, withMenu ? h('button', { class: 'menu-btn sm ghost', onclick: () => $('#side').classList.toggle('open') }, icon('menu')) : null,
     h('img', { class: 'logo', src: c.logo_url, alt: c.name }), h('div', { class: 'app' }, 'HR – hiring to exit', h('small', {}, c.tagline)), h('div', { class: 'sp' }),
-    S.me ? h('div', { class: 'chip-user' }, h('div', { class: 'avatar' }, (S.me.name || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase()),
-      h('div', { class: 'txt' }, h('div', { class: 'nm' }, S.me.name), h('div', { class: 'rl' }, roleText()))) : null,
+    S.me ? h('div', { class: 'chip-user' }, h('div', { class: 'avatar' }, (niceName(S.me.name) || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase()),
+      h('div', { class: 'txt' }, h('div', { class: 'nm', title: S.me.email }, niceName(S.me.name)), h('div', { class: 'rl' }, roleText()))) : null,
     h('button', { class: 'sm ghost', title: 'Sign out', onclick: signOut }, icon('out')));
 }
 function shell(content) {
@@ -414,7 +416,7 @@ VIEWS.dashboard = async p => {
   const ic = l => /breach|due soon/i.test(l) ? 'clock' : /receivable/i.test(l) ? 'rupee' : /Pending|Waiting|Returned|back/i.test(l) ? 'check' : /filled|Joined|Offers|Interview/i.test(l) ? 'star' : /recruit|source|candidate/i.test(l) ? 'brief' : /hold|Rejected/i.test(l) ? 'alert' : 'list';
   const cards = d.cards.filter(c => (scoped ? c.label !== 'Drafts' : true) && Number(c.value));
   const total = (d.cards.find(c => /Total/i.test(c.label)) || {}).value;
-  return h('div', {}, h('div', { class: 'hero' }, h('div', {}, h('h1', {}, greet + ', ' + S.me.name.split(' ')[0]),
+  return h('div', {}, h('div', { class: 'hero' }, h('div', {}, h('h1', {}, greet + ', ' + niceName(S.me.name).split(' ')[0]),
       h('p', {}, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }) + ' – signed in as ' + roleText())),
     h('div', { class: 'acts' }, h('button', { class: 'primary', onclick: () => go('new') }, '+ New requisition'))),
     (S.meta.warnings || []).length ? h('details', { class: 'card' }, h('summary', {}, '⚠ ' + S.meta.warnings.length + ' setup item(s) for Admin'), S.meta.warnings.map(w => h('div', { class: 'small', style: 'margin-top:6px' }, '• ' + w))) : null,

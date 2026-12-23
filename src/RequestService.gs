@@ -87,18 +87,20 @@ function getReq_(ctx, id) {
   return r;
 }
 
+/** Display name: a profile name that is only an e-mail or "first.last" reads as "First Last". */
+function niceName_(n) { n = String(n || '').trim(); if (/\s/.test(n) && n.indexOf('@') < 0) return n; const b = n.split('@')[0];
+  return /[._]/.test(b) || n.indexOf('@') > 0 ? b.split(/[._]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : n; }
 /** "Department Head: a@x.co, b@y.co" → "Department Head: Virendra Pal, …" – names from the user list (the e-mail's name part when none is known). */
 function pendingNice_(s) {
   s = String(s || ''); const m = s.match(/^([^:@]+):\s*(.+)$/); if (!m) return s;
   const users = readAll_('Users');
   const nm = e => { e = String(e).trim(); if (!isEmail_(e)) return e; const u = users.find(x => String(x.email).toLowerCase() === e.toLowerCase()), n = u ? String(u.name || '').trim() : '';
-    if (n && n.toLowerCase() !== e.split('@')[0].toLowerCase() && !isEmail_(n)) return n;
-    return e.split('@')[0].split(/[._-]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '); };
+    return niceName_(n && n.toLowerCase() !== e.split('@')[0].toLowerCase() && !isEmail_(n) ? n : e); };
   return m[1] + ': ' + m[2].split(/,\s*/).map(nm).join(', ');
 }
 function summary_(r) {
   return { req_id: r.req_id, status: r.status, status_label: ST_LABEL[r.status] || r.status, track: r.track, designation: r.designation,
-    positions: r.positions, department: r.department, location: r.location, zone: r.zone, requester_name: r.requester_name,
+    positions: r.positions, department: r.department, location: r.location, zone: r.zone, requester_name: niceName_(r.requester_name || r.requester_email),
     requester_email: r.requester_email, submitted_at: r.submitted_at, created_at: r.created_at, updated_at: r.updated_at,
     status_since: r.status_since, dept_head_email: r.dept_head_email, recruiter_email: r.recruiter_email, priority: r.priority,
     und_status: r.und_status, request_type: r.request_type, prev_ref: r.prev_ref, archived: r.archived,
@@ -132,6 +134,7 @@ function fullView_(ctx, r) {
   v.stages = stagesView_(r);
   v.next_approver = nextApprover_(r);
   v.pending_with_name = pendingNice_(r.pending_with);
+  v.requester_name = niceName_(r.requester_name || r.requester_email);
   v.gates = gates_(r);
   v.next_statuses = allowedNext_(r);
   v.tat_state = tatState_(r);

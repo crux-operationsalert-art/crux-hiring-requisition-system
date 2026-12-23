@@ -80,8 +80,8 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .phead .facts{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--muted);align-items:center;margin-top:6px}
 .docket{display:inline-block;border:1.5px solid var(--ink-2);color:var(--ink);border-radius:3px;padding:0 7px;font-weight:700;font-size:13.5px;letter-spacing:.04em;line-height:1.65;background:var(--surface)}
 /* counters */
-.stats{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--rule);border-radius:var(--r);background:var(--surface);overflow:hidden}
-.stat{flex:1 1 180px;background:var(--surface);padding:14px 16px;cursor:pointer;display:flex;gap:12px;align-items:center;border-right:1px solid var(--rule-2);border-bottom:1px solid var(--rule-2);margin:0 -1px -1px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0;border:1px solid var(--rule);border-radius:var(--r);background:var(--surface);overflow:hidden}
+.stat{background:var(--surface);padding:14px 16px;cursor:pointer;display:flex;gap:12px;align-items:center;border-right:1px solid var(--rule-2);border-bottom:1px solid var(--rule-2);margin:0 -1px -1px 0}
 .stat:hover{background:var(--navy-ll)}
 .stat .ic{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:var(--navy-l);color:var(--navy);flex-shrink:0}
 .stat.c-warn .ic{background:var(--wait-l);color:var(--wait)}.stat.c-ok .ic{background:var(--ok-l);color:var(--ok)}.stat.c-bad .ic{background:var(--risk-l);color:var(--risk)}.stat.c-sky .ic{background:var(--info-l);color:var(--info)}
@@ -155,7 +155,7 @@ table.mini{border-collapse:collapse}table.mini th{text-align:left;font-size:13px
 
 /* the hire's trail: request → … → checklist (one row, scrolls on a phone) */
 .jr-steps{display:flex;gap:0;margin:16px 0 20px;overflow-x:auto;padding:4px 2px 6px;counter-reset:j}
-.jr-step{flex:1 1 0;min-width:118px;display:flex;flex-direction:column;gap:6px;padding:0 10px 0 0;cursor:pointer;background:none;border:0;font-size:13px;position:relative}
+.jr-step{flex:1 1 0;min-width:84px;display:flex;flex-direction:column;gap:6px;padding:0 8px 0 0;cursor:pointer;background:none;border:0;font-size:12.5px;position:relative}
 .jr-step::after{content:"";position:absolute;left:30px;right:6px;top:13px;height:2px;background:var(--rule)}
 .jr-step:last-child::after{display:none}
 .jr-step.done::after{background:var(--ok)}
