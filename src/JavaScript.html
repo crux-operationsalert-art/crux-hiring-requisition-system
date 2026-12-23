@@ -334,7 +334,9 @@ function histPush(view, params) {
   try { const st = { v: view, p: JSON.parse(JSON.stringify(p)) }; if (S.histInit) HIST.push(st, q); else { HIST.replace(st, q); S.histInit = true; } } catch (e) { /* not available here */ }
 }
 const DEEP_VIEWS = ['dashboard', 'hiring', 'people', 'mine', 'approvals', 'jd', 'reports', 'recv', 'admin', 'gov', 'help', 'profile', 'rates', 'docs', 'docreview', 'onb', 'mydocs', 'accounts'];
-if (HIST) try { HIST.setChangeHandler(e => { if (S.me && e && e.state && e.state.v) go(e.state.v, e.state.p || {}, false, true); }); } catch (e) { /* ignore */ }
+if (HIST) try { HIST.setChangeHandler(e => { if (!S.me || !e || !e.state || !e.state.v) return;
+  if (e.state.v === S.view && JSON.stringify(e.state.p || {}) === JSON.stringify(S.params || {})) return; // already on that page
+  go(e.state.v, e.state.p || {}, false, true); }); } catch (e) { /* ignore */ }
 const VIEWS = {};
 S.navSeq = 0;
 async function go(view, params, silent, fromHistory) {

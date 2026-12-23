@@ -725,6 +725,9 @@ VIEWS.journey = async p => {
   if (canStart) {
     const nCand = await safe(candSection(jr.req.req_id, jr.req));
     add('jr-cand', '3 · Candidates and interviews', jr.onb && jr.req.left <= 0 ? h('details', {}, h('summary', { class: 'small' }, 'Show candidates and interview rounds'), nCand) : nCand);
+  } else if (jr.req && !jr.onb) {
+    add('jr-cand', '3 · Candidates and interviews', h('div', { class: 'jr-gap' }, h('b', {}, 'Candidates open once the request is approved'),
+      h('div', {}, 'The request is ' + String((jr.data && jr.data.req && jr.data.req.status_label) || 'not approved yet').toLowerCase() + '. When every approval is in, add candidates and schedule interviews here.')));
   }
   if (!jr.onb) {
     add('jr-start', '4 · Candidate selected – start onboarding', h('div', { class: 'card' }, canStart ? [h('p', {}, 'When the candidate is selected, start onboarding here. Everything after this – role, salary, particulars, the joining kit and the e-mail – happens on this page.'),
