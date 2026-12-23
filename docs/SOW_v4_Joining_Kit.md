@@ -189,3 +189,24 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 - **Change:** request view now carries `next_approver` (name + why) for Draft / Returned / Pending; shown in "Where it goes", the "Sent back" alert, and the lifecycle card ("First approval: Virendra Pal – Reporting manager · earlier returned by Manish").
 - **Change:** JD/poster default "About CRUX" rewritten to a short candidate-facing intro (risk management, over two decades, pan-India, nationalised/private banks and NBFCs). Settings → JD_COMPANY_ABOUT still overrides it.
 - **Verified:** tests 134/204/100, UI 58/42/33; live-copy check returns "Virendra Pal – Reporting manager" for HR-2026-0011.
+
+## v6 – 23-Dec-2026: full test sweep + UX upgrade (entry to exit)
+**Objective.** (1) Test every logic, flow and function as a first-time user would, fix what breaks. (2) Upgrade the look and flow so every role (requester, BA, approver, Finance, HR, Admin, candidate/new joiner) can use it without help: easy to follow, attractive, fewest steps.
+
+**Scope.** Only what exists today: requisition → approvals → recruitment (candidates, interviews) → offer/joining kit → onboarding → People (letters, exits). Out of scope: performance management, payroll.
+
+**Decisions (user, 23-Dec).**
+- New company intro is right ("over two decades", "nationalised banks, private banks and NBFCs").
+- Regenerate **all** already-made JDs/posters with the new intro.
+- Keep the poster figures (₹5,000 Cr+, ~85% of India, 98%).
+- Approval routing unchanged (reporting manager first).
+
+**Method.**
+1. Map every API route to a test; add an end-to-end journey on a copy of the live data, per role.
+2. Walk every screen per role (local UI server, screenshots); log friction.
+3. Upgrade: design system (type, colour, spacing, components), navigation and role home pages, plain-language labels, empty states, mobile.
+4. Re-test (unit, UI, live copy), deploy, check live.
+
+**Acceptance.** All suites green; every route covered; each role can complete its tasks from its home page; no function removed; works on a phone; no new personal data in the repo.
+
+**Risks.** Live users mid-work during deploy (deploy in one version, no data migration); UI tests coupled to old labels (update with the change).

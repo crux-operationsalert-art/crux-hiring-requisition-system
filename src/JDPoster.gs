@@ -251,3 +251,22 @@ function jdRefreshReferencePdfs_(ctx) {
   while (it.hasNext()) { const x = it.next(), nm = x.getName(); if (/^ENGINE_TEST_/.test(nm) || JD_REFERENCE_.some(r => nm === jdFileName_(r.title, 'HIRING') + '.pdf')) { x.setTrashed(true); n++; } }
   return 'Removed ' + n + ' old file(s). ' + jdSaveReferencePdfs_(ctx);
 }
+
+/** Data fix: every stored JD page carries the current company introduction – the reference PDFs in the library and the
+ *  joining-kit JD pages not yet issued. A copy already e-mailed stays as the record of what was sent. */
+function jdRefreshIntroAll_(ctx) {
+  const ref = jdRefreshReferencePdfs_(ctx); let n = 0, kept = 0; const err = [];
+  readAll_('HR_Documents').filter(d => d.doc_type === 'JOB_DESCRIPTION' && !d.superseded_by).forEach(d => {
+    if (d.issued_at || d.status === 'ISSUED') { kept++; return; }
+    try {
+      const o = onbRow_(d.onb_id), html = jdPosterHtml_(jdPosterForOnb_(o), 'EMPLOYEE'), name = docFileNameGov_(o, 'JOB_DESCRIPTION', num_(d.version), d.status === 'FINAL');
+      let old = null, parent = null; try { old = DriveApp.getFileById(d.pdf_file_id); const it = old.getParents(); parent = it.hasNext() ? it.next() : null; } catch (e) { old = null; }
+      const id = (parent || govFolder_(o, 'Appointment & Employment')).createFile(jdHtmlToPdf_(html, name)).getId();
+      writeRow_('HR_Documents', d, { body: html.slice(0, 45000), pdf_file_id: id, updated_at: now_(), history: docHist_(d, ctx, 'REFRESHED', d.status, d.status, 'Company introduction updated') });
+      if (old) old.setTrashed(true);
+      n++;
+    } catch (e) { err.push(d.doc_id + ': ' + (e.message || e)); }
+  });
+  return ref + ' · ' + n + ' joining-kit JD page(s) refreshed' + (kept ? ', ' + kept + ' already-issued copy kept as sent' : '') + (err.length ? ' · errors: ' + err.join('; ') : '');
+}
+
