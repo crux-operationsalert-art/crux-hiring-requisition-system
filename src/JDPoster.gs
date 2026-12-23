@@ -7,7 +7,7 @@
  * Layout is table-based with inline styles so the Apps Script HTML-to-PDF converter renders it faithfully.
  */
 var JD_BRAND_ = { navy: '#05247a', red: '#d7263d', ink: '#1d2433', muted: '#5b6475', panel: '#eef2fa', line: '#d9dfeb' };
-var JD_DEFAULT_ABOUT_ = 'Before a bank or NBFC releases a loan, someone has to check that the borrower, the business and the papers are real. That\'s us. For two decades CRUX has done this for nationalised banks, private banks and NBFCs, with field and RCU teams working from metro cities to the smallest villages. From field investigation to fraud control (FCU/RCU), due diligence and title checks, when a lender needs the truth, we go and find it.';
+var JD_DEFAULT_ABOUT_ = 'CRUX Risk Management is one of India\'s leading risk management agencies, in the business for over two decades. We work pan-India for nationalised banks, private banks and NBFCs, helping them lend with confidence. Join a growing team where your work protects the country\'s banking system, and where performance is noticed and rewarded.';
 var JD_DEFAULT_STATS_ = [['Since 2005', 'verifying borrowers for India\'s lenders'], ['₹5,000 Cr+', 'risk validated for banks this year'], ['~85% of India', 'metro, non-metro, urban & rural'], ['98%', 'accuracy on what we deliver']];
 var JD_DEFAULT_PROCESS_ = ['CV review', 'HR call', 'Short task', 'Final round'];
 var JD_DEFAULT_FOOTER_ = 'CRUX is an equal opportunity employer. We never ask candidates for money at any stage of hiring; report any such request to {hr}. Selection is subject to document verification.';

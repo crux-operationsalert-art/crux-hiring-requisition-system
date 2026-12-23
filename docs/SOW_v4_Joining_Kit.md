@@ -182,3 +182,10 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 ### v5.9 – Requester shares references / final pick; Shivakumar's approver (23-Dec)
 - "Manish still shown as head": APPROVAL_ROUTE is MANAGER_FIRST (set 5-Dec), so requests go to the requester's reporting manager; Shivakumar's was Manish. HR decided: keep "reporting manager approves"; Shivakumar's reporting manager changed to Virendra Pal (live data, audited) and HR-2026-0011 (returned) re-pointed to Virendra; a resubmit routes to Virendra (verified live).
 - Requester (or the approving head) can, once the requirement and cost are approved, share on the request page: a reference (HR screens/interviews) or the person already selected (goes straight to "Selected" → HR verifies and starts onboarding; a note on how they were selected is required). They see only their own entries with status. HR is told in the request conversation and in the daily e-mail ("Candidates shared by requesters" with Start onboarding / Screen candidate buttons). Tests v2 RF1–RF5; UI requester share.
+
+## v5.9.2 – 23-Dec-2026: named approver, new company intro
+- **Request:** "Department head of Shiva still shows Manish – who approves?"; the company intro on JDs is too operational.
+- **Finding:** live data already routes HR-2026-0011 to virendra.pal (reporting manager). Manish appears only as the person who *returned* it. The screen never named the next approver, so the old decision read as the current one.
+- **Change:** request view now carries `next_approver` (name + why) for Draft / Returned / Pending; shown in "Where it goes", the "Sent back" alert, and the lifecycle card ("First approval: Virendra Pal – Reporting manager · earlier returned by Manish").
+- **Change:** JD/poster default "About CRUX" rewritten to a short candidate-facing intro (risk management, over two decades, pan-India, nationalised/private banks and NBFCs). Settings → JD_COMPANY_ABOUT still overrides it.
+- **Verified:** tests 134/204/100, UI 58/42/33; live-copy check returns "Virendra Pal – Reporting manager" for HR-2026-0011.

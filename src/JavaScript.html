@@ -528,7 +528,7 @@ function drawWizard() {
     if (k === 'track' || (def.re && !textual)) drawWizard(); else if (def.re) updateCalc(); }; // never redraw while typing: keeps focus
   box.innerHTML = '';
   box.appendChild(h('div', { class: 'row' }, h('h1', { class: 'grow' }, d.req_id && d.req_id.indexOf('D-') !== 0 ? 'Edit ' + d.req_id : 'Raise a hiring request'), h('span', { class: 'small muted', id: 'savestate' }, w.savedAt ? 'Saved ' + w.savedAt.toLocaleTimeString() : 'Saves automatically')));
-  if (d.status === 'RETURNED') { const last = (d.approvals || []).filter(a => a.decision === 'RETURNED').pop(); box.appendChild(h('div', { class: 'alert' }, 'Sent back to you' + (last ? ' by ' + last.approver_name + ': "' + last.comments + '"' : '') + '\nMake the changes and send it again – approvals start fresh.')); }
+  if (d.status === 'RETURNED') { const last = (d.approvals || []).filter(a => a.decision === 'RETURNED').pop(); box.appendChild(h('div', { class: 'alert' }, 'Sent back to you' + (last ? ' by ' + last.approver_name + ': "' + last.comments + '"' : '') + '\nMake the changes and send it again – approvals start fresh.' + (d.next_approver && d.next_approver.name ? ' It will go to ' + d.next_approver.name + ' (' + String(d.next_approver.note).toLowerCase() + ').' : ''))); }
   box.appendChild(h('div', { class: 'steps' }, steps.map((s2, i) => h('div', { class: i === w.step ? 'on' : i < w.step ? 'done' : '', onclick: () => { if (i < w.step || d.designation) { w.step = i; drawWizard(); } } }, s2.t))));
   const card = h('div', { class: 'card' });
   if (st.id === 'basics') card.appendChild(trackPicker(d, onCh));
@@ -615,7 +615,8 @@ function baNotice(d) {
 }
 function reviewStep(d) {
   const ck = d.checklist = d.checklist || {}, b = d.ba_details || {}, j = d.jd_snapshot || {}, c = costs(d);
-  const route = d.track === 'COMPANY' ? ['You', 'Department Head / your manager', 'Finance', 'HR starts hiring'] : ['You', 'Department Head / your manager', 'BA accepts online', 'HR starts hiring'];
+  const na = d.next_approver, ap = na && na.name ? na.name + ' (' + String(na.note || 'approver').toLowerCase() + ')' : 'Department Head / your manager';
+  const route = d.track === 'COMPANY' ? ['You', ap, 'Finance', 'HR starts hiring'] : ['You', ap, 'BA accepts online', 'HR starts hiring'];
   const kv = (...a) => h('div', { class: 'kv', style: 'margin-bottom:10px' }, a), edit = i => h('a', { class: 'small', style: 'float:right', onclick: () => { S.w.step = i; drawWizard(); } }, 'Change');
   return h('div', {}, h('h3', {}, 'Where it goes'), h('div', { class: 'flow' }, route.map(x => h('div', {}, x))),
     h('h3', {}, 'Basics', edit(0)), kv('Request', ol(REQ_TYPES.find(x => x[0] === d.request_type) || d.request_type) + (d.prev_ref ? ' (earlier: ' + d.prev_ref + ')' : ''), 'Who employs', (S.meta.tracks || {})[d.track], 'Position', d.positions + ' × ' + d.designation + ' – ' + d.department,
@@ -720,7 +721,9 @@ function lifecycleCard(r) {
   const dh = fa.find(a => a.stage === 'DEPT_HEAD'), fin = fa.find(a => a.stage === 'FINANCE');
   const rec = (r.receivables || [])[0];
   return h('div', { class: 'card' }, h('h2', {}, 'Linked lifecycle'), h('div', { class: 'life' },
-    st('Requisition', r.status_label, r.status), st('Department Head', dh ? dh.decision : r.status === 'PENDING_DEPT_HEAD' ? 'PENDING' : '', dh ? dh.decision : 'PENDING'),
+    st('Requisition', r.status_label, r.status), h('div', { class: 'lc' }, h('b', {}, 'First approval'), r.next_approver && r.next_approver.name
+      ? [badge('PENDING', r.status === 'PENDING_DEPT_HEAD' ? 'Waiting' : 'Next'), h('div', {}, h('b', {}, r.next_approver.name), h('div', { class: 'small muted' }, r.next_approver.note + (r.status === 'RETURNED' && dh ? ' · earlier ' + dh.decision.toLowerCase() + ' by ' + dh.approver_name : '')))]
+      : dh ? badge(dh.decision, dh.decision + ' – ' + dh.approver_name) : h('span', { class: 'muted' }, '—')),
     isCo ? st('Finance approval', fin ? fin.decision : r.status === 'PENDING_FINANCE' ? 'PENDING' : '', fin ? fin.decision : 'PENDING') : h('div', { class: 'lc' }, h('b', {}, 'Finance approval'), h('span', { class: 'badge grey' }, 'Not required (BA)')),
     !isCo ? st('BA undertaking', u ? u.status : '', u ? u.status : '') : null,
     !isCo ? st(r.track === 'BA_DEPLOY' ? 'Claim adjustment (Crux payroll hires)' : 'BA receivable', rec ? (r.receivables || []).filter(x => x.status !== 'CANCELLED').length + ' active · ' + rec.status + ' · ' + inr(rec.total) + (rec.type === 'SALARY_RECOVERY' ? '/mo' : '') : (r.track === 'BA_DEPLOY' ? 'Set at onboarding' : ''), rec ? (rec.status === 'ADJUSTED' ? 'APPROVED' : rec.status === 'CANCELLED' ? 'CANCELLED' : 'PENDING') : '') : null,

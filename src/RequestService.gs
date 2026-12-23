@@ -121,6 +121,7 @@ function fullView_(ctx, r) {
     .slice(-60).reverse().map(l => ({ at: l.at, actor: l.actor_email, action: l.action, field: l.field, old_value: String(l.old_value).slice(0, 200), new_value: String(l.new_value).slice(0, 200), details: l.details })) : [];
   v.conversation = r.status === ST.DRAFT ? [] : convList_(ctx, r);
   v.stages = stagesView_(r);
+  v.next_approver = nextApprover_(r);
   v.gates = gates_(r);
   v.next_statuses = allowedNext_(r);
   v.tat_state = tatState_(r);
@@ -281,6 +282,24 @@ function routeDeptHead_(r) {
   for (let i = 0; i < order.length; i++) if (isEmail_(order[i][0]) && order[i][0] !== req) return { email: order[i][0], note: i === 0 && order[i][1] === 'Department Head' ? '' : order[i][1] };
   if (isEmail_(esc) && esc !== req) return { email: esc, note: 'No Department Head or reporting manager on record – escalation approver' };
   throw new Error('No approver found for "' + r.department + '". Add your reporting manager in My profile, or ask Admin to set the Department Head.');
+}
+
+/** Who approves this request next (named), so nobody has to guess: the routed approver while pending, else who it will go to on (re)submit. */
+function nextApprover_(r) {
+  try {
+    let email = '', note = '';
+    if (r.status === ST.PENDING_DEPT_HEAD) { email = String(r.dept_head_email).toLowerCase(); note = r.dept_head_route_note || 'Department Head'; }
+    else if ([ST.DRAFT, ST.RETURNED].indexOf(r.status) >= 0) {
+      const hod = bool_(setting_('HOD_SELF_BYPASS', 'TRUE')) && isHeadOf_(r.requester_email, r.department);
+      if (hod) return { email: '', name: '', note: 'You head ' + r.department + ' – your own approval is recorded automatically' };
+      const rt = routeDeptHead_(r); email = rt.email; note = rt.note || 'Department Head';
+    } else return null;
+    const users = readAll_('Users'), u = users.find(x => String(x.email).toLowerCase() === email) || {};
+    const req = users.find(x => String(x.email).toLowerCase() === String(r.requester_email).toLowerCase()) || {};
+    const pretty = n => /\s/.test(String(n || '').trim()) ? String(n).trim() : String(n || email.split('@')[0]).split(/[._-]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    const name = String(req.reporting_manager_email || '').toLowerCase() === email && /\s/.test(String(req.reporting_manager || '')) ? req.reporting_manager : pretty(u.name);
+    return { email: email, name: name, note: note };
+  } catch (e) { return { email: '', name: '', note: String(e.message || e) }; }
 }
 
 function nextReqId_() {
