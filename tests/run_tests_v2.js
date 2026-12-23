@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
+  '\nglobalThis.__x = { digestItems_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state;
@@ -578,8 +578,22 @@ S.inbox = [Object.assign(msg('M4', 'Finance <finance@cruxindia.co.in>', rq.req_i
 call(hr, 'admin.mailIn', { run: true });
 const rqF = rows('Requests').find(r => r.req_id === rq.req_id);
 ok('E6. Finance approves by email with figures: AI reads the approved CTC and cost centre, request is Approved', rqF.status === 'APPROVED' && Number(rqF.fin_ctc_max) === 320000 && rqF.fin_cost_centre === 'OPS-PUNE' && /by email reply/.test(rqF.fin_by) && /Recorded by|Decided by replying/.test(rows('Approvals').filter(a => a.req_id === rq.req_id && a.stage === 'FINANCE').pop().comments));
+// 23-Dec: the requester shares a reference / the final pick once the requirement and cost are approved – saves HR's sourcing and interviews
+const rv = call(bm, 'req.get', { id: rq.req_id });
+const sh1 = call(bm, 'cand.share', { req_id: rq.req_id, kind: 'FINAL', name: 'Mr. Rakesh Final', mobile: '9811122233', email: 'rakesh.final@example.com', notes: 'Interviewed by me and the zonal head on 20-Dec; agreed 3 LPA' });
+const sh2 = call(bm, 'cand.share', { req_id: rq.req_id, kind: 'REFERENCE', name: 'Sunita Reference', mobile: '9822233344' });
+ok('RF1. Approved requisition: the requester can share candidates – the final pick goes straight to "Selected", a reference to HR screening; they see only their own, with status', rv.can_share_cand === true &&
+  sh2.shared.length === 2 && sh2.shared.some(x => x.name === 'Rakesh Final' && x.stage === 'SELECTED') && sh2.shared.some(x => x.name === 'Sunita Reference' && x.stage === 'NEW'));
+const hcl = call(hr, 'cand.list', { req_id: rq.req_id }), rk = hcl.candidates.find(c => c.name === 'Rakesh Final');
+ok('RF2. HR sees both on the hire page – the final pick ready for "Start onboarding" (no sourcing / interviews), with the requester\'s note; HR is told in the request conversation', rk && rk.next === 'Start onboarding' && /Interviewed by me/.test(rk.notes) && /^Final pick – /.test(rk.source) &&
+  rows('Conversation').some(m => m.req_id === rq.req_id && /final selected candidate: Rakesh Final/.test(m.text)) && /Rakesh Final/.test(rows('Requests').find(r => r.req_id === rq.req_id).candidate_name));
+ok('RF3. A final pick needs a line on how they were selected; others cannot share', /how you selected/.test(err(bm, 'cand.share', { req_id: rq.req_id, kind: 'FINAL', name: 'No Note', mobile: '9000000001' })) &&
+  /Only the requester/.test(err(bm2, 'cand.share', { req_id: rq.req_id, name: 'X Y', mobile: '9000000002' })) && /not found or access denied/.test(err(bm2, 'req.get', { id: rq.req_id })));
+const di = X.digestItems_();
+ok('RF4. HR\'s daily e-mail lists shared candidates under their own heading with "Start onboarding" / "Screen candidate" buttons', Object.keys(di).some(e => di[e].some(x => x.kind === 'SHARED' && x.action === 'Start onboarding' && /Rakesh Final/.test(x.what))) && Object.keys(di).some(e => di[e].some(x => x.kind === 'SHARED' && x.action === 'Screen candidate')));
 // unclear reply from the approver of another request
 const rq2 = call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draft, { justification: 'Second request to test unclear email replies' }) }).req_id });
+ok('RF5. Before the requirement and cost are approved, candidates cannot be shared yet', /once the requirement and cost are approved/.test(err(bm, 'cand.share', { req_id: rq2.req_id, name: 'Too Early', mobile: '9000000003' })) && call(bm, 'req.get', { id: rq2.req_id }).can_share_cand === false);
 S.aiNext = { intent: 'QUESTION', confidence: 0.9, comments: 'Is this budgeted?', summary: 'Asks a question', finance: {}, changes: [] };
 S.inbox = [msg('M5', 'Approver <' + rq.dept_head_email + '>', rq2.req_id, 'Is this budgeted in the annual plan?')];
 call(hr, 'admin.mailIn', { run: true });

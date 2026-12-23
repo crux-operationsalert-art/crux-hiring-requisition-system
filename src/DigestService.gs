@@ -28,8 +28,8 @@ function digestItems_() {
 /** One e-mail per person. dryRun: only report. */
 function digestSend_(ctx, dryRun) { return digestSendFrom_(ctx, digestItems_(), dryRun); }
 function digestSendFrom_(ctx, per, dryRun) {
-  const out = [], order = { OVERDUE: 0, ESCALATED: 1, DUE_SOON: 2, FEEDBACK: 3, INTERVIEW: 4, PENDING: 5 };
-  const head = { OVERDUE: 'Overdue – please act today', ESCALATED: 'Overdue with someone you supervise', DUE_SOON: 'Due soon', FEEDBACK: 'Interview feedback to record', INTERVIEW: 'Interviews coming up', PENDING: 'Also waiting with you' };
+  const out = [], order = { OVERDUE: 0, ESCALATED: 1, DUE_SOON: 2, SHARED: 3, FEEDBACK: 4, INTERVIEW: 5, PENDING: 6 };
+  const head = { OVERDUE: 'Overdue – please act today', ESCALATED: 'Overdue with someone you supervise', DUE_SOON: 'Due soon', SHARED: 'Candidates shared by requesters – no sourcing needed', FEEDBACK: 'Interview feedback to record', INTERVIEW: 'Interviews coming up', PENDING: 'Also waiting with you' };
   const c = emailCfg_('TAT_BREACH'), on = settingBool_('EMAIL_ENABLED') && settingBool_('HR_EMAIL_CONFIRMED');
   Object.keys(per).sort().forEach(email => {
     const items = per[email].sort((a, b) => order[a.kind] - order[b.kind]); if (!items.some(x => x.kind !== 'PENDING')) return; // nothing urgent → no e-mail

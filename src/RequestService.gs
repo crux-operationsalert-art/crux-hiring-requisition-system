@@ -109,6 +109,7 @@ function fullView_(ctx, r) {
     v.approver_not_active = !!ap && (!au || !au.user_id) ? ap : ''; }
   const seeFin = isStaff_(ctx) || has_(ctx, 'FINANCE') || isOwner_(ctx, r) || String(r.dept_head_email).toLowerCase() === ctx.email;
   try { v.nudges = nudgeOptions_(ctx, r).map(o => ({ kind: o.kind, label: o.label, toLabel: o.toLabel, note: o.note })); } catch (e) { v.nudges = []; }
+  try { candShareOk_(ctx, r); v.can_share_cand = !isStaff_(ctx) || isOwner_(ctx, r); } catch (e) { v.can_share_cand = false; }
   v.approvals = readAll_('Approvals').filter(a => a.req_id === r.req_id).map(a => ({ stage: a.stage, decision: a.decision, cycle: a.cycle,
     approver_name: a.approver_name, approver_email: a.approver_email, comments: a.comments, at: a.at, data: seeFin ? J_(a.data, {}) : {} }));
   const u = r.und_id ? findById_('BA_Undertakings', r.und_id) : null;

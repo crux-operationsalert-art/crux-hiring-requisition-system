@@ -72,8 +72,10 @@ function candReqAdvance_(ctx, reqId, target) {
   } catch (e) { console.warn('requisition status not advanced: ' + e.message); }
 }
 
-function candAdd_(ctx, a) {
-  const r = candReq_(ctx, a.req_id), name = stripHon_(str_(a.name, 120)), mobile = String(a.mobile || '').replace(/[^\d+]/g, '').slice(-13), email = str_(a.email, 120).toLowerCase();
+function candAdd_(ctx, a) { return candCreate_(ctx, candReq_(ctx, a.req_id), a, {}) || candList_(ctx, a.req_id); }
+/** Create a candidate. x: { stage, source, note } (requester's reference / final pick). Returns { duplicate } when HR must confirm, else nothing. */
+function candCreate_(ctx, r, a, x) {
+  const name = stripHon_(str_(a.name, 120)), mobile = String(a.mobile || '').replace(/[^\d+]/g, '').slice(-13), email = str_(a.email, 120).toLowerCase();
   if (!/[a-z]{2}/i.test(name)) throw new Error('Enter the candidate\'s full name.');
   if (!mobile && !email) throw new Error('Give a mobile number or an e-mail.');
   if (mobile && mobile.replace(/\D/g, '').length < 10) throw new Error('Mobile number looks short.');
@@ -83,11 +85,41 @@ function candAdd_(ctx, a) {
   if (dup.length && !a.force) return { duplicate: dup.map(c => ({ name: c.name, req_id: c.req_id, stage: CAND_STAGE_[c.stage] || c.stage })) };
   let resume = '';
   if (a.file && a.file.base64) resume = saveUpload_(childFolder_(reqFolder_(r), 'Candidates'), Object.assign({}, a.file, { name: name.replace(/[^\w]+/g, '_') + '_resume_' + (a.file.name || '') }), ctx, 'Résumé').fileId;
-  withLock_(() => append_('Candidates', { cand_id: uid_('CAN-'), req_id: r.req_id, name: name, mobile: mobile, email: email, source: str_(a.source, 60), resume_file_id: resume, stage: 'NEW', rounds: '[]',
-    notes: str_(a.notes, 1000), reason: '', onb_id: '', created_by: ctx.email, created_at: now_(), updated_at: now_(), history: JSON.stringify([{ at: now_(), by: ctx.email, action: 'ADDED', note: (a.source ? 'Source: ' + a.source : '') + (dup.length ? ' · also applied for ' + uniq_(dup.map(c => c.req_id)).join(', ') : '') }]) }));
-  audit_(ctx, 'CANDIDATE_ADDED', 'Candidates', r.req_id, r.req_id, 'name', '', name, str_(a.source, 60));
+  const src = x.source || str_(a.source, 60), stage = x.stage || 'NEW';
+  withLock_(() => {
+    append_('Candidates', { cand_id: uid_('CAN-'), req_id: r.req_id, name: name, mobile: mobile, email: email, source: src, resume_file_id: resume, stage: stage, rounds: '[]',
+      notes: [x.note, str_(a.notes, 1000)].filter(Boolean).join(' · '), reason: '', onb_id: '', created_by: ctx.email, created_at: now_(), updated_at: now_(),
+      history: JSON.stringify([{ at: now_(), by: ctx.email, action: stage === 'SELECTED' ? 'SELECTED' : 'ADDED', note: (src ? 'Source: ' + src : '') + (dup.length ? ' · also applied for ' + uniq_(dup.map(c => c.req_id)).join(', ') : '') }]) });
+    if (stage === 'SELECTED') { const req = findById_('Requests', r.req_id), names = readAll_('Candidates').filter(c => c.req_id === r.req_id && (c.stage === 'SELECTED' || c.stage === 'JOINED')).map(c => c.name).concat([name]);
+      writeRow_('Requests', req, { candidate_name: uniq_(names).join(', '), updated_at: now_() }); }
+  });
+  audit_(ctx, 'CANDIDATE_ADDED', 'Candidates', r.req_id, r.req_id, 'name', '', name, src);
   candReqAdvance_(ctx, r.req_id, 'SCREENING');
-  return candList_(ctx, r.req_id);
+}
+/** The requester (or the department head who approved) may share people they know once the requirement and cost are approved:
+ *  REFERENCE – HR screens and interviews as usual; FINAL – already chosen by them, HR verifies and starts onboarding (no sourcing / interviews). */
+function candShareOk_(ctx, r) {
+  if (!r) throw new Error('Requisition not found.');
+  const mine = isOwner_(ctx, r) || String(r.requester_email).toLowerCase() === ctx.email || String(r.dept_head_email).toLowerCase() === ctx.email;
+  if (!mine && !isStaff_(ctx)) throw new Error('Only the requester or the approving head can share candidates for this requisition.');
+  if (['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED'].indexOf(r.status) < 0) throw new Error(r.status === 'FILLED' ? 'All positions are filled.' : 'You can share candidates once the requirement and cost are approved.');
+}
+function candShare_(ctx, a) {
+  const r = findById_('Requests', a.req_id); candShareOk_(ctx, r);
+  const kind = a.kind === 'FINAL' ? 'FINAL' : 'REFERENCE', who = (ctx.user && ctx.user.name) || ctx.email;
+  if (kind === 'FINAL' && !str_(a.notes)) throw new Error('Add a line on how you selected them (interviewed by whom, agreed salary / joining date if known).');
+  const dup = candCreate_(ctx, r, a, kind === 'FINAL' ? { stage: 'SELECTED', source: 'Final pick – ' + who, note: 'Selected by ' + who + ' – HR to verify and start onboarding' } : { source: 'Reference – ' + who });
+  if (dup) return dup;
+  const name = stripHon_(str_(a.name, 120));
+  convAdd_(ctx, r, 'NOTE', kind === 'FINAL' ? who + ' has shared the final selected candidate: ' + name + '. HR: verify the documents and start onboarding – no sourcing or interviews needed.' + (a.notes ? '\nNote: ' + str_(a.notes, 500) : '')
+    : who + ' has shared a reference: ' + name + '. HR: screen and schedule interviews from the hire page.' + (a.notes ? '\nNote: ' + str_(a.notes, 500) : ''), 'ALL');
+  return candMine_(ctx, a.req_id);
+}
+/** What the requester sees: only the people they shared, with where each stands. */
+function candMine_(ctx, reqId) {
+  const r = findById_('Requests', reqId); candShareOk_(ctx, r);
+  return { req_id: reqId, open: Math.max(0, num_(r.positions) - readAll_('Candidates').filter(c => c.req_id === reqId && (c.stage === 'SELECTED' || c.stage === 'JOINED')).length),
+    shared: readAll_('Candidates').filter(c => c.req_id === reqId && c.created_by === ctx.email).map(c => ({ name: c.name, source: c.source, stage: c.stage, stage_label: CAND_STAGE_[c.stage] || c.stage, at: c.created_at })) };
 }
 /** a: { cand_id, action, ... } – schedule | feedback | round (NO_SHOW / CANCELLED / reschedule) | stage (REJECTED / ON_HOLD / WITHDRAWN / back to NEW) | select | notes | resume */
 function candUpdate_(ctx, a) {
@@ -162,6 +194,8 @@ function candDigestItems_() {
   readAll_('Candidates').forEach(c => {
     const r = findById_('Requests', c.req_id); if (!r || ['CLOSED_UNFILLED', 'REJECTED', 'CANCELLED'].indexOf(r.status) >= 0) return;
     const to = [r.recruiter_email, candHr_()].filter(isEmail_)[0], link = appUrl_() + '?page=req&id=' + encodeURIComponent(r.req_id);
+    if (/^(Reference|Final pick) – /.test(c.source || '') && ((c.stage === 'NEW' && !J_(c.rounds, []).length) || (c.stage === 'SELECTED' && /^Final pick/.test(c.source) && !c.onb_id)))
+      out.push({ email: to, item: { kind: 'SHARED', action: c.stage === 'SELECTED' ? 'Start onboarding' : 'Screen candidate', req_id: r.req_id, what: c.name + ' – ' + (c.stage === 'SELECTED' ? 'final pick shared by the requester' : 'reference shared by the requester') + ' (' + r.designation + ')', when: 'shared ' + d_(c.created_at), link: link } });
     J_(c.rounds, []).filter(x => x.status === 'SCHEDULED').forEach(x => {
       if (x.at && x.at <= now) out.push({ email: to, item: { kind: 'FEEDBACK', action: 'Record feedback', req_id: r.req_id, what: c.name + ' – ' + x.label + ' (' + r.designation + ')', when: 'interview was ' + candNice_(x.at) + (x.interviewer_email ? ' with ' + x.interviewer_email : ''), link: link } });
       else if (x.at && x.at <= soon) out.push({ email: to, item: { kind: 'INTERVIEW', action: 'See interview', req_id: r.req_id, what: c.name + ' – ' + x.label + ' (' + r.designation + ')', when: candNice_(x.at) + (x.interviewer_email ? ' with ' + x.interviewer_email : ''), link: link } });

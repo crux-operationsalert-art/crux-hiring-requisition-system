@@ -644,10 +644,38 @@ function flowChips(r) {
   return h('div', { class: 'flow' }, h('div', { class: r.submitted_at ? 'done' : 'cur' }, 'Submitted'), order.map((s, i) => h('div', { class: i < ci || r.status === 'FILLED' && s === 'FILLED' ? 'done' : i === ci ? 'cur' : '' }, names[s])),
     r.track !== 'COMPANY' ? h('div', { class: 'na' }, 'Finance – not required') : null);
 }
+/* Requester / approving head: share people you already know, after the requirement and cost are approved – saves HR sourcing and interviews. */
+async function candShareCard(r) {
+  const box = h('div', { class: 'card', style: 'border-left:4px solid #0a9bff' });
+  const draw = d => { box.innerHTML = '';
+    box.appendChild(h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('div', { class: 'grow' }, h('h2', { style: 'margin:0' }, 'Know someone for this role?'),
+      h('div', { class: 'small muted' }, 'Approved – you can share a reference for HR to interview, or the person you have already selected (HR then only verifies documents and starts onboarding). ' + d.open + ' position(s) still open.')),
+      d.open > 0 ? h('button', { class: 'primary sm', onclick: () => candShareDlg(r, draw) }, '+ Share a candidate') : null));
+    if (d.shared.length) box.appendChild(table([{ l: 'Shared by you', f: x => h('b', {}, x.name) }, { l: 'Type', f: x => /^Final/.test(x.source) ? 'Already selected by you' : 'Reference' }, { l: 'Status with HR', f: x => h('span', { class: 'badge ' + ({ SELECTED: 'ok', JOINED: 'ok', REJECTED: 'grey', WITHDRAWN: 'grey' }[x.stage] || 'warn') }, x.stage_label) }, { l: 'Shared', f: x => fmtD(x.at) }], d.shared)); };
+  draw(await call('cand.mine', { req_id: r.req_id }));
+  return box;
+}
+function candShareDlg(r, draw) {
+  const m = { kind: 'REFERENCE', name: '', mobile: '', email: '', notes: '' }; let file = null;
+  const body = h('div', {});
+  const redraw = () => { body.innerHTML = '';
+    body.appendChild(field({ k: 'kind', l: 'This person is', t: 'opts', o: [['REFERENCE', 'A reference – HR to screen and interview'], ['FINAL', 'Already selected by me – final']] }, m, () => redraw()));
+    body.appendChild(h('div', { class: 'grid' }, field({ k: 'name', l: 'Full name', req: 1 }, m), field({ k: 'mobile', l: 'Mobile', t: 'tel' }, m), field({ k: 'email', l: 'E-mail (personal)', t: 'email' }, m)));
+    body.appendChild(h('label', { class: 'f' }, 'Résumé (optional – PDF or Word)'));
+    body.appendChild(h('input', { type: 'file', accept: '.pdf,.doc,.docx', onchange: e => fileToPayload(e.target.files[0]).then(x => file = x).catch(er => toast(er.message, true)) }));
+    body.appendChild(field({ k: 'notes', l: m.kind === 'FINAL' ? 'How you selected them (who interviewed, agreed salary / joining date if known) *' : 'Anything HR should know (optional)', t: 'textarea' }, m));
+    if (m.kind === 'FINAL') body.appendChild(h('div', { class: 'alert info small' }, 'HR will verify documents and start onboarding – no sourcing or interviews. The offer stays within the salary range Finance approved.')); };
+  redraw();
+  const save = (c, force) => call('cand.share', Object.assign({ req_id: r.req_id, file: file, force: !!force }, m)).then(async x => {
+    if (x.duplicate) { if (await confirmBox('Already in the system', 'Same mobile / e-mail: ' + x.duplicate.map(y => y.name + ' – ' + y.req_id + ' (' + y.stage + ')').join('; ') + '. Share for this requisition as well?', 'Share anyway')) return save(c, true); return; }
+    c(); draw(x); toast(m.kind === 'FINAL' ? 'Shared – HR will verify and start onboarding' : 'Shared – HR will screen and interview'); });
+  modal('Share a candidate – ' + r.req_id + ' ' + (r.designation || ''), body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Share with HR', cls: 'primary', fn: (e, c) => act(e.target, () => save(c)) }]);
+}
 VIEWS.detail = async p => {
   const r = await readCall('req.get', { id: p.id }); const b = r.ba_details || {}, j = r.jd_snapshot || {}, kv = (...a) => h('div', { class: 'kv' }, a);
   const sec = (t, ...k) => h('div', { class: 'card' }, h('h2', {}, t), k);
-  return h('div', {}, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, r.req_id + ' · ' + (r.designation || '')), h('div', { class: 'muted' }, r.positions + ' position(s) · ' + r.department + ' · ' + r.location + ' · ' + r.track_label)),
+  const shareCard = r.can_share_cand ? await candShareCard(r).catch(() => null) : null;
+  return h('div', {}, shareCard, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, r.req_id + ' · ' + (r.designation || '')), h('div', { class: 'muted' }, r.positions + ' position(s) · ' + r.department + ' · ' + r.location + ' · ' + r.track_label)),
     badge(r.status, r.status_label)),
     r.approver_not_active ? h('div', { class: 'alert warn', style: 'margin:8px 0' }, h('b', {}, r.approver_not_active + ' has not signed in to the tool yet'), ' – the approval cannot happen until they do. ',
       h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.invite', { email: r.approver_not_active, why: 'Department Head approver for ' + r.department }), 'Invite re-sent') }, 'Re-send invite'),

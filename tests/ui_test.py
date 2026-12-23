@@ -105,6 +105,17 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Approve budget').click(); wait_idle(page)
     ok('Finance approval → Approved – HR to start hiring', page.locator('.badge', has_text='Approved – HR to start hiring').count() >= 1)
 
+    # Requester shares the person already selected (saves HR sourcing and interviews)
+    open_as(page, 'bm', f'&page=req&id={req_id}'); page.wait_for_timeout(600)
+    ok('Requester sees "Know someone for this role?" with "+ Share a candidate" once approved', page.locator('.card', has_text='Know someone for this role?').count() == 1)
+    page.get_by_role('button', name='+ Share a candidate').click(); page.wait_for_timeout(300)
+    md = page.locator('.modal').last; md.locator('.opt', has_text='Already selected by me').click(); page.wait_for_timeout(200)
+    md = page.locator('.modal').last; md.locator('input').nth(0).fill('Kiran Chosen'); md.locator('input[type=tel]').fill('9876500011'); md.locator('textarea').fill('Interviewed by me on 20-Dec, agreed joining 2-Jan')
+    page.screenshot(path=f'{SHOTS}/08c_share_candidate.png')
+    md.get_by_role('button', name='Share with HR').click(); wait_idle(page); page.wait_for_timeout(500)
+    page.screenshot(path=f'{SHOTS}/08d_shared.png', full_page=True)
+    ok('Shared: the requester sees "Kiran Chosen – Already selected by you – Selected"', 'Kiran Chosen' in page.locator('.card', has_text='Know someone for this role?').inner_text() and 'Already selected by you' in page.locator('.card', has_text='Know someone for this role?').inner_text())
+
     # HR desk → sourcing
     open_as(page, 'hr')
     ok('HR to-do shows "Start hiring"', page.locator('.todo .td', has_text='Start hiring for ' + req_id).count() == 1)
