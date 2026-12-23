@@ -221,3 +221,4 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 | Scope | No new modules; performance management and payroll untouched | – | Kept |
 
 **Decision log.** Kept the word "requisition" (the company's own form name). Product title changed to "HR – hiring to exit" (tool now covers joining and exits). Issued documents are never rewritten.
+**v6.1 (Version 45, 17:41 IST).** After checking the live app signed in as Admin: profile names that are only an e-mail or "first.last" now read as names (top bar, requester column, "Now with"); counters sit in an even grid; the nine-step hire trail fits on one line on a laptop. Live check: dashboard, Hiring, HR-2026-0011 (deep link from the e-mail), People and a person page all open correctly.
