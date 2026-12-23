@@ -84,8 +84,8 @@ with sync_playwright() as p:
     page.locator('#main input[type=checkbox]').last.check()
     page.screenshot(path=f'{SHOTS}/06_wizard_review.png', full_page=True)
     page.get_by_role('button', name='Send for approval').click(); wait_idle(page)
-    h1 = page.locator('h1').first.inner_text()
-    ok('Sent → detail shows HR-YYYY-NNNN (' + h1 + ')', re.match(r'HR-\d{4}-\d{4}', h1) is not None)
+    h1 = page.locator('.phead .docket').first.inner_text()
+    ok('Sent → detail shows HR-YYYY-NNNN as the file number (' + h1 + ')', re.match(r'HR-\d{4}-\d{4}', h1) is not None)
     req_id = h1.split(' ')[0]
     ok('Detail says who has it now', page.locator('.waiting', has_text='Now with').count() == 1)
     page.screenshot(path=f'{SHOTS}/07_detail_requester.png', full_page=True)
@@ -122,7 +122,7 @@ with sync_playwright() as p:
     nav(page, 'Hiring')
     page.screenshot(path=f'{SHOTS}/09_hr_desk.png', full_page=True)
     page.locator('tr.click', has_text=req_id).click(); wait_idle(page)
-    ok('Sourcing option greyed until HR requirements met', page.locator('option[value=SOURCING][disabled]').count() == 1 and page.locator('.lockmsg', has_text='Sourcing unlocks').count() == 1)
+    ok('Sourcing option greyed until HR requirements met', page.locator('option[value=SOURCING][disabled]').count() == 1 and page.locator('.lockmsg', has_text='Sourcing opens when these are done').count() == 1)
     for o in ['Form complete', 'Dept Head approval verified', 'Finance approval verified']: page.locator('.opt', has_text=o).click()
     select(page, 'Assigned recruiter', 'hr@cruxindia.co.in')
     page.get_by_role('button', name='Save HR updates').click(); wait_idle(page)
@@ -164,11 +164,11 @@ with sync_playwright() as p:
     ok('Review route has no Finance step', page.locator('.flow div', has_text='Finance').count() == 0 and page.locator('.flow div', has_text='BA accepts online').count() == 1)
     page.locator('#main input[type=checkbox]').last.check()
     page.get_by_role('button', name='Send for approval').click(); wait_idle(page)
-    ba_id = page.locator('h1').first.inner_text().split(' ')[0]
+    ba_id = page.locator('.phead .docket').first.inner_text().split(' ')[0]
     ok('BA request sent (' + ba_id + ')', ba_id.startswith('HR-'))
 
     open_as(page, 'hr'); nav(page, 'Hiring'); page.locator('tr.click', has_text=ba_id).click(); wait_idle(page)
-    ok('HR panel locked (greyed) while approvals pending', page.locator('.lockmsg', has_text='locked until all approvals').count() == 1 and page.locator('.locked').count() >= 1)
+    ok('HR panel says recruitment opens after the approvals; the recruitment fields are not shown yet', page.locator('.lockmsg', has_text='Recruitment opens once every approval is in').count() == 1 and page.locator('#main label.f', has_text='Assigned recruiter').count() == 0)
     page.screenshot(path=f'{SHOTS}/09b_hr_locked.png', full_page=True)
     ok('HR sees "record approval on their behalf" with evidence upload', page.locator('summary', has_text='Record it on their behalf').count() == 1)
     page.locator('summary', has_text='Record it on their behalf').click()

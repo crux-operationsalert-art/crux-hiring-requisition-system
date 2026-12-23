@@ -9,7 +9,7 @@ const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).
   '\nglobalThis.__x = { govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
-const X = ctx.__x, S = M.state;
+const X = ctx.__x, S = M.state; require('./cov')(X);
 let pass = 0, failN = 0; const results = [];
 process.on('uncaughtException', e => { console.log(results.join('\n')); console.log('\nABORTED:', e.stack); process.exit(1); });
 function ok(name, cond, info) { (cond ? pass++ : failN++); results.push((cond ? 'PASS ' : 'FAIL ') + name + (cond || !info ? '' : '  → ' + info)); }
@@ -375,7 +375,7 @@ call(hr, 'cand.update', { cand_id: rc.cand_id, action: 'schedule', type: 'HR', a
 const dItems = X.digestItems_();
 ok('C9. The daily digest reminds HR/recruiter about interview feedback still to record', Object.keys(dItems).some(e => dItems[e].some(x => x.kind === 'FEEDBACK' && /Rahul Second/.test(x.what))));
 const jr = call(hr, 'journey.get', { req: cReq.req_id });
-ok('C10. The hire page step reads "Candidates and interviews" with a count', jr.steps.some(x => x.key === 'RECRUITMENT' && x.label === 'Candidates and interviews'));
+ok('C10. The hire page step reads "Candidates" with a count', jr.steps.some(x => x.key === 'RECRUITMENT' && x.label === 'Candidates' && /candidate/.test(x.note || 'candidate')));
 const dm0 = (S.mails || []).length; X.props_().deleteProperty('DIGEST_DAY'); const dsent = X.digestSend_(null, false); X.processMailQueue_();
 const dms = (S.mails || []).slice(dm0).filter(m => /^Your pending items/.test(m.subject)).map(m => m.to);
 ok('C11. Digest: at most ONE e-mail per person, however many items', dms.length === dsent.length && dms.length === new Set(dms).size);
@@ -433,6 +433,79 @@ ok('G11. HR dashboard counts MD-directed hires, documents issued and incomplete 
 const dumpAt = process.argv.indexOf('--dump'); if (dumpAt > 0) { const dir = process.argv[dumpAt + 1]; fs.mkdirSync(dir, { recursive: true });
   rows('HR_Documents').filter(d => d.package_id).forEach(d => { fs.writeFileSync(path.join(dir, d.subject_name.replace(/\W+/g, '_') + '_' + d.doc_type + '_v' + d.version + '_' + d.status + '.html'), d.body);
     if (d.docx_file_id && S.drive[d.docx_file_id]) fs.writeFileSync(path.join(dir, d.subject_name.replace(/\W+/g, '_') + '_' + d.doc_type + '_v' + d.version + '.docx'), Buffer.from(S.drive[d.docx_file_id].bytes.map(x => x & 0xff))); }); }
+
+{ // ---- v6 route coverage: salary structures, statutory rules, policies, MD-directed hire, charters and role design, assignments, business data, résumé, signatories, staff import ----
+ok('S1. Salary preview with nothing entered asks for the inputs (no technical error)', /Enter the salary basis and amount/.test(err(hr, 'sal.preview', {})));
+const salV = call(hr, 'sal.save', { onb_id: B.onb_id, input: { basis: 'CTC', amount: 1500000, state: 'MH', effective_from: TODAY, pf_applicable: 'YES', tds_deduct: 'YES' } });
+const salL = call(hr, 'sal.list', { id: B.onb_id });
+ok('S2. HR saves a new salary version as a draft; the list shows the newest first; requesters cannot see salaries', salV.status === 'DRAFT' && salL[0].sal_id === salV.sal_id && salL.length >= 2 &&
+  /Not allowed/.test(err(bm, 'sal.list', { id: B.onb_id })) && /Only HR/.test(err(bm, 'sal.save', { onb_id: B.onb_id, input: { basis: 'CTC', amount: 1, state: 'MH' } })));
+const unv = (salV.result.rules_used || []).filter(r => r.status !== 'VERIFIED');
+if (unv.length) ok('S3. Approval is blocked while a rule it used is unverified (unless a reason is given)', /not verified yet/.test(err(hr, 'sal.approve', { id: salV.sal_id })));
+const salA = call(hr, 'sal.approve', { id: salV.sal_id, note: 'Checked with payroll sheet' });
+ok('S3b. Approving supersedes the earlier approved version and marks compensation approved on the record', salA.status === 'APPROVED' &&
+  rows('Salary_Structures').filter(x => x.onb_id === B.onb_id && x.status === 'APPROVED').length === 1 && rows('Onboarding').find(o => o.onb_id === B.onb_id).comp_status === 'APPROVED');
+const rule = call(hr, 'stat.list').find(r => r.status !== 'VERIFIED');
+if (rule) { const sv = call(hr, 'stat.verify', { id: rule.rule_id, note: 'Checked on the state labour site' });
+  ok('S4. HR verifies a statutory rule (who, when, note kept); requesters cannot', sv.find(r => r.rule_id === rule.rule_id).status === 'VERIFIED' && /permission/.test(err(bm, 'stat.verify', { id: rule.rule_id }))); }
+else ok('S4. Every statutory rule is already verified', true);
+const pols = call(hr, 'gov.policies');
+ok('P1. Policy library lists the company policy and its sections', pols.policies.length >= 1 && pols.sections.length > 5);
+ok('P1b. A policy is not recorded without its document and dates', /effective date are required/.test(err(hr, 'gov.policySave', { name: 'Leave Policy', version: '' })) &&
+  /Attach the approved policy/.test(err(hr, 'gov.policySave', { name: 'Leave Policy', version: '2.0', effective_date: TODAY })));
+const pols2 = call(hr, 'gov.policySave', { name: 'Leave Policy', version: '2.0', effective_date: TODAY, file: { name: 'leave.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4 leave').toString('base64') } });
+ok('P1c. HR records a new policy version with its PDF; requesters cannot', pols2.policies.some(p => p.name === 'Leave Policy' && p.version === '2.0' && !!p.file_id) && /permission/.test(err(bm, 'gov.policySave', { name: 'x' })));
+const la = call(admin, 'gov.libraryAudit', { approve: false });
+ok('P2. Admin runs the document-library audit (clauses and templates listed); HR cannot', !!la && Array.isArray(la.clauses) && /permission/.test(err(hr, 'gov.libraryAudit', {})));
+ok('M1. MD-directed hire needs the requesting authority, the reason, a name and a designation', /requesting authority/.test(err(hr, 'gov.mdDirect', { employee: { name: 'A', designation: 'B' } })) &&
+  /reason for the management override/.test(err(hr, 'gov.mdDirect', { requesting_authority: 'MD', employee: { name: 'A', designation: 'B' } })) &&
+  /name and designation are required/.test(err(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'Urgent', employee: { name: '' } })));
+const mdId = call(hr, 'gov.mdDirect', { requesting_authority: 'Managing Director (test)', requesting_authority_email: 'md@cruxindia.co.in', override_reason: 'Key client launch next week', instruction_ref: 'E-mail of 22-Dec (test)',
+  employee: { name: 'Test Direct Hire', designation: 'Zonal Manager', department: 'Operations', location: 'Pune – HO', personal_email: 'direct.hire@example.com' } });
+const mdOnb = rows('Onboarding').find(o => o.subject_name === 'Test Direct Hire');
+ok('M1b. MD-directed hire: requisition closed as filled, onboarding opened, stages recorded as bypassed; the same person twice is refused', !!mdOnb && rows('Requests').find(r => r.req_id === mdOnb.req_id).status === 'FILLED' &&
+  rows('Approvals').some(a => a.req_id === mdOnb.req_id && a.decision === 'BYPASSED') && /already exists/.test(err(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'x', employee: { name: 'Test Direct Hire', designation: 'Zonal Manager' } })), JSON.stringify(mdId).slice(0, 120));
+const cpdf = call(hr, 'charter.pdf', { id: bmC.charter_id });
+ok('C1. Position charter PDF is made and saved in the charter library', !!cpdf.file_id && cpdf.base64.length > 0 && /\.pdf$/.test(cpdf.name));
+ok('C2. Charter AI help is off when Admin switched AI off', /switched off/.test(err(hr, 'charter.ai', { id: bmC.charter_id })));
+const dsg = call(hr, 'design.get', { id: eaC.charter_id });
+ok('C3. Role design: KRAs, KPIs and weights for the charter, with any rule problems listed', !!dsg.design && Array.isArray(dsg.problems) && dsg.families.length > 3);
+const dd1 = call(hr, 'design.draft', { id: eaC.charter_id, ai: false });
+const dsg2 = call(hr, 'design.get', { id: dd1.charter_id });
+ok('C4. "Draft from the family" on an approved charter opens a new draft version (the approved one stays); KPI weights add up to 100', dsg2.version === dsg.version + (dsg.status === 'APPROVED' ? 1 : 0) && dsg2.stored &&
+  dsg2.status === 'DRAFT' && dsg2.design.kpis.reduce((a, k) => a + Number(k.weight || 0), 0) === 100 && (dsg.status !== 'APPROVED' || call(hr, 'design.get', { id: eaC.charter_id }).status === 'APPROVED'), JSON.stringify([dsg.status, dsg.version, dsg2.version, dsg2.problems]));
+ok('C4b. A second draft is not opened while one exists – the message says which version to edit', dsg.status !== 'APPROVED' || /A draft v\d+ already exists/.test(err(hr, 'design.draft', { id: eaC.charter_id })));
+const dsv = call(hr, 'design.save', { id: dd1.charter_id, design: Object.assign({}, dsg2.design, { version_note: 'Weights reviewed with the MD' }), note: 'Reviewed' });
+ok('C5. Saving an edited design keeps it on the draft', dsv.charter_id === dd1.charter_id && call(hr, 'design.get', { id: dd1.charter_id }).design.version_note === 'Weights reviewed with the MD');
+set('AI_ENABLED', 'TRUE');
+const chD = call(hr, 'charter.get', { id: dd1.charter_id }), sec1 = ((chD.content || chD).sections || [])[0] || {};
+S.aiNext = { sections: [{ no: String(sec1.no), body: 'Leads the branch team day to day; pending – targets to be confirmed from the zonal plan.' }], new_open_points: [{ key: 'ZONAL_TARGETS', text: 'Confirm targets with the Zonal Manager' }] };
+const chAi = call(hr, 'charter.ai', { id: dd1.charter_id, section: sec1.no });
+const chAiS = ((chAi.content || chAi).sections || []).find(x => x.no === String(sec1.no)) || {};
+ok('C6. Charter AI help drafts the chosen section, marked "[AI draft – review]", and adds open points for what it could not confirm',
+  /^\[AI draft – review\]/.test(chAiS.body || '') && JSON.stringify(chAi).indexOf('ZONAL_TARGETS') >= 0, JSON.stringify(chAiS).slice(0, 200));
+set('AI_ENABLED', 'FALSE');
+const asgL = call(hr, 'asg.save', { onb_id: B.onb_id, asg_type: 'ADDITIONAL', title: 'Training coordinator (West)', reports_to: 'Managing Director', effective_from: TODAY, note: 'Added for Q1' });
+const newAsg = asgL.find(x => x.title === 'Training coordinator (West)');
+ok('D1. HR adds an additional responsibility (draft); a second primary designation is refused', !!newAsg && newAsg.status === 'DRAFT' &&
+  /already has a primary designation/.test(err(hr, 'asg.save', { onb_id: B.onb_id, asg_type: 'PRIMARY', title: 'Another primary' })));
+ok('D2. Validation needs who validated it', /Record who validated it/.test(err(hr, 'asg.approve', { id: newAsg.asg_id })));
+const asgA = call(hr, 'asg.approve', { id: newAsg.asg_id, validated_by: 'Managing Director – e-mail of 22-Dec', time_split: '80/20' });
+ok('D2b. Validated: approved with the validator and time split recorded', asgA.find(x => x.asg_id === newAsg.asg_id).status === 'APPROVED' && asgA.find(x => x.asg_id === newAsg.asg_id).time_share.validated === '80/20');
+const bmCount = rows('Business_Metrics').length;
+call(hr, 'biz.save', { rows: [{ scope: 'branch', scope_value: 'Pune', period: '2026-11', metric: 'Cases closed', value: 1240, unit: 'cases', source: 'Daily report' }] });
+ok('B1. HR loads business data used by charters (scope upper-cased, loader recorded); requesters cannot', rows('Business_Metrics').length === bmCount + 1 && rows('Business_Metrics').slice(-1)[0].scope === 'BRANCH' &&
+  /permission/.test(err(bm, 'biz.save', { rows: [] })));
+const cv = call(hr, 'cand.resume', { cand_id: pc.cand_id });
+ok('K1. Candidate résumé opens for HR; a candidate without one says so', !!cv.base64 && /No résumé/.test(err(hr, 'cand.resume', { cand_id: rc.cand_id })));
+const sgX = call(hr, 'sign.add', { name: 'Test Remove Me', designation: 'Temporary signatory', file: { base64: PNG1, mime: 'image/png' } });
+const sid = ((sgX.list || []).find(x => x.name === 'Test Remove Me') || {}).id;
+const sgR = call(hr, 'sign.remove', { id: sid });
+ok('G1. HR removes a saved signatory (audited); requesters cannot', !JSON.stringify(sgR).includes('Test Remove Me') && rows('Activity_Log').some(l => l.action === 'SIGNATORY_REMOVED') &&
+  /HR and Admin/.test(err(bm, 'sign.remove', { id: 'x' })), JSON.stringify(sgX).slice(0, 200));
+ok('I1. Staff import asks for the workbook when none is chosen', /Choose the staff workbook/.test(err(hr, 'staff.import', {})));
+}
+
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

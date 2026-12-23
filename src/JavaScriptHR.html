@@ -86,8 +86,8 @@ VIEWS.people = async p => {
   const q = h('input', { placeholder: 'Search name, employee code or designation', value: f.q, onkeydown: e => { if (e.key === 'Enter') set('q', e.target.value.trim()); } });
   const imp = h('input', { type: 'file', accept: '.xlsx', style: 'display:none', onchange: e => { const fl = e.target.files[0]; if (!fl) return; act(null, async () => { const r = await call('staff.import', { file: await fileToPayload(fl) }); toast('Staff list loaded: ' + r.total + ' people (' + r.added + ' new, ' + r.updated + ' updated)'); go('people', p); }); } });
   return h('div', {},
-    h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'People'), imp, h('button', { class: 'sm', onclick: () => imp.click() }, d.rows.length ? 'Refresh from the staff workbook (.xlsx)' : 'Load the staff workbook (.xlsx)')),
-    h('div', { class: 'muted small', style: 'margin:-6px 0 10px' }, 'Current and past staff. Use "Letter" for a bonafide or experience certificate, and "Exit" to run a resignation, absconding or termination step by step. Only the last four Aadhaar digits are kept; PAN is not stored.'),
+    pageHead(null, 'People', h('span', {}, imp, h('button', { onclick: () => imp.click() }, d.rows.length ? 'Refresh from the staff workbook' : 'Load the staff workbook (.xlsx)')),
+      ['Current and past staff. "Letter" makes a bonafide or experience certificate; "Exit" runs a resignation, absconding or termination step by step.']),
     !d.rows.length ? h('div', { class: 'alert info' }, 'No staff loaded yet. Click "Load the staff workbook" and choose the PAN-India staff Excel file (one sheet per branch).') : null,
     h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-bottom:8px' }, h('span', { class: 'opt' + (!f.status ? ' on' : ''), onclick: () => set('status', '') }, 'All (' + d.rows.length + ')'),
       d.statuses.map(x => h('span', { class: 'opt' + (f.status === x.key ? ' on' : ''), onclick: () => set('status', x.key) }, x.label + ' (' + x.n + ')'))),
@@ -97,7 +97,7 @@ VIEWS.people = async p => {
       { l: 'Joined', f: r => r.doj ? fmtD(r.doj) : h('span', { class: 'small' }, r.doj_text || '—') }, { l: 'Status', f: r => [h('span', { class: 'badge ' + (STAFF_TONE[r.status] || '') }, r.status_label), r.open.length ? h('div', { class: 'small muted' }, r.open.length + ' open') : null] },
       { l: '', f: r => h('div', { class: 'row', style: 'gap:4px' }, h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffLetterDlg(r); } }, 'Letter'),
         ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(r.status) >= 0 && !r.open.some(x => x.kind === 'EXIT') ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); staffExitDlg(r); } }, 'Exit') : null) }],
-      rows.slice(0, 300), r => go('person', { id: r.staff_id }), 'Nobody matches.'), rows.length > 300 ? h('div', { class: 'small muted' }, 'Showing 300 of ' + rows.length + ' – search to narrow.') : null);
+      rows.slice(0, 300), r => go('person', { id: r.staff_id }), f.q ? 'Nobody matches "' + f.q + '". Check the spelling, or pick "All" and "All branches".' : 'Nobody in this list – pick another status above.'), rows.length > 300 ? h('div', { class: 'small muted' }, 'Showing 300 of ' + rows.length + ' – search to narrow.') : null);
 };
 function staffLetterDlg(r) {
   const exited = ['RESIGNED', 'ABSCONDED', 'TERMINATED', 'LEFT'].indexOf(r.status) >= 0, m = { subtype: exited ? 'EXPERIENCE' : 'BONAFIDE', purpose: 'POLICE', gender: r.gender || '', email: r.email || '' };
@@ -181,12 +181,11 @@ VIEWS.person = async p => {
         done === c.checklist.length ? 'Close the exit' : 'Close the exit (' + (c.checklist.length - done) + ' step(s) left)') : null);
   };
   return h('div', {},
-    h('div', { class: 'row' }, h('button', { class: 'ghost sm', onclick: () => go('people') }, '← People'), h('h1', { class: 'grow' }, s.name), h('span', { class: 'badge ' + (STAFF_TONE[s.status] || '') }, s.status_label)),
-    h('div', { class: 'muted' }, s.emp_code + ' · ' + s.designation + ' · ' + s.branch + (s.client ? ' · ' + s.client : '')),
-    h('div', { class: 'row', style: 'gap:6px;margin:10px 0' }, h('button', { class: 'primary', onclick: () => staffLetterDlg(s) }, 'Letter (bonafide / experience)'),
-      ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(s.status) >= 0 && !d.cases.some(c => c.kind === 'EXIT' && c.status === 'OPEN') ? h('button', { onclick: () => staffExitDlg(s) }, 'Start exit') : null),
+    pageHead(['People', () => go('people')], s.name, h('span', { class: 'badge ' + (STAFF_TONE[s.status] || '') }, s.status_label),
+      [s.emp_code ? { docket: s.emp_code, title: 'Employee code' } : null, s.designation, s.branch, s.client || null],
+      [h('button', { class: 'primary', onclick: () => staffLetterDlg(s) }, 'Letter (bonafide / experience)'),
+        ['WORKING', 'ON_LEAVE', 'NOTICE'].indexOf(s.status) >= 0 && !d.cases.some(c => c.kind === 'EXIT' && c.status === 'OPEN') ? h('button', { onclick: () => staffExitDlg(s) }, 'Start exit') : null]),
     !d.route.ok ? h('div', { class: 'alert bad' }, 'E-mail is paused: ' + d.route.note) : null,
-    h('div', { class: 'small muted', style: 'margin:-4px 0 8px' }, 'Letters are e-mailed from ' + d.from + '. Copy: ' + (d.cc.join(', ') || '—') + ' ', ccExtra),
     d.cases.filter(c => c.status === 'OPEN').map(caseCard),
     h('div', { class: 'card' }, h('h2', {}, 'Details'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Personal e-mail', t: 'email' }, m), field({ k: 'phone', l: 'Mobile' }, m), field({ k: 'gender', l: 'Salutation', t: 'select', o: [['', '–'], ['F', 'Ms.'], ['M', 'Mr.']] }, m), field({ k: 'doj', l: 'Date of joining', t: 'date' }, m),
       field({ k: 'address', l: 'Residential address', full: 1 }, m)), h('div', { class: 'small muted', style: 'margin-top:6px' }, 'Joined ' + (s.doj ? fmtD(s.doj) : s.doj_text || '—') + (s.lwd ? ' · last working day ' + fmtD(s.lwd) : '') + (s.aadhaar_last4 ? ' · Aadhaar XXXX ' + s.aadhaar_last4 : '') + ' · ' + (s.source || '')),

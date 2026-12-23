@@ -3,7 +3,7 @@
  * Editable configuration lives in the Settings / Lookup_Master tabs, not here.
  */
 var APP = {
-  NAME: 'Crux India – Hiring Requisitions',
+  NAME: 'Crux India – HR: hiring to exit',
   FORM_ID: 'HR-FRM-TA-001',
   ROOT_FOLDER: 'CRUX_HR_HIRING_REQUISITION_SYSTEM',
   SUBFOLDERS: ['00_Master_Data', '01_Job_Requisitions', '02_Job_Description_Library', '03_BA_Undertakings',
@@ -287,7 +287,7 @@ var EMAIL_EVENTS = {
   COMMENT: { to: 'PARTICIPANTS', subject: '[{{reqId}}] New message from {{author}}', action: '{{comments}}' },
   TAT_DUE_SOON: { to: 'OWNER', subject: '[{{reqId}}] Due soon: {{stage}} (due {{due}})', action: 'This stage is due by {{due}} IST (TAT {{tat}} h). Please act in the application.' },
   TAT_BREACH: { to: 'OWNER,ESCALATION', subject: '[{{reqId}}] TAT BREACHED: {{stage}} – overdue {{overdue}} h', action: 'Stage owner: {{owner}}. Due {{due}} IST (TAT {{tat}} h). Please act immediately.' },
-  INVITE: { to: 'APPROVER', subject: 'You are invited to Crux Hiring Requisitions', action: '{{inviter}} has added you as {{inviteRole}}.\nClick the button below and sign in with your Google account ({{to}}). You will see anything waiting for you on your dashboard.' },
+  INVITE: { to: 'APPROVER', subject: 'You are invited to Crux HR (hiring to exit)', action: '{{inviter}} has added you as {{inviteRole}}.\nClick the button below and sign in with your Google account ({{to}}). You will see anything waiting for you on your dashboard.' },
   ON_BEHALF: { to: 'APPROVER', subject: '[{{reqId}}] Approval recorded on your behalf by HR – {{designation}}', action: '{{hrName}} (HR) has recorded your approval of this requisition on your behalf, as received by {{channel}}.\nNote: {{note}}\nThe evidence is saved in the requisition. If you did NOT approve this, reply to this email immediately.' },
   DOC_REVIEW: { to: 'APPROVER', subject: 'HR document for your approval – {{docTitle}}', action: '{{hrName}} (HR) has submitted the document "{{docTitle}}" ({{docId}}) for your review.\nPlease open it in the app and approve, request changes or reject.' },
   DOC_DECISION: { to: 'APPROVER', subject: 'HR document {{decision}} – {{docTitle}}', action: 'Your document "{{docTitle}}" ({{docId}}) is now: {{decision}}.\n{{comments}}' },

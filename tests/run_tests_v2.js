@@ -9,7 +9,7 @@ const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).
   '\nglobalThis.__x = { digestItems_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
-const X = ctx.__x, S = M.state;
+const X = ctx.__x, S = M.state; require('./cov')(X);
 let pass = 0, failN = 0; const results = [];
 process.on('uncaughtException', e => { console.log(results.join('\n')); console.log('\nABORTED:', e.stack); process.exit(1); });
 function ok(name, cond, info) { (cond ? pass++ : failN++); results.push((cond ? 'PASS ' : 'FAIL ') + name + (cond || !info ? '' : '  → ' + info)); }
@@ -124,6 +124,16 @@ ok('D1. Document pack creates 7 drafts in one go', pack.created.length === 7 && 
 const docOf = t => rows('HR_Documents').find(d => d.onb_id === onb.onb_id && d.doc_type === t && ['SUPERSEDED', 'VOIDED'].indexOf(d.status) < 0);
 let offer = call(hr, 'doc.get', { id: docOf('OFFER_LETTER').doc_id });
 ok('D2. Verified data pre-filled from the requisition (designation, location, candidate)', offer.fields['role.designation'] === 'Operations Executive' && offer.fields['role.location'] === 'Pune – HO' && offer.fields['emp.name'] === 'Anil Kumar' && offer.status === 'DRAFT');
+const jdDoc = call(hr, 'doc.get', { id: docOf('JD').doc_id });
+if (jdDoc.status === 'DRAFT') {
+  S.aiNext = { text: String(jdDoc.body) + '\n\nWe look forward to working with you.' };
+  const imp = call(hr, 'doc.improve', { id: jdDoc.doc_id, key: 'body' });
+  ok('V5. AI language polish of a draft keeps every placeholder, clause and number; recorded in history', /look forward to working with you/.test(imp.body) && JSON.stringify(imp.history || []).indexOf('AI_IMPROVE') >= 0);
+  S.aiNext = { text: String(imp.body) + ' 99' };
+  ok('V5b. If the AI changes a number or a placeholder its version is thrown away', /changed protected parts/.test(err(hr, 'doc.improve', { id: jdDoc.doc_id, key: 'body' })) &&
+    call(hr, 'doc.get', { id: jdDoc.doc_id }).body === imp.body);
+  ok('V5c. Only some fields may be rewritten', /cannot be rewritten/.test(err(hr, 'doc.improve', { id: jdDoc.doc_id, key: 'terms.gross_monthly' })));
+} else ok('V5. (JD document is not a draft in this run)', false, jdDoc.status);
 ok('D3. Same document type twice in one onboarding is refused', /already exists/.test(err(hr, 'doc.create', { doc_type: 'OFFER_LETTER', onb_id: onb.onb_id })));
 ok('D4. Missing information listed before generation (salary, joining date, address…)', ['Gross salary per month (₹)', 'Employee address', 'Offer valid till'].every(m => offer.missing.indexOf(m) >= 0));
 ok('D5. Submit is blocked while information is missing', /Fill these before submitting/.test(err(hr, 'doc.submit', { id: offer.doc_id, reviewer: 'approver@cruxindia.co.in' })));
@@ -224,6 +234,10 @@ ok('V6. Every lifecycle step is in the audit log', ['DOC_CREATED', 'DOC_SUBMITTE
 onb = call(hr, 'onb.get', { id: onb.onb_id });
 ok('O10. Onboarding is a checklist only: nothing can be uploaded (no upload items for employees)', /cannot upload/.test(err(bm, 'onb.upload', { id: onb.onb_id, key: 'JOINING_DOCS_RECEIVED', file: { name: 'pan.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF').toString('base64') } })) &&
   /cannot upload/.test(err(hr, 'onb.upload', { id: onb.onb_id, key: 'JOINING_DOCS_RECEIVED', file: { name: 'pan.pdf', mimeType: 'application/pdf', base64: 'JVBERg==' } })) && !onb.items.some(i => i.type === 'doc' || i.type === 'upload'));
+const onbX = call(hr, 'onb.create', { kind: 'EMPLOYEE', req_id: companyReq(bm, false), subject_name: 'Dropped Candidate' });
+ok('V6. Cancelling an onboarding needs a reason; HR only', /Give a reason/.test(err(hr, 'onb.cancel', { id: onbX.onb_id, reason: '' })) && /HR and Admin/.test(err(bm, 'onb.cancel', { id: onbX.onb_id, reason: 'x' })));
+const oc = call(hr, 'onb.cancel', { id: onbX.onb_id, reason: 'Candidate took another offer' });
+ok('V6b. HR cancels an onboarding: status Cancelled, reason kept, audited', oc.status === 'CANCELLED' && rows('Activity_Log').some(l => l.action === 'ONB_CANCELLED' && l.entity_id === onbX.onb_id && /another offer/.test(l.details)));
 ok('O11. HR ticks "Joining documents received" with a note', call(hr, 'onb.tick', { id: onb.onb_id, key: 'JOINING_DOCS_RECEIVED', note: 'Originals seen; copies with HR' }).items.find(i => i.key === 'JOINING_DOCS_RECEIVED').status === 'DONE');
 ok('O12. Branch cannot tick anything', /HR and Admin only/.test(err(bm, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED' })));
 ok('O13. Exception needs a reason (≥10 chars) and Admin approval by another person', /clear reason/.test(err(hr, 'onb.exception', { id: onb.onb_id, key: 'POLICY_ACK_RECEIVED', reason: 'skip' })) &&
@@ -310,6 +324,13 @@ ok('I-6. Issued: receivables marked invoiced; MIS shows Already invoiced', inv.s
 ok('I-7. Issued invoices cannot be voided (credit-note process instead)', /credit note/.test(err(fin, 'inv.void', { id: inv.inv_id, reason: 'x' })));
 const pdf = call(fin, 'inv.pdf', { id: inv.inv_id });
 ok('I-8. Invoice-ready statement PDF downloadable', pdf.base64.length > 0 && /pdf/i.test(pdf.mime));
+const reqBA4 = assistFilled(day(-20), 'Kiran Rao');
+const inv2 = call(fin, 'inv.create', { ba: 'BA-SAI', period_from: day(-40), period_to: day(30) });
+ok('V2. A new filled BA hire can be put in a fresh invoice draft', inv2.status === 'DRAFT' && inv2.rec_ids.indexOf(recOf(reqBA4).rec_id) >= 0);
+ok('V2b. Voiding needs a reason', /Give a reason/.test(err(fin, 'inv.void', { id: inv2.inv_id, reason: '' })));
+const vd = call(fin, 'inv.void', { id: inv2.inv_id, reason: 'Wrong period chosen' });
+ok('V3. Void frees its records for the next draft; voiding twice is refused', vd.status === 'VOID' && !recOf(reqBA4).invoice_id && /Already void/.test(err(fin, 'inv.void', { id: inv2.inv_id, reason: 'again' })) &&
+  call(fin, 'inv.create', { ba: 'BA-SAI', period_from: day(-40), period_to: day(30) }).rec_ids.indexOf(recOf(reqBA4).rec_id) >= 0);
 // cancelling the scheduled resume puts reqBA3 (already invoiced) inside a pause → never silently changed; flagged
 cc = call(admin, 'charge.cancel', { id: cc.scheduled[0].cc_id, reason: 'Pause extended by management' });
 mis = call(fin, 'charge.mis');
@@ -347,7 +368,7 @@ if (keep > 0) { const dir = process.argv[keep + 1];
   fs.writeFileSync(path.join(dir, 'comp_annexure.docx'), Buffer.from(call(hr, 'doc.download', { id: docOf('COMP_ANNEXURE').doc_id, kind: 'docx' }).base64, 'base64'));
   fs.writeFileSync(path.join(dir, 'invoice_statement.html'), ctx.markupToHtml_ ? '' : ''); }
 // dashboards & regression
-ok('X1. Dashboard counters for HR and approver', call(hr, 'doc.stats').to_issue >= 0 && call(appr, 'doc.stats').review_mine === 0 && call(hr, 'onb.stats').total === 3);
+ok('X1. Dashboard counters for HR and approver', call(hr, 'doc.stats').to_issue >= 0 && call(appr, 'doc.stats').review_mine === 0 && call(hr, 'onb.stats').total === 4);
 ok('X2. Existing APIs unchanged (requisition list, receivables, reports still work)', call(bm, 'req.listMine').length >= 2 && call(fin, 'recv.list').length >= 3 && !!call(hr, 'report.dashboard', {}));
 ok('X3. No new record deletes: requisitions only grew', rows('Requests').length >= reqBefore);
 
@@ -643,6 +664,18 @@ delete S.props.BA_MODEL; fresh(); X.setup();
 ok('P18. Migration on an existing install: old undertaking wording replaced, checklist rows get payroll limits, runs once', /No fee is charged/.test(X.settings_().UND_TEMPLATE_SALARY_RECOVERY) &&
   X.settings_().UND_TEMPLATE_SALARY_RECOVERY_VERSION === '2' && /CRUX/.test(rows('Lookup_Master').find(x => x.category === 'ONB_EMPLOYEE' && x.value === 'APPT_ISSUED').extra) &&
   rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2 && (fresh(), X.setup(), rows('Activity_Log').filter(l => l.action === 'BA_MODEL_MIGRATION').length === 2));
+
+// ---- v6 route coverage: invoice remarks and void, clause library, AI language polish, onboarding cancel ----
+const rem = call(fin, 'inv.remark', { id: inv.inv_id, text: 'Credit note CN/12 raised in the accounts system' });
+ok('V1. Finance adds a remark to an issued invoice (dated, signed); HR cannot; empty remark refused', /CN\/12/.test(rem.remarks) && /finance@cruxindia.co.in/.test(rem.remarks) &&
+  /permission/.test(err(hr, 'inv.remark', { id: inv.inv_id, text: 'x' })) && /Enter the remark/.test(err(fin, 'inv.remark', { id: inv.inv_id, text: '' })));
+const cl = call(admin, 'clause.save', { c: { clause_key: 'remote work', title: 'Remote work', text: 'Remote work needs written approval from the reporting manager.', library: 'EMPLOYEE' } });
+ok('V4. Admin adds a clause: key normalised, saved as PROPOSED (needs approval); markers inside a clause refused; HR cannot', /^REMOTE_WORK/.test(cl.clause_key) && cl.status === 'PROPOSED' &&
+  /cannot contain other clause/.test(err(admin, 'clause.save', { c: { clause_key: 'X', text: 'See [[CLAUSE:OTHER]]' } })) && /permission/.test(err(hr, 'clause.save', { c: { clause_key: 'Y', text: 'z' } })) &&
+  /required/.test(err(admin, 'clause.save', { c: { clause_key: '', text: '' } })));
+const cl2 = call(admin, 'clause.save', { c: { clause_key: 'REMOTE_WORK', text: 'Remote work needs prior written approval from the reporting manager and HR.' } });
+ok('V4b. Editing a clause makes version 2 (version 1 kept)', cl2.version == 2 && rows('Doc_Clauses').filter(c => /^REMOTE_WORK@/.test(c.clause_key)).length === 2);
+
 ok('MAIL-FROM-HR. Not one e-mail in this run was sent from the app account operations.alert@ (all go from hr@)', !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

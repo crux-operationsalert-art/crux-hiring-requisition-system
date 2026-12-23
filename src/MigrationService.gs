@@ -267,7 +267,9 @@ function migCancel_(ctx) {
 /** Option A: point the app at an existing system folder + spreadsheet (e.g. restored or manually copied). */
 function migAttach_(ctx, rootId, ssId) {
   requireRole_(ctx, ['ADMIN']);
-  const ss = SpreadsheetApp.openById(String(ssId).trim()), root = DriveApp.getFolderById(String(rootId).trim());
+  let ss, root;
+  try { ss = SpreadsheetApp.openById(String(ssId || '').trim()); } catch (e) { throw new Error('Spreadsheet not found – check the ID and that this account can open it.'); }
+  try { root = DriveApp.getFolderById(String(rootId || '').trim()); } catch (e) { throw new Error('Folder not found – check the ID and that this account can open it.'); }
   const missing = Object.keys(SCHEMA).filter(t => !ss.getSheetByName(t));
   if (missing.length) throw new Error('Spreadsheet is not a system database – missing tabs: ' + missing.join(', '));
   if (ss.getId() === ss_().getId()) throw new Error('That spreadsheet is already active.');

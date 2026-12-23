@@ -106,6 +106,7 @@ function ptMonth_(pt, monthlyGross, gender, feb) {
  *   gratuity_in_ctc: true|false, lwf_applies: true|false|null, regime: NEW }
  */
 function salaryCompute_(input, rulesRows) {
+  if (!input || !str_(input.basis) || !(num_(input.amount) > 0)) throw new Error('Enter the salary basis and amount first.');
   const rules = rulesRows || readAll_('Statutory_Rules');
   const on = String(input.effective_from || today_()).slice(0, 10), st = String(input.state || '').toUpperCase();
   const R = c => statRule_(rules, c, st, on);

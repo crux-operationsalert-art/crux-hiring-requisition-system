@@ -9,7 +9,7 @@ const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).
 const quietConsole = { log: () => { }, error: () => { }, warn: () => { } };
 const ctx = vm.createContext(Object.assign({ console: quietConsole, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
-const X = ctx.__x, S = M.state;
+const X = ctx.__x, S = M.state; require('./cov')(X);
 
 let pass = 0, failN = 0; const results = [];
 process.on('uncaughtException', e => { console.log(results.join('\n')); console.log('\nABORTED:', e.message); process.exit(1); });
@@ -291,7 +291,7 @@ ok('v1.2 AI drafting is audited', rows('Activity_Log').some(l => l.action === 'A
 
 // ---- v1.3: speed, routing, rate card, simple form, email, shift hours ----
 ok('v1.3 Finance approver defaults to sneha.radhe@cruxindia.co.in; company address/phone filled', fs.readFileSync(path.join(SRC, 'Config.gs'), 'utf8').indexOf("['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in'") >= 0 && /Surya Sadan/.test(X.settings_().COMPANY_ADDRESS) && /77100 77167/.test(X.settings_().COMPANY_PHONE));
-ok('v1.3 Signup asks for reporting manager and invites them by email', S.mails.some(m => /invited to Crux Hiring/.test(m.subject) && /zonal.west@cruxindia.co.in/.test(m.to)) && rows('Users').some(u => u.email === 'zonal.west@cruxindia.co.in' && !u.user_id && u.invited_by));
+ok('v1.3 Signup asks for reporting manager and invites them by email', S.mails.some(m => /invited to Crux HR/.test(m.subject) && /zonal.west@cruxindia.co.in/.test(m.to)) && rows('Users').some(u => u.email === 'zonal.west@cruxindia.co.in' && !u.user_id && u.invited_by));
 ok('v1.3 Profile shows as complete after signup (no repeat signup page)', call(bm, 'me.get').me.profile_complete === 'TRUE');
 ok('v1.3 Emails carry the HR signature (name, designation, mobile, legal name, address, logo)', (() => { const m = S.mails[S.mails.length - 1]; const h = m.opts.htmlBody; return /Mohini Ghadge/.test(h) && /Assistant Manager HR/.test(h) && /95946 17454/.test(h) && /Crux Risk Management Pvt Ltd/.test(h) && /Surya Sadan/.test(h) && /crux-logo\.png/.test(h); })());
 const qBefore = S.mails.length;
@@ -345,6 +345,109 @@ const fr = call(fin, 'rate.list', {}).find(x => x.grade_slab === 'Data Entry Ope
 call(fin, 'rate.save', { rate: Object.assign({}, fr, { fee: 2500 }) });
 ok('v1.4 Finance can edit BA recruitment rates', call(fin, 'rate.list', {}).some(x => x.grade_slab === 'Data Entry Operator' && Number(x.fee) === 2500));
 ok('v1.4 Default BA fee is 9% of gross annual salary', fs.readFileSync(path.join(SRC, 'Config.gs'), 'utf8').indexOf("['BA_FEE_PCT', '9'") >= 0 && (() => { set(admin, 'BA_FEE_PCT', '9'); const sg = call(bm, 'rate.suggest', { designation: 'Back Office Executive', experience_years: 0, education: 'Graduate', location: 'Mumbai – HO' }); return sg.fee === Math.round((sg.sal_min + sg.sal_max) / 2 * 12 * 0.09); })());
+
+
+// ---- v6 route coverage: what a first-time requester, BA, HR, Finance and Admin touch (calculator, attachments, copy, cancel, HR return,
+//      undertaking decline / re-issue / signed copy, JD library, rate card, invitations, e-mail templates, reports, storage) ----
+const pdf = n => ({ name: n || 'note.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4 test').toString('base64') });
+const calc = call(bm, 'req.calc', { sal_min: 20000, sal_max: 25000, positions: 2 });
+ok('R1. Cost calculator: suggested CTC = 12 × (salary + employer statutory); total cost covers all positions',
+  calc.ctc_min_suggested > 240000 && calc.ctc_min_suggested < 300000 && calc.ctc_max_suggested === 25000 * 12 + calc.employer_stat_annual && calc.total_annual_cost === calc.ctc_max_suggested * 2, JSON.stringify(calc));
+const dr = call(bm, 'req.saveDraft', { data: Object.assign({}, draftData, { designation: 'Credit Analyst' }) });
+let up = call(bm, 'req.upload', { id: dr.req_id, file: pdf('Org chart.pdf'), label: 'Supporting document' });
+ok('R2. Requester attaches a file to a draft (shown on the request, audited)', (up.attachments || []).some(a => /Org chart/.test(a.name)) && rows('Activity_Log').some(l => l.action === 'ATTACHMENT_ADDED' && l.req_id === dr.req_id));
+ok('R2b. Only PDF / Word / images are accepted', /Only PDF, Word, JPG or PNG/.test(callErr(bm, 'req.upload', { id: dr.req_id, file: { name: 'x.exe', mimeType: 'application/x-msdownload', base64: 'AA==' } }) || ''));
+const sub = call(bm, 'req.submit', { id: dr.req_id });
+ok('R2c. After submission the requester can no longer add files; HR still can', /only while the requisition is editable/.test(callErr(bm, 'req.upload', { id: sub.req_id, file: pdf() }) || '') &&
+  (call(hr, 'req.upload', { id: sub.req_id, file: pdf('HR note.pdf'), label: 'HR note' }).attachments || []).length === 2);
+const dup = call(bm, 'req.duplicate', { id: sub.req_id });
+ok('R3. "Copy as new" gives a fresh draft with the same role details and no dates or checklist', dup.status === 'DRAFT' && dup.designation === 'Credit Analyst' && dup.req_id !== sub.req_id && !dup.target_join_date &&
+  rows('Activity_Log').some(l => l.action === 'DUPLICATED' && l.new_value === sub.req_id));
+ok('R3b. A stranger cannot copy someone else\'s request', /not found|denied/i.test(callErr(stranger, 'req.duplicate', { id: sub.req_id }) || ''));
+const hrRet = call(hr, 'appr.hrReturn', { id: sub.req_id, comments: 'Please attach the client mandate letter' });
+ok('R4. HR sends a pending request back with what is missing; requester is told', hrRet.status === 'RETURNED' && S.mails.some(m => m.subject.indexOf('[' + sub.req_id + ']') === 0 && /client mandate/.test(m.body)));
+ok('R4b. HR return needs a reason and only works before approval', /Explain what is missing/.test(callErr(hr, 'appr.hrReturn', { id: sub.req_id, comments: '' }) || '') &&
+  /Only requisitions pending approval/.test(callErr(hr, 'appr.hrReturn', { id: companyId, comments: 'late' }) || ''));
+ok('R5. Cancel needs a reason', /reason/.test(callErr(bm, 'req.cancel', { id: sub.req_id, reason: '' }) || ''));
+const canc = call(bm, 'req.cancel', { id: sub.req_id, reason: 'Client deferred the project' });
+ok('R5b. Requester cancels a returned request; everyone on it is told; the copy is unaffected', canc.status === 'CANCELLED' && /Client deferred/.test(canc.closure_outcome) &&
+  call(bm, 'req.get', { id: dup.req_id }).status === 'DRAFT');
+const discard = call(bm, 'req.cancel', { id: dup.req_id, reason: 'Not needed' });
+ok('R5c. Discarding a draft is recorded as "Draft discarded" (no e-mails for drafts)', discard.status === 'CANCELLED' && discard.closure_outcome === 'Draft discarded');
+
+// undertaking: BA declines → HR re-issues to another signatory → HR records a signed copy
+d = call(bm, 'req.saveDraft', { data: Object.assign({}, draftData, { track: 'BA_DEPLOY', department: 'Business Associates', justification: 'Two more verifiers for the new bank contract',
+  ba_details: { ba_firm: 'Sai Associates', ba_location: 'Nagpur Unit 2', deploy_start: '2027-02-01', attendance_approver: 'Unit head', claim_ref: 'CLM-91', monthly_recovery: 28000,
+    components: ['Salary'], claim_owner: 'Pune BM', claim_frequency: 'Monthly', ba_signatory_name: 'BA Partner', ba_signatory_email: 'ba.partner@gmail.com' } }) });
+const dep2 = call(bm, 'req.submit', { id: d.req_id }).req_id; call(dhba, 'appr.dept', { id: dep2, decision: 'APPROVE' });
+const t2 = tokenOf(dep2);
+ok('U1. Declining needs a reason; only the addressed BA account can decline', /reason/.test(callErr(ba, 'und.decline', { t: t2, reason: '' }) || '') && /Not addressed/.test(callErr(hr, 'und.decline', { t: t2, reason: 'no' }) || ''));
+const dec = call(ba, 'und.decline', { t: t2, reason: 'Recovery amount is wrong – should be 26,000' });
+ok('U1b. BA declines: undertaking DECLINED, reason on the request thread, requester / HR told', dec.status === 'DECLINED' && rows('Requests').find(x => x.req_id === dep2).und_status === 'DECLINED' &&
+  S.mails.some(m => m.subject.indexOf('[' + dep2 + ']') === 0 && /declined the undertaking/.test(m.body)));
+const ba2 = login('ba.accounts@gmail.com', 'BA Accounts');
+const res2 = call(hr, 'und.resend', { id: dep2, email: 'ba.accounts@gmail.com' });
+ok('U2. HR re-issues to a different BA signatory: old one superseded, new link to the new address only', res2.undertaking.status === 'PENDING' && res2.undertaking.ba_email === 'ba.accounts@gmail.com' &&
+  rows('BA_Undertakings').some(u => u.req_id === dep2 && u.status === 'SUPERSEDED') && /Invalid email/.test(callErr(hr, 'und.resend', { id: dep2, email: 'not-an-email' }) || ''));
+ok('U2b. The superseded link no longer works', /superseded|not pending|SUPERSEDED|no longer/i.test(callErr(ba, 'und.accept', { t: t2, name: 'BA Partner' }) || ''));
+ok('U3. Signed copy: HR only, signatory name required', /permission|role/i.test(callErr(bm, 'und.uploadSigned', { id: dep2, file: pdf(), name: 'BA Accounts' }) || '') &&
+  /signatory name/.test(callErr(hr, 'und.uploadSigned', { id: dep2, file: pdf(), name: '' }) || ''));
+const sg = call(hr, 'und.uploadSigned', { id: dep2, file: pdf('Signed undertaking.pdf'), name: 'R. Accounts' });
+ok('U3b. HR records the signed copy → undertaking accepted (signed copy, verified by HR) → request approved', sg.status === 'APPROVED' && sg.undertaking.status === 'ACCEPTED_SIGNED_COPY' &&
+  sg.undertaking.verified_by === 'hr@cruxindia.co.in' && sg.undertaking.accepted_by_name === 'R. Accounts');
+ok('U3c. Nothing left to accept afterwards', /No undertaking is awaiting/.test(callErr(hr, 'und.uploadSigned', { id: dep2, file: pdf(), name: 'X' }) || '') && /No undertaking is pending/.test(callErr(hr, 'und.resend', { id: dep2 }) || ''));
+
+// JD library
+const jdU = call(hr, 'jd.upload', { jd: { title: 'Field Verification Executive', department: 'Operations', status: 'DRAFT' }, file: pdf('FVE JD.pdf') });
+ok('J1. HR uploads a JD file → new draft JD linked to the file; requesters cannot upload', jdU.status === 'DRAFT' && !!jdU.file_id && jdU.source === 'UPLOAD' &&
+  /permission|role/i.test(callErr(bm, 'jd.upload', { jd: { title: 'X', department: 'Operations' }, file: pdf() }) || ''));
+ok('J1b. Drafts are hidden from requesters until approved', /not available/i.test(callErr(bm, 'jd.get', { id: jdU.jd_id }) || '') && !call(bm, 'jd.list', {}).some(j => j.jd_id === jdU.jd_id));
+const jdA = call(hr, 'jd.status', { id: jdU.jd_id, status: 'APPROVED' });
+ok('J2. HR approves the JD → requesters can see it and download its file', jdA.status === 'APPROVED' && call(bm, 'jd.list', {}).some(j => j.jd_id === jdU.jd_id) && !!call(bm, 'jd.file', { id: jdU.jd_id }).base64 &&
+  /Invalid status/.test(callErr(hr, 'jd.status', { id: jdU.jd_id, status: 'LIVE' }) || ''));
+const jdC = call(hr, 'jd.clone', { id: jdU.jd_id });
+ok('J3. "Copy" makes a separate draft JD (title prefixed, source noted)', jdC.jd_id !== jdU.jd_id && /^Copy of /.test(jdC.title) && jdC.status === 'DRAFT' && /Cloned from/.test(jdC.notes));
+ok('J3b. A JD without a file says so', /No file attached/.test(callErr(hr, 'jd.file', { id: jdC.jd_id }) || ''));
+call(hr, 'jd.status', { id: jdC.jd_id, status: 'ARCHIVED' });
+ok('J4. Archived JDs leave the list (HR can still find them)', !call(hr, 'jd.list', {}).some(j => j.jd_id === jdC.jd_id) && call(hr, 'jd.list', { filters: { includeArchived: true } }).some(j => j.jd_id === jdC.jd_id));
+
+// rate card
+const rl = call(fin, 'rate.lookup', { grade_slab: 'Data Entry Operator', ba_code: '' });
+ok('K1. Rate lookup returns the live fee for a slab', rl && Number(rl.fee) === 2500, JSON.stringify(rl));
+const rcur = call(fin, 'rate.list', {}).find(x => x.grade_slab === 'Data Entry Operator');
+call(fin, 'rate.toggle', { id: rcur.rate_id, version: rcur.version, active: false });
+ok('K2. Finance switches a rate off → it no longer applies; on again → applies', !call(fin, 'rate.lookup', { grade_slab: 'Data Entry Operator' }) &&
+  (call(fin, 'rate.toggle', { id: rcur.rate_id, version: rcur.version, active: true }), Number((call(fin, 'rate.lookup', { grade_slab: 'Data Entry Operator' }) || {}).fee) === 2500) &&
+  /permission|role/i.test(callErr(hr, 'rate.toggle', { id: rcur.rate_id, version: rcur.version, active: false }) || ''));
+ok('K3. Pay-suggestion multipliers: Finance / Admin only; nonsense values refused', /permission|role/i.test(callErr(bm, 'rate.multipliers', { BA_FEE_PCT: 9 }) || '') &&
+  /must be/.test(callErr(fin, 'rate.multipliers', { CITY_MULT: { Pune: 9 } }) || '') && /Fee %/.test(callErr(fin, 'rate.multipliers', { BA_FEE_PCT: 80 }) || '') &&
+  (call(fin, 'rate.multipliers', { BA_FEE_PCT: 9 }), X.settings_().BA_FEE_PCT === '9'));
+
+// admin: invitations, e-mail templates, undertaking wording, reports, storage
+ok('A1. Invite a manager by e-mail (HR / Admin); an active user is reported as active', call(hr, 'admin.invite', { email: 'new.manager@cruxindia.co.in', name: 'New Manager', why: 'approver' }).state !== 'ACTIVE' &&
+  rows('Users').some(u => u.email === 'new.manager@cruxindia.co.in' && !u.user_id) && call(hr, 'admin.invite', { email: 'branch.pune@cruxindia.co.in' }).state === 'ACTIVE' &&
+  /permission|role/i.test(callErr(bm, 'admin.invite', { email: 'x@cruxindia.co.in' }) || ''));
+const tpl = call(hr, 'email.templateSave', { event: 'SUBMITTED', t: { enabled: true, to: 'REQUESTER,HR', cc: 'audit@cruxindia.co.in', subject: '[{{reqId}}] Received – {{designation}}', action: 'Nothing to do yet.' } });
+ok('A2. HR edits an e-mail template (recipients checked)', JSON.stringify(tpl).indexOf('Received – {{designation}}') >= 0 && /Invalid recipient/.test(callErr(hr, 'email.templateSave', { event: 'SUBMITTED', t: { to: 'EVERYONE' } }) || '') &&
+  /Unknown event/.test(callErr(hr, 'email.templateSave', { event: 'NOPE', t: {} }) || ''));
+const before2 = S.mails.length; call(bm, 'req.submit', { id: call(bm, 'req.saveDraft', { data: Object.assign({}, draftData, { designation: 'Template Check' }) }).req_id });
+ok('A2b. The edited template is used for the next request', S.mails.slice(before2).some(m => /Received – Template Check/.test(m.subject)));
+call(hr, 'email.templateSave', { event: 'SUBMITTED', t: { enabled: true, to: 'REQUESTER,HR', subject: '[{{reqId}}] Requisition submitted – {{designation}}', action: 'No action needed. You will be notified at each stage.' } });
+ok('A3. Test e-mail goes to the person asking (HR / Admin only)', (() => { const n = S.mails.length; call(hr, 'email.test', {}); return S.mails.slice(n).some(m => /hr@cruxindia/.test(m.to)); })() &&
+  /permission|role/i.test(callErr(bm, 'email.test', {}) || ''));
+const ut = call(admin, 'admin.undTemplateSave', { type: 'HIRING_ASSIST', text: 'I, {{baFirm}}, agree to pay the hiring fee for {{reqId}} as per the rate card.' });
+ok('A4. Admin edits the BA undertaking wording; unknown templates refused; HR cannot', JSON.stringify(ut).indexOf('agree to pay the hiring fee') >= 0 &&
+  /Unknown template/.test(callErr(admin, 'admin.undTemplateSave', { type: 'OTHER', text: 'x' }) || '') && /permission|role/i.test(callErr(hr, 'admin.undTemplateSave', { type: 'HIRING_ASSIST', text: 'x' }) || ''));
+const ex = call(hr, 'report.export', { name: 'dept', filters: {} });
+ok('A5. Report export makes a Google Sheet in the reports folder; requesters cannot export', /^https?:/.test(ex.url) && /Department/.test(ex.title) && /permission|role/i.test(callErr(bm, 'report.export', { name: 'dept' }) || ''));
+const bk = call(admin, 'storage.backup');
+ok('A6. Admin backup now: a dated copy is listed; HR cannot', !!bk.id && (bk.backups || []).length >= 1 && /permission|role/i.test(callErr(hr, 'storage.backup') || ''));
+const djr = call(admin, 'storage.dailyJobs');
+ok('A7. Admin can run the daily and hourly jobs on demand', djr && typeof djr === 'object');
+ok('A8. Storage access can be granted only to company accounts', /can be granted only/.test(callErr(admin, 'storage.grant', { email: 'someone@gmail.com' }) || '') && !!call(admin, 'storage.grant', { email: 'hr@cruxindia.co.in' }));
+ok('A9. Ownership can move only to a company account', /can be transferred only/.test(callErr(admin, 'storage.transfer', { email: 'x@gmail.com' }) || ''));
+ok('A10. Attaching unknown storage gives a plain message', /not found|cannot open|check the/i.test(callErr(admin, 'storage.attach', { rootId: 'nope', ssId: 'nope' }) || ''), callErr(admin, 'storage.attach', { rootId: 'nope', ssId: 'nope' }));
+ok('A11. Cancelling with no copy running is harmless; a finished copy reports done', !!call(admin, 'storage.cancel') && call(admin, 'storage.step').done !== false);
 
 ok('MAIL-FROM-HR. Not one e-mail in this run was sent from the app account operations.alert@ (all go from hr@)', !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
 console.log(results.join('\n'));

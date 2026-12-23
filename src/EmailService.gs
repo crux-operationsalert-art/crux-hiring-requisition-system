@@ -126,7 +126,7 @@ function mailDetails_(event, r, m, external) {
   const pay = () => add('Monthly gross per person', money(r.sal_min, r.sal_max));
   const costs = () => { if (external || !isCo) return; add('Yearly CTC per person', money(r.ctc_min, r.ctc_max)); add('Total yearly cost (' + pos + ' position' + (pos > 1 ? 's' : '') + ')', amt(r.total_annual_cost)); };
   const due = () => { if (r.stage_due_at && OPEN_PRE_APPROVAL.concat([ST.APPROVED, ST.SOURCING]).indexOf(r.status) >= 0) add('Action due by', d_(r.stage_due_at) + ' IST'); };
-  const status = () => add('Current status', m.status + (r.pending_with ? ' – with ' + r.pending_with : ''));
+  const status = () => add('Current status', m.status + (r.pending_with ? ' – with ' + pendingNice_(r.pending_with) : ''));
   const dh = () => add('Department Head approval', r.dept_head_decision ? r.dept_head_decision + ' – ' + r.dept_head_by + (r.dept_head_at ? ' on ' + when(r.dept_head_at) : '') : '');
   const fin = () => { if (external || !isCo || !r.fin_decision) return; add('Finance approval', r.fin_decision + ' – ' + r.fin_by + (r.fin_at ? ' on ' + when(r.fin_at) : ''));
     if (r.fin_decision === 'APPROVED') { add('Approved CTC per person (yearly)', money(r.fin_ctc_min, r.fin_ctc_max)); add('Approved yearly budget', amt(r.fin_budget_annual)); add('Cost centre', r.fin_cost_centre); add('Finance conditions', r.fin_conditions); } };

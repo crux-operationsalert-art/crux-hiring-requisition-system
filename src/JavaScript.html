@@ -68,6 +68,13 @@ function modal(title, body, buttons) {
     h('div', { class: 'row', style: 'margin-top:14px;justify-content:flex-end' }, (buttons || []).map(b => h('button', { class: b.cls || '', onclick: e => b.fn(e, close) }, b.label)))));
   $('#modal-root').appendChild(bg); return close;
 }
+/** In-app "are you sure?" – replaces the browser's confirm box. Resolves true (go ahead) or false. */
+function sure(text, okLabel) {
+  const danger = /^(Reject|Archive|Cancel|Transfer|Delete|Remove|Start migration|Point the app)/i.test(text);
+  return new Promise(res => modal('Please confirm', h('p', { style: 'white-space:pre-wrap;margin:0' }, text), [
+    { label: 'Go back', fn: (e, c) => { c(); res(false); } },
+    { label: okLabel || (danger ? 'Yes, ' + text.split(/[ ?]/)[0].toLowerCase() : 'Yes, continue'), cls: danger ? 'bad' : 'primary', fn: (e, c) => { c(); res(true); } }]));
+}
 function ask(title, label, opts) {
   opts = opts || {};
   return new Promise(res => {
@@ -147,24 +154,34 @@ function addSignatoryDlg() {
       { label: 'Save signatory', cls: 'primary', fn: (e, c) => act(e.target, async () => { if (!png) throw new Error('Upload the signature image.'); const r = await call('sign.add', { name: nm.value.trim(), designation: dg.value.trim(), file: { base64: png.base64, mime: 'image/png' } }); c(); res(r.added); }, 'Saved for future use') }]);
   });
 }
+/** Page head: back link, title with its status stamp, the record's facts (file numbers set apart as dockets), then the actions. */
+function pageHead(back, title, stamp, facts, actions) {
+  return h('div', { class: 'phead' },
+    back ? h('a', { class: 'back', onclick: back[1] }, '‹ ' + back[0]) : null,
+    h('div', { class: 'row', style: 'align-items:center' }, h('h1', { class: 'grow' }, title), stamp || null),
+    facts && facts.filter(Boolean).length ? h('div', { class: 'facts' }, facts.filter(Boolean).map(f => f && f.docket ? h('span', { class: 'docket', title: f.title || '' }, f.docket) : h('span', {}, f))) : null,
+    actions && actions.filter(Boolean).length ? h('div', { class: 'row', style: 'margin-top:14px' }, actions.filter(Boolean)) : null);
+}
 function badge(status, label) {
   const c = /FILLED|APPROVED|ACCEPTED|SENT|PASS/.test(status) ? 'ok' : /PENDING|RETURNED|ON_HOLD|HELD|DECLINED/.test(status) ? 'warn' : /REJECTED|CANCELLED|FAILED|UNFILLED/.test(status) ? 'bad' : /DRAFT|SKIPPED|SUPERSEDED/.test(status) ? 'grey' : '';
   return h('span', { class: 'badge ' + c }, label || (S.meta.statuses && S.meta.statuses[status]) || status);
 }
 function table(cols, rows, onClick, empty) {
-  if (!rows || !rows.length) return h('div', { class: 'muted', style: 'padding:14px' }, empty || 'Nothing to show.');
+  if (!rows || !rows.length) return h('div', { class: 'empty' }, empty || 'Nothing here yet.');
   return h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c.l)))),
     h('tbody', {}, rows.map(r => h('tr', { class: onClick ? 'click' : '', onclick: onClick ? () => onClick(r) : null }, cols.map(c => h('td', {}, c.f ? c.f(r) : (r[c.k] === undefined ? '' : r[c.k]))))))));
 }
-const reqCols = [{ l: 'ID', f: r => h('b', {}, r.req_id) }, { l: 'Designation', f: r => [r.designation || '(untitled)', h('div', { class: 'small muted' }, (r.positions || '') + ' × ' + (r.department || ''))] },
+const reqCols = [{ l: 'ID', f: r => h('b', { style: 'white-space:nowrap' }, r.req_id) }, { l: 'Designation', f: r => [r.designation || '(untitled)', h('div', { class: 'small muted' }, (r.positions || '') + ' × ' + (r.department || ''))] },
   { l: 'Track', f: r => trackShort(r.track) }, { l: 'Location', k: 'location' }, { l: 'Requester', f: r => [r.requester_name, h('div', { class: 'small muted' }, r.requester_email)] },
   { l: 'Status', f: r => [badge(r.status, r.status_label), r.days_in_status !== '' ? h('div', { class: 'small muted' }, r.days_in_status + ' d in status') : null] },
-  { l: 'TAT / pending with', f: r => [tatBadge(r), r.pending_with ? h('div', { class: 'small muted' }, r.pending_with) : null] },
+  { l: 'Waiting with', f: r => [r.pending_with ? h('div', { title: r.pending_with }, r.pending_with_name || r.pending_with) : null, tatBadge(r)] },
   { l: 'Updated', f: r => fmtD(r.updated_at) }];
+/** "5 h", "1 day", "18 days" – people read days, not hundreds of hours. */
+function dur(hrs) { hrs = Math.max(0, Math.round(Math.abs(hrs))); if (hrs < 24) return (hrs || 1) + ' h'; const d = Math.round(hrs / 24); return d + (d === 1 ? ' day' : ' days'); }
 function tatBadge(r) {
   if (!r.stage_due_at || !r.tat_state) return '';
-  const hrs = Math.round((new Date(r.stage_due_at) - Date.now()) / 36e5);
-  return h('span', { class: 'badge ' + (r.tat_state === 'OVERDUE' ? 'bad' : r.tat_state === 'DUE_SOON' ? 'warn' : 'ok'), title: 'Due ' + fmtDT(r.stage_due_at) }, r.tat_state === 'OVERDUE' ? 'Overdue ' + (-hrs) + ' h' : 'Due in ' + (hrs > 48 ? Math.round(hrs / 24) + ' d' : hrs + ' h'));
+  const hrs = (new Date(r.stage_due_at) - Date.now()) / 36e5;
+  return h('span', { class: 'badge ' + (r.tat_state === 'OVERDUE' ? 'bad' : r.tat_state === 'DUE_SOON' ? 'warn' : 'ok'), title: 'Due ' + fmtDT(r.stage_due_at) }, r.tat_state === 'OVERDUE' ? 'Overdue by ' + dur(hrs) : 'Due in ' + dur(hrs));
 }
 const trackShort = t => ({ COMPANY: 'Company', BA_DEPLOY: 'BA requirement', BA_ASSIST: 'BA assistance (fee)' }[t] || '—');
 
@@ -190,11 +207,11 @@ function loginView() {
   const c = CO();
   render(h('div', { class: 'auth' },
     h('div', { class: 'brand' }, h('div', {}, h('img', { src: c.logo_white_url, alt: c.name }),
-      h('h2', {}, 'Hiring requisitions, approvals and BA undertakings – in one place.'), h('p', {}, 'Raise a requirement in minutes, track every approval live, and let HR take it from sourcing to joining.'),
-      h('div', { class: 'feat' }, [['clock', 'Turnaround times tracked at every stage'], ['shield', 'Secure Google sign-in, role-based access'], ['check', 'Department Head, Finance and BA approvals built in'], ['mail', 'Email updates at every step']].map(f => h('div', {}, icon(f[0]), f[1])))),
+      h('h2', {}, 'Every hire, from request to joining – and every exit – in one place.'), h('p', {}, 'Raise a requirement in minutes. Approvals, interviews, the joining kit and staff letters follow, with one e-mail a day listing what needs you.'),
+      h('div', { class: 'feat' }, [['check', 'Your reporting manager and Finance approve in one click'], ['brief', 'Candidates, interviews and the joining kit on one page per hire'], ['users', 'Staff letters and exits, step by step'], ['shield', 'Google sign-in, no separate password']].map(f => h('div', {}, icon(f[0]), f[1])))),
       h('div', { class: 'small', style: 'color:#b9ceff' }, c.name + ' · ' + c.tagline + ' · ' + c.ho)),
     h('div', { class: 'panel' }, h('div', { class: 'box' }, h('img', { src: c.logo_url, alt: c.name }), h('h1', { style: 'margin-top:18px' }, 'Welcome'),
-      h('div', { class: 'muted' }, BOOT.page === 'und' ? 'Sign in with the Google account at which you received the undertaking email.' : 'Sign in to the Hiring Requisition & Approval System'),
+      h('div', { class: 'muted' }, BOOT.page === 'und' ? 'Sign in with the Google account at which you received the undertaking email.' : 'Sign in to Crux HR – hiring, joining and exits'),
       (() => { const b = h('button', { class: 'gbtn', onclick: startSignIn }); b.innerHTML = GLOGO; b.appendChild(document.createTextNode('Sign in with Google')); return b; })(),
       h('div', { class: 'small muted', style: 'margin-top:14px' }, 'Or sign in as:'),
       h('div', { class: 'roles' }, [['CRUX_BM', 'Crux – Internal'], ['BA_PARTNER', 'Business Associates'], ['CRUX_STAFF', 'Admin / HR / Finance']].map(r =>
@@ -239,11 +256,12 @@ function navItems() {
   items.push(['help', 'Help & escalation', 'help'], ['profile', 'My profile', 'user']);
   return items;
 }
-function roleText() { const r = S.me.roles.filter(x => x !== 'REQUESTER').map(x => x[0] + x.slice(1).toLowerCase()); return r.length ? r.join(' · ') : S.me.user_type === 'BA_PARTNER' ? 'Business Associate' : 'Crux – Internal'; }
+const ROLE_NAMES = { HR: 'HR', ADMIN: 'Admin', FINANCE: 'Finance', DOC_APPROVER: 'Document approver', MD: 'Managing Director' };
+function roleText() { const r = S.me.roles.filter(x => x !== 'REQUESTER').map(x => ROLE_NAMES[x] || x[0] + x.slice(1).toLowerCase()); return r.length ? r.join(', ') : S.me.user_type === 'BA_PARTNER' ? 'Business Associate' : 'Crux – Internal'; }
 function topBar(withMenu) {
   const c = CO();
   return h('div', { class: 'top' }, withMenu ? h('button', { class: 'menu-btn sm ghost', onclick: () => $('#side').classList.toggle('open') }, icon('menu')) : null,
-    h('img', { class: 'logo', src: c.logo_url, alt: c.name }), h('div', { class: 'app' }, 'Hiring Requisitions', h('small', {}, c.tagline)), h('div', { class: 'sp' }),
+    h('img', { class: 'logo', src: c.logo_url, alt: c.name }), h('div', { class: 'app' }, 'HR – hiring to exit', h('small', {}, c.tagline)), h('div', { class: 'sp' }),
     S.me ? h('div', { class: 'chip-user' }, h('div', { class: 'avatar' }, (S.me.name || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase()),
       h('div', { class: 'txt' }, h('div', { class: 'nm' }, S.me.name), h('div', { class: 'rl' }, roleText()))) : null,
     h('button', { class: 'sm ghost', title: 'Sign out', onclick: signOut }, icon('out')));
@@ -253,7 +271,7 @@ function shell(content) {
   const link = i => h('a', { class: S.view === i[0] || (i[0] === 'new' && S.view === 'wizard' && !S.params.id) ? 'on' : '', onclick: () => { $('#side').classList.remove('open'); go(i[0]); } }, icon(i[2]), i[1], i[3] ? h('span', { class: 'count' }, i[3]) : null);
   const side = h('nav', { class: 'side', id: 'side' }, h('div', { class: 'sec' }, 'Requisitions'), items.filter(i => main.indexOf(i[0]) >= 0).map(link),
     items.some(i => work.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, 'Workspace') : null, items.filter(i => work.indexOf(i[0]) >= 0).map(link),
-    items.some(i => ops.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, staff() ? 'Finance & partners' : 'HR operations') : null, items.filter(i => ops.indexOf(i[0]) >= 0).map(link),
+    items.some(i => ops.indexOf(i[0]) >= 0) ? h('div', { class: 'sec' }, staff() ? 'Finance & partners' : has('FINANCE') ? 'Finance' : 'Onboarding') : null, items.filter(i => ops.indexOf(i[0]) >= 0).map(link),
     h('div', { class: 'sec' }, 'Support'), items.filter(i => ['help', 'profile'].indexOf(i[0]) >= 0).map(link));
   return h('div', {}, topBar(true), h('div', { class: 'shell' }, side, h('main', { class: 'main' }, h('div', { id: 'main' }, content), footer())));
 }
@@ -397,8 +415,8 @@ VIEWS.dashboard = async p => {
   const cards = d.cards.filter(c => (scoped ? c.label !== 'Drafts' : true) && Number(c.value));
   const total = (d.cards.find(c => /Total/i.test(c.label)) || {}).value;
   return h('div', {}, h('div', { class: 'hero' }, h('div', {}, h('h1', {}, greet + ', ' + S.me.name.split(' ')[0]),
-      h('p', {}, roleText() + ' · ' + new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))),
-    h('div', { class: 'acts' }, h('button', { onclick: () => go('new') }, '+ Raise a hiring request'))),
+      h('p', {}, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }) + ' – signed in as ' + roleText())),
+    h('div', { class: 'acts' }, h('button', { class: 'primary', onclick: () => go('new') }, '+ New requisition'))),
     (S.meta.warnings || []).length ? h('details', { class: 'card' }, h('summary', {}, '⚠ ' + S.meta.warnings.length + ' setup item(s) for Admin'), S.meta.warnings.map(w => h('div', { class: 'small', style: 'margin-top:6px' }, '• ' + w))) : null,
     S.me.status !== 'ACTIVE' ? h('div', { class: 'alert' }, 'Your account is awaiting activation by HR/Admin. You can prepare drafts now and submit once activated.') : null,
     todoCard(items),
@@ -419,7 +437,7 @@ VIEWS.mine = async p => {
   const cur = p.tab || (p.status || p.tat ? null : 'all'), fn = cur ? tabs.find(t => t[0] === cur)[2] : p.tat ? (r => r.tat_state === p.tat) : (r => r.status === p.status);
   return h('div', {}, h('div', { class: 'row' }, h('h1', { class: 'grow' }, 'My requisitions'), h('button', { class: 'primary', onclick: () => go('new') }, '+ New requisition')),
     h('div', { class: 'tabs' }, tabs.map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => go('mine', { tab: t[0] }) }, t[1] + ' (' + rows.filter(t[2]).length + ')'))),
-    table(reqCols, rows.filter(fn), r => r.status === 'DRAFT' ? go('wizard', { id: r.req_id }) : go('detail', { id: r.req_id }), 'No requisitions here yet.'));
+    table(reqCols, rows.filter(fn), r => r.status === 'DRAFT' ? go('wizard', { id: r.req_id }) : go('detail', { id: r.req_id }), 'No requisitions here yet. Use "+ New requisition" to raise one – it takes about three minutes.'));
 };
 
 /* ============ requisition form (wizard) ============ */
@@ -527,7 +545,7 @@ function drawWizard() {
     const textual = [undefined, 'text', 'number', 'date', 'email', 'tel', 'textarea'].indexOf(def.t) >= 0;
     if (k === 'track' || (def.re && !textual)) drawWizard(); else if (def.re) updateCalc(); }; // never redraw while typing: keeps focus
   box.innerHTML = '';
-  box.appendChild(h('div', { class: 'row' }, h('h1', { class: 'grow' }, d.req_id && d.req_id.indexOf('D-') !== 0 ? 'Edit ' + d.req_id : 'Raise a hiring request'), h('span', { class: 'small muted', id: 'savestate' }, w.savedAt ? 'Saved ' + w.savedAt.toLocaleTimeString() : 'Saves automatically')));
+  box.appendChild(h('div', { class: 'row' }, h('h1', { class: 'grow' }, d.req_id && d.req_id.indexOf('D-') !== 0 ? 'Edit ' + d.req_id : 'New requisition'), h('span', { class: 'small muted', id: 'savestate' }, w.savedAt ? 'Saved ' + w.savedAt.toLocaleTimeString() : 'Saves automatically')));
   if (d.status === 'RETURNED') { const last = (d.approvals || []).filter(a => a.decision === 'RETURNED').pop(); box.appendChild(h('div', { class: 'alert' }, 'Sent back to you' + (last ? ' by ' + last.approver_name + ': "' + last.comments + '"' : '') + '\nMake the changes and send it again – approvals start fresh.' + (d.next_approver && d.next_approver.name ? ' It will go to ' + d.next_approver.name + ' (' + String(d.next_approver.note).toLowerCase() + ').' : ''))); }
   box.appendChild(h('div', { class: 'steps' }, steps.map((s2, i) => h('div', { class: i === w.step ? 'on' : i < w.step ? 'done' : '', onclick: () => { if (i < w.step || d.designation) { w.step = i; drawWizard(); } } }, s2.t))));
   const card = h('div', { class: 'card' });
@@ -564,11 +582,11 @@ function jdHelper(d) {
     essential_skills: x.essential_skills, preferred_skills: x.preferred_skills, certifications: x.certifications, other_requirements: x.other_requirements }; d.jd_id = x.jd_id || ''; d.jd_version = x.version || '';
     if ((d.experience_years === '' || d.experience_years === undefined) && x.exp_min !== undefined && x.exp_min !== '') d.experience_years = num(x.exp_min);
     w.dirty = true; drawWizard(); };
-  const fill = async id => { const x = await call('jd.get', { id: id }); if ((j.role_summary || j.responsibilities) && !confirm('Replace what you have written with "' + x.title + '"?')) return; apply(x); toast('Filled from the JD library – edit freely.'); };
+  const fill = async id => { const x = await call('jd.get', { id: id }); if ((j.role_summary || j.responsibilities) && !await sure('Replace what you have written with "' + x.title + '"?')) return; apply(x); toast('Filled from the JD library – edit freely.'); };
   const show = sg => { wrap.innerHTML = ''; const jds = sg.jds || [];
     const pos = String(d.designation || '').trim().toLowerCase(), best = pos && jds.find(x => String(x.title || '').toLowerCase().replace(/\s*\(.*\)\s*$/, '') === pos || String(x.designation || '').toLowerCase() === pos);
     if (!j.role_summary && !j.responsibilities && best && !w.autoJd) { w.autoJd = true; call('jd.get', { id: best.jd_id }).then(x => { apply(x); toast('Filled from the JD library (' + x.title + ') – edit as needed.'); }).catch(() => null); }
-    if (S.L.AI) wrap.append(h('button', { class: 'sm ai', style: 'margin:2px 8px 2px 0', onclick: e => { if ((j.role_summary || j.responsibilities) && !confirm('Replace the role details with an AI draft?')) return;
+    if (S.L.AI) wrap.append(h('button', { class: 'sm ai', style: 'margin:2px 8px 2px 0', onclick: async e => { if ((j.role_summary || j.responsibilities) && !await sure('Replace the role details with an AI draft?')) return;
       act(e.target, () => call('ai.jd', { designation: d.designation, department: d.department, location: d.location, employment_type: d.employment_type, experience: d.experience_years ? d.experience_years + ' years' : '', notes: d.justification }), 'AI draft ready – please check it')
         .then(x => { apply(Object.assign(x, { jd_id: '', version: '' })); }); } }, '✨ Write it all with AI'));
     wrap.append(jds.length ? 'Ready job descriptions: ' : 'No ready job description for this position. ');
@@ -634,7 +652,7 @@ function reviewStep(d) {
         ck.jd = ck.dh = ck.budget = ck.claim = ck.emp = true;
         act(e.target, async () => { S.w.dirty = true; await saveDraft(true); const r = await call('req.submit', { id: d.req_id }); S.w = null; toast('Sent as ' + r.req_id + ' – now with ' + r.dept_head_email); quiet(refreshMe()); go('detail', { id: r.req_id }); }); } }, d.status === 'RETURNED' ? 'Send again for approval' : 'Send for approval')));
 }
-async function copyFrom(id) { if (!confirm('Create a new draft copied from ' + id + '? Your current draft stays saved.')) return; if (S.w.dirty) await saveDraft(true); const r = await act(null, () => call('req.duplicate', { id: id })); go('wizard', { id: r.req_id }); }
+async function copyFrom(id) { if (!await sure('Create a new draft copied from ' + id + '? Your current draft stays saved.')) return; if (S.w.dirty) await saveDraft(true); const r = await act(null, () => call('req.duplicate', { id: id })); go('wizard', { id: r.req_id }); }
 async function discard(d) { const why = await ask('Discard draft', 'Reason', { value: 'No longer required' }); if (!why) return; await act(null, () => call('req.cancel', { id: d.req_id, reason: why }), 'Draft discarded'); S.w = null; go('mine'); }
 
 /* ============ requisition detail ============ */
@@ -647,7 +665,7 @@ function flowChips(r) {
 }
 /* Requester / approving head: share people you already know, after the requirement and cost are approved – saves HR sourcing and interviews. */
 async function candShareCard(r) {
-  const box = h('div', { class: 'card', style: 'border-left:4px solid #0a9bff' });
+  const box = h('div', { class: 'card', style: 'border-left:4px solid var(--navy)' });
   const draw = d => { box.innerHTML = '';
     box.appendChild(h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('div', { class: 'grow' }, h('h2', { style: 'margin:0' }, 'Know someone for this role?'),
       h('div', { class: 'small muted' }, 'Approved – you can share a reference for HR to interview, or the person you have already selected (HR then only verifies documents and starts onboarding). ' + d.open + ' position(s) still open.')),
@@ -676,12 +694,13 @@ VIEWS.detail = async p => {
   const r = await readCall('req.get', { id: p.id }); const b = r.ba_details || {}, j = r.jd_snapshot || {}, kv = (...a) => h('div', { class: 'kv' }, a);
   const sec = (t, ...k) => h('div', { class: 'card' }, h('h2', {}, t), k);
   const shareCard = r.can_share_cand ? await candShareCard(r).catch(() => null) : null;
-  return h('div', {}, shareCard, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, r.req_id + ' · ' + (r.designation || '')), h('div', { class: 'muted' }, r.positions + ' position(s) · ' + r.department + ' · ' + r.location + ' · ' + r.track_label)),
-    badge(r.status, r.status_label)),
+  return h('div', {}, shareCard, p.embedded ? h('div', { class: 'row', style: 'margin-bottom:6px' }, badge(r.status, r.status_label), h('span', { class: 'muted' }, r.positions + ' position(s) · ' + r.department + ' · ' + r.location + ' · ' + r.track_label))
+    : pageHead(['My requisitions', () => go(staff() ? 'hiring' : 'mine')], r.designation || '(untitled)', badge(r.status, r.status_label),
+      [{ docket: r.req_id, title: 'Requisition number' }, r.positions + ' position(s)', r.department, r.location, r.track_label]),
     r.approver_not_active ? h('div', { class: 'alert warn', style: 'margin:8px 0' }, h('b', {}, r.approver_not_active + ' has not signed in to the tool yet'), ' – the approval cannot happen until they do. ',
       h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.invite', { email: r.approver_not_active, why: 'Department Head approver for ' + r.department }), 'Invite re-sent') }, 'Re-send invite'),
       ' or use "Record approval on behalf" if they approved by email / WhatsApp / phone.') : null,
-    r.pending_with && ['FILLED', 'CLOSED_UNFILLED', 'REJECTED', 'CANCELLED', 'DRAFT'].indexOf(r.status) < 0 ? h('div', { class: 'waiting' }, icon('clock'), h('span', {}, 'Now with: ', h('b', {}, r.pending_with)), r.stage_due_at ? h('span', { class: 'muted' }, ' · due ' + fmtDT(r.stage_due_at)) : null, tatBadge(r)) : null,
+    r.pending_with && ['FILLED', 'CLOSED_UNFILLED', 'REJECTED', 'CANCELLED', 'DRAFT'].indexOf(r.status) < 0 ? h('div', { class: 'waiting' }, icon('clock'), h('span', {}, 'Now with ', h('b', { title: r.pending_with }, r.pending_with_name || r.pending_with)), r.stage_due_at ? h('span', { class: 'muted' }, ' · due ' + fmtDT(r.stage_due_at)) : null, tatBadge(r)) : null,
     flowChips(r), r.status === 'ON_HOLD' ? h('div', { class: 'alert' }, 'On hold (was: ' + (S.meta.statuses[(r.hr_checks || {}).hold_from] || '') + ')') : null,
     actionPanels(r),
     typeof hrReqHook === 'function' && !p.embedded ? hrReqHook(r) : null,
@@ -720,7 +739,7 @@ function lifecycleCard(r) {
   const st = (lbl, val, cls) => h('div', { class: 'lc' }, h('b', {}, lbl), val ? badge(cls || val, val) : h('span', { class: 'muted' }, '—'));
   const dh = fa.find(a => a.stage === 'DEPT_HEAD'), fin = fa.find(a => a.stage === 'FINANCE');
   const rec = (r.receivables || [])[0];
-  return h('div', { class: 'card' }, h('h2', {}, 'Linked lifecycle'), h('div', { class: 'life' },
+  return h('div', { class: 'card' }, h('h2', {}, 'Where it stands'), h('div', { class: 'life' },
     st('Requisition', r.status_label, r.status), h('div', { class: 'lc' }, h('b', {}, 'First approval'), r.next_approver && r.next_approver.name
       ? [badge('PENDING', r.status === 'PENDING_DEPT_HEAD' ? 'Waiting' : 'Next'), h('div', {}, h('b', {}, r.next_approver.name), h('div', { class: 'small muted' }, r.next_approver.note + (r.status === 'RETURNED' && dh ? ' · earlier ' + dh.decision.toLowerCase() + ' by ' + dh.approver_name : '')))]
       : dh ? badge(dh.decision, dh.decision + ' – ' + dh.approver_name) : h('span', { class: 'muted' }, '—')),
@@ -728,10 +747,10 @@ function lifecycleCard(r) {
     !isCo ? st('BA undertaking', u ? u.status : '', u ? u.status : '') : null,
     !isCo ? st(r.track === 'BA_DEPLOY' ? 'Claim adjustment (Crux payroll hires)' : 'BA receivable', rec ? (r.receivables || []).filter(x => x.status !== 'CANCELLED').length + ' active · ' + rec.status + ' · ' + inr(rec.total) + (rec.type === 'SALARY_RECOVERY' ? '/mo' : '') : (r.track === 'BA_DEPLOY' ? 'Set at onboarding' : ''), rec ? (rec.status === 'ADJUSTED' ? 'APPROVED' : rec.status === 'CANCELLED' ? 'CANCELLED' : 'PENDING') : '') : null,
     st('HR readiness', r.gates.every(g => g.met) ? 'All requirements met' : r.gates.filter(g => !g.met).length + ' pending', r.gates.every(g => g.met) ? 'APPROVED' : 'PENDING'),
-    h('div', { class: 'lc' }, h('b', {}, 'Pending with / TAT'), r.pending_with || '—', h('div', {}, tatBadge(r))),
+    h('div', { class: 'lc' }, h('b', {}, 'Waiting with'), r.pending_with ? h('span', { title: r.pending_with }, r.pending_with_name || r.pending_with) : '—', h('div', {}, tatBadge(r))),
     r.fill_target_at ? h('div', { class: 'lc' }, h('b', {}, 'Time-to-fill target'), fmtD(r.fill_target_at)) : null),
-    h('h3', {}, 'Requirements before HR can start sourcing'), h('div', { class: 'gates' }, r.gates.map(g => h('div', { class: g.met ? 'met' : 'miss' }, (g.met ? '✓ ' : '○ ') + g.label))),
-    r.stages.length ? h('details', { open: r.stages.some(s => s.breached) ? true : null }, h('summary', {}, 'Stage history & TAT (' + r.stages.length + ')'),
+    staff() ? [h('h3', {}, 'Requirements before HR can start sourcing'), h('div', { class: 'gates' }, r.gates.map(g => h('div', { class: g.met ? 'met' : 'miss' }, (g.met ? '✓ ' : '○ ') + g.label)))] : null,
+    r.stages.length ? h('details', { open: staff() && r.stages.some(s => s.breached) ? true : null, style: 'margin-top:12px' }, h('summary', {}, 'Stage history and time taken (' + r.stages.length + ')'),
       table([{ l: 'Stage', f: s => s.label + (s.cycle > 1 ? ' (c' + s.cycle + ')' : '') }, { l: 'Owner', f: s => [s.open ? h('b', {}, 'Now with: ' + s.owner) : s.owner, h('div', { class: 'small muted' }, s.owner_email)] }, { l: 'Entered', f: s => fmtDT(s.entered_at) },
         { l: 'Due', f: s => fmtDT(s.due_at) }, { l: 'TAT h', k: 'tat_hours' }, { l: 'Taken h', k: 'hours_taken' }, { l: 'Result', f: s => s.open ? badge(s.breached ? 'FAILED' : 'PENDING', s.breached ? 'Pending now – overdue' : 'Pending now') : badge(s.breached ? 'FAILED' : 'APPROVED', (s.outcome ? String(s.outcome).charAt(0) + String(s.outcome).slice(1).toLowerCase().replace(/_/g, ' ') + ' – ' : 'Done – ') + (s.breached ? 'late' : 'on time')) }, { l: 'Escalations', k: 'escalations' }], r.stages)) : null);
 }
@@ -772,15 +791,16 @@ function uploadRow(r) {
 }
 function actionPanels(r) {
   const out = [], c = r.can;
-  const btns = [];
-  if (c.edit) btns.push(h('button', { class: 'primary', onclick: () => go('wizard', { id: r.req_id }) }, r.status === 'RETURNED' ? 'Edit & resubmit' : 'Continue editing'));
-  if (c.cancel) btns.push(h('button', { class: 'bad', onclick: async e => { const why = await ask('Cancel requisition ' + r.req_id, 'Reason for cancellation'); if (why) act(e.target, () => call('req.cancel', { id: r.req_id, reason: why }), 'Cancelled').then(() => go('detail', { id: r.req_id })); } }, 'Cancel requisition'));
-  if (c.duplicate) btns.push(h('button', { onclick: e => act(e.target, () => call('req.duplicate', { id: r.req_id }), 'Copied to a new draft').then(n => go('wizard', { id: n.req_id })) }, 'Duplicate'));
-  if (c.reinitiate && r.status !== 'DRAFT') btns.push(h('button', { onclick: e => { if (confirm('Reinitiate creates a NEW requisition linked to ' + r.req_id + '. Fresh approvals' + (r.track !== 'COMPANY' ? ' and a fresh BA undertaking' : '') + ' will be required; the old request will be closed when the new one is submitted.')) act(e.target, () => call('req.reinitiate', { id: r.req_id })).then(n => go('wizard', { id: n.req_id })); } }, 'Reinitiate'));
-  if (r.status === 'PENDING_BA_UNDERTAKING' && (c.hr || r.requester_email === S.me.email)) btns.push(h('button', { onclick: async e => { const em = await ask('Resend undertaking', 'Signatory Google email (leave as is or change)', { input: 1, value: (r.undertaking || {}).ba_email }); if (em) act(e.target, () => call('und.resend', { id: r.req_id, email: em }), 'Undertaking re-sent').then(() => go('detail', { id: r.req_id })); } }, 'Resend undertaking link'));
-  if (btns.length) out.push(h('div', { class: 'card row' }, btns));
+  // what the viewer has to decide comes first; destructive actions come last, on the right
   if (c.deptDecide) out.push(decisionPanel('Your approval is needed', r.dept_head_route_note, (dec, cm, e) => act(e.target, () => call('appr.dept', { id: r.req_id, decision: dec, comments: cm }), 'Decision recorded').then(() => { quiet(refreshMe()); go('detail', { id: r.req_id }); })));
   if (c.finDecide) out.push(financePanel(r));
+  const btns = [];
+  if (c.edit) btns.push(h('button', { class: 'primary', onclick: () => go('wizard', { id: r.req_id }) }, r.status === 'RETURNED' ? 'Edit & resubmit' : 'Continue editing'));
+  if (r.status === 'PENDING_BA_UNDERTAKING' && (c.hr || r.requester_email === S.me.email)) btns.push(h('button', { onclick: async e => { const em = await ask('Resend undertaking', 'Signatory Google email (leave as is or change)', { input: 1, value: (r.undertaking || {}).ba_email }); if (em) act(e.target, () => call('und.resend', { id: r.req_id, email: em }), 'Undertaking re-sent').then(() => go('detail', { id: r.req_id })); } }, 'Resend undertaking link'));
+  if (c.duplicate) btns.push(h('button', { onclick: e => act(e.target, () => call('req.duplicate', { id: r.req_id }), 'Copied to a new draft').then(n => go('wizard', { id: n.req_id })) }, 'Copy as a new request'));
+  if (c.reinitiate && r.status !== 'DRAFT') btns.push(h('button', { title: 'Raise it again as a new requisition with fresh approvals', onclick: async e => { if (await sure('Reinitiate creates a NEW requisition linked to ' + r.req_id + '. Fresh approvals' + (r.track !== 'COMPANY' ? ' and a fresh BA undertaking' : '') + ' will be required; the old request will be closed when the new one is submitted.')) act(e.target, () => call('req.reinitiate', { id: r.req_id })).then(n => go('wizard', { id: n.req_id })); } }, 'Reinitiate'));
+  if (c.cancel) btns.push(h('button', { class: 'bad', style: 'margin-left:auto', title: 'Stops this requisition; everyone on it is told', onclick: async e => { const why = await ask('Cancel requisition ' + r.req_id, 'Reason for cancellation'); if (why) act(e.target, () => call('req.cancel', { id: r.req_id, reason: why }), 'Cancelled').then(() => go('detail', { id: r.req_id })); } }, r.status === 'DRAFT' ? 'Discard draft' : 'Cancel requisition'));
+  if (btns.length) out.push(h('div', { class: 'card row' }, btns));
   if (r.status === 'PENDING_BA_UNDERTAKING') out.push(h('div', { class: 'alert info' }, 'Waiting for ' + ((r.undertaking || {}).ba_email || 'the BA') + ' to accept the undertaking via the secure link. Finance approval is not required.'));
   if (c.onBehalf) out.push(onBehalfPanel(r));
   if (c.hr) out.push(hrPanel(r));
@@ -809,7 +829,7 @@ function onBehalfPanel(r) {
   const who = { PENDING_DEPT_HEAD: 'Department Head', PENDING_FINANCE: 'Finance', PENDING_BA_UNDERTAKING: 'BA (undertaking)' }[r.status];
   const m = { email: r.on_behalf_default || '', channel: 'WhatsApp', note: '', name: '', confirm: false };
   const fi = h('input', { type: 'file', accept: 'image/*,.pdf', style: 'width:auto' });
-  return h('details', { class: 'card', style: 'border-left:4px solid var(--warn)' }, h('summary', {}, '✔ ' + who + ' approved outside the tool? Record it on their behalf'),
+  return h('details', { class: 'card', style: 'border-left:4px solid var(--wait)' }, h('summary', {}, '✔ ' + who + ' approved outside the tool? Record it on their behalf'),
     h('div', { class: 'small muted', style: 'margin:8px 0' }, 'Use this when the approval came by WhatsApp, email, phone or a signed form. Attach a screenshot as proof. The approver is emailed that HR approved on their behalf, and the request moves to the next step.'),
     h('div', { class: 'grid' }, field({ k: 'email', l: who + ' email (gets the notification)', t: 'email', req: 1 }, m),
       field({ k: 'channel', l: 'How did they approve?', t: 'opts', o: ['WhatsApp', 'Email', 'Phone call', 'In person', 'Signed form'], req: 1 }, m),
@@ -823,18 +843,18 @@ function onBehalfPanel(r) {
 }
 function decisionPanel(title, note, onDecide) {
   const cm = h('textarea', { placeholder: 'Comments (needed only to send back or reject)' });
-  return h('div', { class: 'card', style: 'border-left:4px solid var(--blue)' }, h('h2', {}, title), note ? h('div', { class: 'alert info' }, note) : null, cm,
-    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'ok', onclick: e => onDecide('APPROVE', cm.value, e) }, 'Approve'), h('button', { onclick: e => onDecide('RETURN', cm.value, e) }, 'Send back for changes'), h('button', { class: 'bad', onclick: e => { if (confirm('Reject this requisition?')) onDecide('REJECT', cm.value, e); } }, 'Reject')));
+  return h('div', { class: 'card', style: 'border-left:4px solid var(--navy)' }, h('h2', {}, title), note ? h('div', { class: 'alert info' }, note) : null, cm,
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'ok', onclick: e => onDecide('APPROVE', cm.value, e) }, 'Approve'), h('button', { onclick: e => onDecide('RETURN', cm.value, e) }, 'Send back for changes'), h('button', { class: 'bad', onclick: async e => { if (await sure('Reject this requisition?')) onDecide('REJECT', cm.value, e); } }, 'Reject')));
 }
 function financePanel(r) {
   const m = { fin_ctc_min: r.ctc_min, fin_ctc_max: r.ctc_max, comments: '' };
   const go2 = (dec, e) => act(e.target, () => call('appr.fin', { id: r.req_id, decision: dec, data: Object.assign({ fin_budget_annual: r.total_annual_cost, fin_budget_monthly: Math.round(num(r.total_annual_cost) / 12) }, m) }), 'Finance decision recorded').then(() => { quiet(refreshMe()); go('detail', { id: r.req_id }); });
-  return h('div', { class: 'card', style: 'border-left:4px solid var(--blue)' }, h('h2', {}, 'Budget approval'),
+  return h('div', { class: 'card', style: 'border-left:4px solid var(--navy)' }, h('h2', {}, 'Budget approval'),
     h('div', { class: 'kv', style: 'margin-bottom:10px' }, 'Asked for', r.positions + ' × ' + r.designation + ' · ' + inr(r.sal_min) + ' – ' + inr(r.sal_max) + ' a month', 'Yearly CTC per person', inr(r.ctc_min) + ' – ' + inr(r.ctc_max), 'Total yearly cost', inr(r.total_annual_cost)),
     h('details', {}, h('summary', {}, 'Approve a different CTC range (optional)'), h('div', { class: 'grid', style: 'margin-top:8px' }, field({ k: 'fin_ctc_min', l: 'Approved CTC from (₹/year)', t: 'number' }, m), field({ k: 'fin_ctc_max', l: 'to (₹/year)', t: 'number' }, m))),
     field({ k: 'comments', l: 'Comments (needed to send back or reject)', t: 'textarea', full: 1 }, m),
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'ok', onclick: e => go2('APPROVE', e) }, 'Approve budget'),
-      h('button', { onclick: e => go2('RETURN', e) }, 'Send back for changes'), h('button', { class: 'bad', onclick: e => { if (confirm('Reject this request?')) go2('REJECT', e); } }, 'Reject')));
+      h('button', { onclick: e => go2('RETURN', e) }, 'Send back for changes'), h('button', { class: 'bad', onclick: async e => { if (await sure('Reject this request?')) go2('REJECT', e); } }, 'Reject')));
 }
 function hrPanel(r) {
   const checks = Object.assign({}, r.hr_checks || {}), p = { recruiter_email: r.recruiter_email, hr_target_date: r.hr_target_date, sourcing_plan: r.sourcing_plan, hr_remarks: r.hr_remarks, candidate_name: r.candidate_name,
@@ -849,9 +869,9 @@ function hrPanel(r) {
   const fi = h('input', { type: 'file', accept: '.pdf,.jpg,.jpeg,.png', style: 'width:auto' });
   const waiting = r.gates.filter(g => !g.met && ['dept', 'fin', 'und'].indexOf(g.key) >= 0).map(g => g.label);
   return h('div', { class: 'card', style: 'border-left:4px solid var(--navy)' }, h('h2', {}, 'HR review & tracking'),
-    pre ? h('div', { class: 'lockmsg' }, '🔒 Recruitment actions are locked until all approvals are received. Waiting for: ' + (waiting.join(', ') || 'requester resubmission') + '. If they approved by WhatsApp / email / phone, use "Record it on their behalf" above. You can also return the requisition, put it on hold or cancel it.') : null,
-    !pre && !gatesOk && !closed ? h('div', { class: 'lockmsg' }, '🔒 Sourcing unlocks when every requirement below is met: ' + r.gates.filter(g => !g.met).map(g => g.label).join('; ') + '.') : null,
-    h('div', { class: pre || closed ? 'locked' : '' }, h('h3', {}, 'Verification'), h('div', { class: 'opts' }, [['complete', 'Form complete'], ['dept_verified', 'Dept Head approval verified']].concat(r.track === 'COMPANY' ? [['finance_verified', 'Finance approval verified']] : [['ba_verified', 'BA undertaking / claim controls verified']])
+    pre ? h('div', { class: 'lockmsg' }, 'Recruitment opens once every approval is in. Waiting for: ' + (waiting.join(', ') || 'requester resubmission') + '. If they approved by WhatsApp / email / phone, use "Record it on their behalf" above. You can also return the requisition, put it on hold or cancel it.') : null,
+    !pre && !gatesOk && !closed ? h('div', { class: 'lockmsg' }, 'Sourcing opens when these are done: ' + r.gates.filter(g => !g.met).map(g => g.label).join('; ') + '.') : null,
+    pre || closed ? null : h('div', {}, h('h3', {}, 'Verification'), h('div', { class: 'opts' }, [['complete', 'Form complete'], ['dept_verified', 'Dept Head approval verified']].concat(r.track === 'COMPANY' ? [['finance_verified', 'Finance approval verified']] : [['ba_verified', 'BA undertaking / claim controls verified']])
       .map(c => h('span', { class: 'opt' + (checks[c[0]] ? ' on' : ''), onclick: e => { checks[c[0]] = !checks[c[0]]; e.target.classList.toggle('on'); } }, c[1]))),
     h('h3', {}, 'Recruitment'), h('div', { class: 'grid' }, field({ k: 'recruiter_email', l: 'Assigned recruiter', t: 'select', o: (S.L.HR_USERS || []).map(u => u.value) }, p), field({ k: 'hr_target_date', l: 'Internal target date', t: 'date' }, p),
       field({ k: 'sourcing_plan', l: 'Sourcing plan / channel', o: ['Job portals', 'Employee referrals', 'Agency', 'Social media', 'Walk-in drive', 'Internal movement', 'Campus'] }, p),
@@ -961,7 +981,7 @@ async function jdShow(id) {
   b.push({ label: 'JD (one-page PDF)', fn: e => act(e.target, async () => { const f = await call('jd.poster', { jd_id: id }); download(f.name, f.mime, f.base64); }) });
   if (staff()) b.push({ label: 'Clone', fn: (e, c) => act(e.target, () => call('jd.clone', { id: id }), 'Cloned').then(() => { c(); go('jd'); }) },
     { label: j.status === 'APPROVED' ? 'Mark draft' : 'Approve', fn: (e, c) => act(e.target, () => call('jd.status', { id: id, status: j.status === 'APPROVED' ? 'DRAFT' : 'APPROVED' }), 'Updated').then(() => { c(); go('jd'); }) },
-    { label: 'Archive', cls: 'bad', fn: (e, c) => { if (confirm('Archive this JD?')) act(e.target, () => call('jd.status', { id: id, status: 'ARCHIVED' }), 'Archived').then(() => { c(); go('jd'); }); } },
+    { label: 'Archive', cls: 'bad', fn: async (e, c) => { if (await sure('Archive this JD?')) act(e.target, () => call('jd.status', { id: id, status: 'ARCHIVED' }), 'Archived').then(() => { c(); go('jd'); }); } },
     { label: 'Edit (new version)', cls: 'primary', fn: (e, c) => { c(); jdEdit(j); } });
   modal(j.title + ' (v' + j.version + ')', body, b);
 }
@@ -1167,16 +1187,16 @@ ADMIN.storage = async () => {
       h('div', { class: 'row', style: 'margin-top:8px' },
         h('button', { onclick: e => act(e.target, () => call('storage.check', { folderId: m.folderId })).then(show) }, '3. Check permissions'),
         h('button', { onclick: e => act(e.target, () => call('storage.dryRun', { folderId: m.folderId })).then(r => { show(r); }) }, '4–5. Dry-run (count)'),
-        h('button', { class: 'primary', disabled: !(job && (job.phase === 'DRY_RUN' || job.phase === 'COPY')), onclick: e => { if (!confirm('Start migration? A backup is taken, the app goes into maintenance mode and files are copied. Nothing is deleted.')) return; act(e.target, async () => { if (job.phase === 'DRY_RUN') { const r = await call('storage.start'); if (r.done) return; } await run(); }); } }, job && job.phase === 'COPY' ? 'Resume copy' : '6–7. Back up & copy'),
+        h('button', { class: 'primary', disabled: !(job && (job.phase === 'DRY_RUN' || job.phase === 'COPY')), onclick: async e => { if (!await sure('Start migration? A backup is taken, the app goes into maintenance mode and files are copied. Nothing is deleted.')) return; act(e.target, async () => { if (job.phase === 'DRY_RUN') { const r = await call('storage.start'); if (r.done) return; } await run(); }); } }, job && job.phase === 'COPY' ? 'Resume copy' : '6–7. Back up & copy'),
         h('button', { disabled: !(job && ['COPIED', 'VERIFIED'].indexOf(job.phase) >= 0), onclick: e => act(e.target, () => call('storage.verify')).then(r => show((r.ok ? 'PASSED' : 'FAILED') + '\n' + r.checks.map(c => (c.ok ? '✓ ' : '✗ ') + c.name + ': expected ' + c.expected + ', got ' + c.actual).join('\n'))) }, '8. Verify'),
         h('button', { class: 'ok', disabled: !(job && job.phase === 'VERIFIED'), onclick: async e => { const c = await ask('Switch active storage', 'Type SWITCH to confirm', { input: 1, note: 'The new location becomes active. The old location is kept, renamed LEGACY and protected. You can roll back.' }); if (c) act(e.target, () => call('storage.switch', { confirm: c }), 'Switched').then(() => go('admin', { tab: 'storage' })); } }, '9–10. Switch'),
-        job ? h('button', { class: 'ghost', onclick: e => { if (confirm('Cancel this migration job? Copied files are left in place.')) act(e.target, () => call('storage.cancel'), 'Cancelled').then(() => go('admin', { tab: 'storage' })); } }, 'Cancel job') : null,
+        job ? h('button', { class: 'ghost', onclick: async e => { if (await sure('Cancel this migration job? Copied files are left in place.')) act(e.target, () => call('storage.cancel'), 'Cancelled').then(() => go('admin', { tab: 'storage' })); } }, 'Cancel job') : null,
         s.history.length ? h('button', { class: 'bad', onclick: async e => { const c = await ask('Roll back', 'Type ROLLBACK to confirm', { input: 1, note: 'Returns to ' + s.history[s.history.length - 1].ssId + '. Records created since the switch stay only in the current location.' }); if (c) act(e.target, () => call('storage.rollback', { confirm: c }), 'Rolled back').then(() => go('admin', { tab: 'storage' })); } }, 'Rollback') : null), out),
     h('div', { class: 'card' }, h('h2', {}, 'Other options'), h('div', { class: 'grid' }, field({ k: 'email', l: 'Staff account email' }, m)), h('div', { class: 'row', style: 'margin-top:8px' },
       h('button', { onclick: e => act(e.target, () => call('storage.grant', { email: m.email }), 'Editor access granted') }, 'Grant editor access'),
-      h('button', { onclick: e => { if (confirm('Transfer ownership of all system files to ' + m.email + '? Works only inside the same Google Workspace domain.')) act(e.target, () => call('storage.transfer', { email: m.email })).then(show); } }, 'Transfer ownership (same Workspace)')),
+      h('button', { onclick: async e => { if (await sure('Transfer ownership of all system files to ' + m.email + '? Works only inside the same Google Workspace domain.')) act(e.target, () => call('storage.transfer', { email: m.email })).then(show); } }, 'Transfer ownership (same Workspace)')),
       h('h3', {}, 'A. Change active folder (attach existing system copy)'), h('div', { class: 'grid' }, field({ k: 'rootId', l: 'Root folder ID' }, m), field({ k: 'ssId', l: 'Master spreadsheet ID' }, m)),
-      h('button', { class: 'sm', style: 'margin-top:8px', onclick: e => { if (confirm('Point the app to this folder and spreadsheet?')) act(e.target, () => call('storage.attach', { rootId: m.rootId, ssId: m.ssId }), 'Active storage changed').then(() => go('admin', { tab: 'storage' })); } }, 'Attach')),
+      h('button', { class: 'sm', style: 'margin-top:8px', onclick: async e => { if (await sure('Point the app to this folder and spreadsheet?')) act(e.target, () => call('storage.attach', { rootId: m.rootId, ssId: m.ssId }), 'Active storage changed').then(() => go('admin', { tab: 'storage' })); } }, 'Attach')),
     h('div', { class: 'card' }, h('h2', {}, 'Moving the system to the HR account – checklist'), h('div', { class: 'alert' }, 'Changing the Drive folder does NOT move the Apps Script project, its triggers or the Gmail sender. Copies made by this deployment are owned by ' + s.runningAs + '. For HR to own everything, run the migration from an HR-owned copy of the project:'),
       h('ol', {}, checklist.map(c => h('li', { style: 'margin-bottom:6px' }, c)))),
     h('div', { class: 'card' }, h('h2', {}, 'Recent backups'), table([{ l: 'Name', f: b => h('a', { href: b.url, target: '_blank' }, b.name) }, { l: 'Created', f: b => fmtDT(b.at) }], s.backups)));
