@@ -298,4 +298,6 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 - D2 – Which HR-tool parts to delete once new packs come from CRUX Policy (list in the report; nothing deleted yet).
 - D3 – Test pack S-0007 can be deleted in CRUX Policy (no API to delete it).
 
-**Status.** Unit 176 / 215 / 157 (v3 + 6 new: Y18–Y23, Y3/Y5/Y7 rewritten to the live shapes), UI 58 / 42 / 33 + new CRUX UI suite 7/7 (tests/ui_test_crux.py), sweep 0 errors. Needs list updated (15 items). JOINING_KIT_SOURCE stays HR_TOOL until D1.
+| F8 | Role suggestions picked on shared generic words ("Branch Head" → Accounts Head). | Distinctive words weigh more, plurals and -y/-ies match: Branch Head → Branch Manager, Admin Executive → Admin & HR Executive. |
+
+**Status.** Version 50 live (01:22 IST, commit e3c2916). Live check (cruxCheckLive, read-only): HR-042 read (90/15/30 · 90/15/90 · 90/30/90 days); PC-016, PC-025, PC-012 shown with all 10 documents, 3 letters and the training by name, levels guessed right; role book (539 pages) and Operations department book (506 pages) open. Unit 176 / 215 / 157, UI 58 / 42 / 33 + CRUX UI 7/7 (tests/ui_test_crux.py), sweep 0 errors, live-copy crawl of 13 users 0 errors. CRUX Policy needs list updated (15 items). JOINING_KIT_SOURCE stays HR_TOOL until D1.
