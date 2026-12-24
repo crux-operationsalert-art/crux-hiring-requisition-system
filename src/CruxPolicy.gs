@@ -414,3 +414,63 @@ function cruxDaily_() {
   });
   return out.join('; ');
 }
+
+/* ---------------- Editor-only checks of the live link (owner runs them in the Apps Script editor; nothing secret is logged) ---------------- */
+/** Shape of a JSON value for the log: keys and array lengths, short strings – never whole documents. */
+function cruxShape_(v, depth) {
+  depth = depth || 0;
+  if (Array.isArray(v)) return '[' + v.length + (v.length && depth < 2 ? ' × ' + cruxShape_(v[0], depth + 1) : '') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).slice(0, 30).map(k => k + (depth < 2 ? ':' + cruxShape_(v[k], depth + 1) : '')).join(', ') + '}';
+  if (typeof v === 'string') return JSON.stringify(v.length > 60 ? v.slice(0, 57) + '…' : v);
+  return String(v);
+}
+/** Read-only: what the live CRUX Policy API answers – ping, roles, one role in full, departments, books, sync, and any self-description. */
+function cruxProbe() {
+  assertOwner_();
+  const out = [], log = (k, v) => out.push(k + ': ' + v);
+  log('address set', !!cruxUrl_()); log('key set', !!cruxKey_());
+  if (!cruxReady_()) { console.log(out.join('\n')); return out.join('\n'); }
+  const get = p => { try { return { ok: true, d: cruxCall_('get', p) }; } catch (e) { return { ok: false, e: String(e.message || e).slice(0, 200) }; } };
+  ['/ping', '/sync'].forEach(p => { const r = get(p); log('GET ' + p, r.ok ? cruxShape_(r.d) : 'ERROR ' + r.e); });
+  const roles = get('/roles');
+  if (roles.ok) {
+    const list = roles.d.roles || [];
+    log('GET /roles', list.length + ' roles; first: ' + cruxShape_(list[0]));
+    log('role titles', list.slice(0, 60).map(r => r.id + ' ' + r.title).join(' | '));
+    const pick = list.find(r => /branch manager/i.test(r.title)) || list[0];
+    if (pick) { const r1 = get('/roles/' + encodeURIComponent(pick.id)); log('GET /roles/' + pick.id, r1.ok ? cruxShape_(r1.d) : 'ERROR ' + r1.e);
+      if (r1.ok) { const j = r1.d.joining || {}; log('joining', JSON.stringify(j).slice(0, 1500)); log('docs', JSON.stringify(r1.d.docs || {}).slice(0, 1500)); } }
+  } else log('GET /roles', 'ERROR ' + roles.e);
+  const deps = get('/departments'); log('GET /departments', deps.ok ? cruxShape_(deps.d) : 'ERROR ' + deps.e);
+  const books = get('/books'); log('GET /books', books.ok ? cruxShape_(books.d) : 'ERROR ' + books.e);
+  if (books.ok) log('books', JSON.stringify(books.d).slice(0, 1500));
+  ['', '/', '/help', '/docs', '/openapi.json', '/endpoints', '/schema', '/onboarding', '/documents', '/signing', '/sign', '/letters', '/templates', '/forms', '/employees', '/webhooks'].forEach(p => {
+    const r = get(p); log('GET ' + (p || '(base)'), r.ok ? cruxShape_(r.d).slice(0, 900) : 'ERROR ' + r.e);
+  });
+  console.log(out.join('\n'));
+  return out.join('\n');
+}
+/**
+ * Owner-only, editor: proves the HR tool → CRUX Policy direction with ONE clearly marked TEST pack whose contact is the HR
+ * mailbox, then reads its status back. The HR tool e-mails nothing; the test pack can be deleted in CRUX Policy afterwards.
+ * Distinct test amounts (12,345 basic …) show on the signing page whether CRUX Policy prints them as monthly or yearly.
+ */
+function cruxSendTest() {
+  assertOwner_();
+  if (!cruxReady_()) throw new Error('Connect CRUX Policy first (Admin › Settings › CRUX Policy link).');
+  const roles = cruxRoles_().length ? cruxRoles_() : ((cruxCall_('get', '/roles') || {}).roles || []).map(r => ({ role_id: r.id, title: r.title }));
+  const r = roles.find(x => /branch manager/i.test(x.title)) || roles[0];
+  if (!r) throw new Error('CRUX Policy has no roles.');
+  const t = Object.assign({}, GOV_STANDARD_TERMS_), hrs = cruxHours_(t), clip = (s, re) => String(s || '').replace(re, '').trim();
+  const fields = { emp_code: 'TEST-0001', emp_addr: 'TEST address – HR tool link check, Thane 400601', location: 'Thane, Maharashtra', join_date: longDate_(today_()), letter_date: longDate_(today_()),
+    ref: 'CRUX/HR/APPT/TEST/LINK-CHECK', probation: clip(t.probation, /\s*from the date of joining\s*$/i), probation_notice: clip(t.notice_probation, /\s*or salary in lieu\s*$/i),
+    notice: clip(t.notice_confirmed, /\s*or salary in lieu\s*$/i), work_days: hrs.work_days, office_start: hrs.office_start, office_end: hrs.office_end, lunch: hrs.lunch,
+    basic: 12345, hra: 2345, other: 3456, gross: 18146, employer_pf: 1481, ctc: 235524, co_rep: 'TEST signatory', co_rep_role: 'TEST designation' };
+  const res = cruxCall_('post', '/onboarding', { designation: r.role_id, name: 'TEST – HR tool link check (ignore)', contact: hrAddr_(), fields: fields });
+  const st = res.id ? cruxCall_('get', '/onboarding/' + encodeURIComponent(res.id)) : null;
+  const out = ['sent → CRUX Policy: role ' + r.role_id + ' ' + r.title + ', contact ' + hrAddr_(), 'answer: ' + cruxShape_(res), 'items: ' + JSON.stringify(res.items || []).slice(0, 1500), 'sign_url: ' + (res.sign_url || ''), 'status back: ' + cruxShape_(st)];
+  audit_(null, 'CRUX_LINK_TEST_PACK', 'System', 'CRUX_POLICY', '', 'onboarding', '', String(res.id || ''), 'TEST pack for ' + hrAddr_() + ' (link check from the editor)');
+  finish_();
+  console.log(out.join('\n'));
+  return out.join('\n');
+}
