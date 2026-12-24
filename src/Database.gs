@@ -6,7 +6,7 @@ const DB_ = { ss: null, ssId: '', cache: {}, head: {}, pending: {}, dirty: {}, p
 /* Speed: sheet reads are shared between requests through CacheService, keyed by a per-tab version that every
  * write bumps (Script Properties, so it never silently expires). Log tabs are written in one batch per request.
  * Large append-only logs are never cached. */
-const NOCACHE_ = { Activity_Log: 1, Email_Log: 1, Migration_Log: 1 };
+const NOCACHE_ = { Email_Log: 1, Migration_Log: 1 };   // Activity_Log is cached too (read on every request and hire page; above 1.5 MB it falls back to the sheet)
 const BUFFER_ = { Activity_Log: 1, Conversation: 1, Email_Log: 1 };
 
 function props_() { return PropertiesService.getScriptProperties(); }

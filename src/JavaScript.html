@@ -15,12 +15,14 @@ function h(tag, a, ...kids) {
   list.forEach(c => { if (c === null || c === undefined || c === false) return; el.appendChild(c instanceof Node ? c : document.createTextNode(String(c))); });
   return el;
 }
-const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats)|gov\.(dashboard|employees|employee|preflight|policies|download)|charter\.(list|get|pdf)|sal\.(preview|list)|stat\.list|charge\.(view|mis|xlsx)|inv\.(list|pdf))$/;
+const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats)|gov\.(dashboard|employees|employee|preflight|policies|download)|charter\.(list|get|pdf)|sal\.(preview|list)|stat\.list|charge\.(view|mis|xlsx)|inv\.(list|pdf)|staff\.(list|get|file)|cand\.(list|resume|mine)|sign\.list|hiring\.list|journey\.get|design\.get|banner\.(recipients|preview)|gov\.mailPreview)$/;
 const RC = {}; // last result of each screen's read, shown instantly while a fresh copy loads
 function call(method, args) {
   if (!READ_RE.test(method)) Object.keys(RC).forEach(k => delete RC[k]); // any change → screens reload fresh
+  const t0 = Date.now();
   return new Promise((res, rej) => {
-    google.script.run.withSuccessHandler(s => { const r = JSON.parse(s); if (r.ok) res(r.data); else { if (r.auth && method !== 'auth.signIn') signOutLocal(); rej(new Error(r.error)); } })
+    google.script.run.withSuccessHandler(s => { try { console.info('[api] ' + method + ' ' + (Date.now() - t0) + ' ms'); } catch (e) { }
+      const r = JSON.parse(s); if (r.ok) res(r.data); else { if (r.auth && method !== 'auth.signIn') signOutLocal(); rej(new Error(r.error)); } })
       .withFailureHandler(e => rej(new Error((e && e.message) || 'Network error – please retry.'))).api(S.token, method, args || {});
   });
 }
@@ -57,16 +59,36 @@ const quiet = p => p.catch(() => null);
 const RCT = {};
 /** Put data the server already sent (e.g. inside a page's single call) into the screen cache, so the sections render without calling again. */
 function seedRC(method, args, data) { if (data === undefined || data === null) return; const k = method + JSON.stringify(args || {}); RC[k] = data; RCT[k] = Date.now(); }
+/** Someone is typing or a dialog is open: a background refresh must not redraw the page under them. */
+function userBusy() {
+  const a = document.activeElement, m = $('#main');
+  return !!($('.modal-bg') || $('.cmdk-bg') || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && m && m.contains(a)) ||
+    (m && Array.from(m.querySelectorAll('textarea')).some(t => t.value.trim())));
+}
+const INFLIGHT = {};
 function readCall(method, args) {
   const key = method + JSON.stringify(args || {}), view = S.view, params = S.params;
   if (RCT[key] && Date.now() - RCT[key] < 8000 && RC[key] !== undefined) { delete RCT[key]; return Promise.resolve(RC[key]); }
-  const fresh = call(method, args).then(d => { const changed = JSON.stringify(d) !== JSON.stringify(RC[key]); RC[key] = d; return { d: d, changed: changed }; });
+  const fresh = (INFLIGHT[key] || call(method, args)).then(d => { const changed = JSON.stringify(d) !== JSON.stringify(RC[key]); RC[key] = d; return { d: d, changed: changed }; });
   if (RC[key] !== undefined) {
-    fresh.then(x => { if (x.changed && S.view === view && S.params === params && !S.w) go(view, params, true); }).catch(() => null);
+    // redraw once with the fresh copy; that redraw uses it as is (no second background call – some answers carry the time of day and would never settle)
+    fresh.then(x => { if (x.changed && S.view === view && S.params === params && !S.w && !userBusy()) { RCT[key] = Date.now(); go(view, params, true); } }).catch(() => null);
     return Promise.resolve(RC[key]);
   }
   return fresh.then(x => x.d);
 }
+/** Load a screen's data before it is opened (after Home appears, or while the pointer rests on a row), so the click opens it at once. */
+function prefetch(method, args) {
+  const key = method + JSON.stringify(args || {});
+  if (RC[key] !== undefined || INFLIGHT[key]) return;
+  INFLIGHT[key] = call(method, args);
+  INFLIGHT[key].then(d => { RC[key] = d; RCT[key] = Date.now(); }).catch(() => null).then(() => { delete INFLIGHT[key]; });
+}
+let hoverT = null;
+function prefetchOnHover(method, args) { clearTimeout(hoverT); hoverT = setTimeout(() => prefetch(method, args), 160); }
+function hoverOff() { clearTimeout(hoverT); }
+/** The arguments of a hire page's single call (the same object shape everywhere, so a prefetch is found again). */
+const jrArgs = p => ({ req: p.req, onb: p.onb, with_data: true });
 function modal(title, body, buttons) {
   const bg = h('div', { class: 'modal-bg' }), close = () => bg.remove();
   bg.appendChild(h('div', { class: 'modal' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), h('button', { class: 'ghost sm', onclick: close }, '✕')), body,
@@ -173,10 +195,11 @@ function badge(status, label) {
   const c = /FILLED|APPROVED|ACCEPTED|SENT|PASS/.test(status) ? 'ok' : /PENDING|RETURNED|ON_HOLD|HELD|DECLINED/.test(status) ? 'warn' : /REJECTED|CANCELLED|FAILED|UNFILLED/.test(status) ? 'bad' : /DRAFT|SKIPPED|SUPERSEDED/.test(status) ? 'grey' : '';
   return h('span', { class: 'badge ' + c }, label || (S.meta.statuses && S.meta.statuses[status]) || status);
 }
-function table(cols, rows, onClick, empty) {
+function table(cols, rows, onClick, empty, onHover) {
   if (!rows || !rows.length) return h('div', { class: 'empty' }, h('div', { class: 'ic' }, icon('list')), h('div', {}, empty || 'Nothing here yet.'));
   return h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c.l)))),
-    h('tbody', {}, rows.map(r => h('tr', { class: onClick ? 'click' : '', onclick: onClick ? () => onClick(r) : null }, cols.map(c => h('td', {}, c.f ? c.f(r) : (r[c.k] === undefined ? '' : r[c.k]))))))));
+    h('tbody', {}, rows.map(r => h('tr', { class: onClick ? 'click' : '', onclick: onClick ? () => onClick(r) : null, onmouseenter: onHover ? () => onHover(r) : null, onmouseleave: onHover ? hoverOff : null },
+      cols.map(c => h('td', {}, c.f ? c.f(r) : (r[c.k] === undefined ? '' : r[c.k]))))))));
 }
 const reqCols = [{ l: 'Requisition', f: r => [h('b', {}, r.designation || '(untitled)'), h('div', { class: 'small muted' }, r.req_id + ' · ' + (r.positions || '') + ' × ' + (r.department || '') + (r.track && r.track !== 'COMPANY' ? ' · ' + trackShort(r.track) : ''))] },
   { l: 'Location', k: 'location' }, { l: 'Requester', f: r => [niceName(r.requester_name), h('div', { class: 'small muted' }, r.requester_email)] },
@@ -527,8 +550,8 @@ function howItWorks() {
   return h('div', { class: 'card' }, h('h2', {}, 'How it works'), h('div', { class: 'how' }, steps.map((x, i) => h('div', {}, h('div', { class: 'ic' }, icon(x[0])), h('b', {}, (i + 1) + '. ' + x[1]), h('span', {}, x[2])))));
 }
 /** One compact row of a list of requisitions: what, where, status and who has it. */
-function reqRow(r, onClick) {
-  return h('div', { class: 'rc', onclick: onClick }, h('div', { class: 'grow' }, h('b', {}, r.designation || '(untitled)'), h('div', { class: 'small muted' }, [r.req_id, r.location, r.pending_with_name ? 'with ' + r.pending_with_name.replace(/^[^:]+:\s*/, '') : ''].filter(Boolean).join(' · '))),
+function reqRow(r, onClick, onHover) {
+  return h('div', { class: 'rc', onclick: onClick, onmouseenter: onHover || null, onmouseleave: onHover ? hoverOff : null }, h('div', { class: 'grow' }, h('b', {}, r.designation || '(untitled)'), h('div', { class: 'small muted' }, [r.req_id, r.location, r.pending_with_name ? 'with ' + r.pending_with_name.replace(/^[^:]+:\s*/, '') : ''].filter(Boolean).join(' · '))),
     h('div', { style: 'text-align:right' }, badge(r.status, r.status_label), r.tat_state === 'OVERDUE' ? h('div', { style: 'margin-top:4px' }, tatBadge(r)) : null));
 }
 VIEWS.dashboard = async p => {
@@ -541,6 +564,7 @@ VIEWS.dashboard = async p => {
   const open = c => !c.status ? null : c.status === 'RECV' ? go('recv') : staff() ? go('hiring', { filters: c.status.indexOf('TAT:') === 0 ? { tat: c.status.slice(4) } : { bucket: BUCKET[c.status] || '' } })
     : c.status.indexOf('TAT:') === 0 ? go('mine', { tat: c.status.slice(4) }) : scoped ? go('hr', { filters: Object.assign({}, f, { status: c.status }) }) : go('mine', { status: c.status });
   S.todoN = items.length; paintNav();
+  setTimeout(() => { if (S.view !== 'dashboard') return; if (staff()) { prefetch('hiring.list'); prefetch('staff.list'); } else prefetch('req.listMine'); }, 1200);
   const cards = d.cards.filter(c => (scoped ? c.label !== 'Drafts' : true) && Number(c.value) && !/^Total|New \(last/.test(c.label));
   const total = (d.cards.find(c => /Total/i.test(c.label)) || {}).value, fresh7 = (d.cards.find(c => /New \(last/.test(c.label)) || {}).value;
   const gl = (label, value, fn, cls) => h('div', { class: 'gl ' + (cls || ''), onclick: fn }, h('span', { class: 'dotc' }), h('span', { class: 't' }, label), h('span', { class: 'v' + (Number(value) ? '' : ' muted') }, /₹/.test(label) ? inr(value) : value));
@@ -552,7 +576,8 @@ VIEWS.dashboard = async p => {
     scoped ? h('details', { class: 'more', open: Object.keys(f).length ? 'open' : null }, h('summary', {}, Object.keys(f).length ? 'Filtered – change' : 'Filter these numbers'), filterBar(f, nf => go('dashboard', { filters: nf }))) : null);
   const recent = d.recent.length ? h('div', { class: 'card recent' }, h('div', { class: 'row', style: 'margin-bottom:6px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Recently updated'),
       h('button', { class: 'sm ghost', onclick: () => go(scoped ? 'hiring' : 'mine') }, scoped ? 'All hires' : 'All my requisitions', icon('chev'))),
-    d.recent.map(r => reqRow(r, () => go(r.status === 'DRAFT' ? 'wizard' : scoped && r.status !== 'DRAFT' ? 'journey' : 'detail', r.status === 'DRAFT' ? { id: r.req_id } : scoped ? { req: r.req_id } : { id: r.req_id })))) : null;
+    d.recent.map(r => reqRow(r, () => go(r.status === 'DRAFT' ? 'wizard' : scoped && r.status !== 'DRAFT' ? 'journey' : 'detail', r.status === 'DRAFT' ? { id: r.req_id } : scoped ? { req: r.req_id } : { id: r.req_id }),
+      r.status === 'DRAFT' ? null : () => staff() ? prefetchOnHover('journey.get', jrArgs({ req: r.req_id })) : prefetchOnHover('req.get', { id: r.req_id })))) : null;
   return h('div', {}, h('div', { class: 'hero' }, h('div', {}, h('h1', {}, greet + ', ' + niceName(S.me.name).split(' ')[0]),
       h('p', {}, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' + roleText())),
     h('div', { class: 'acts' }, h('button', { class: 'primary mob', onclick: () => go('new') }, icon('plus'), 'New requisition'))),
@@ -805,7 +830,7 @@ async function candShareCard(r) {
       h('div', { class: 'small muted' }, 'Approved – you can share a reference for HR to interview, or the person you have already selected (HR then only verifies documents and starts onboarding). ' + d.open + ' position(s) still open.')),
       d.open > 0 ? h('button', { class: 'primary sm', onclick: () => candShareDlg(r, draw) }, '+ Share a candidate') : null));
     if (d.shared.length) box.appendChild(table([{ l: 'Shared by you', f: x => h('b', {}, x.name) }, { l: 'Type', f: x => /^Final/.test(x.source) ? 'Already selected by you' : 'Reference' }, { l: 'Status with HR', f: x => h('span', { class: 'badge ' + ({ SELECTED: 'ok', JOINED: 'ok', REJECTED: 'grey', WITHDRAWN: 'grey' }[x.stage] || 'warn') }, x.stage_label) }, { l: 'Shared', f: x => fmtD(x.at) }], d.shared)); };
-  draw(await call('cand.mine', { req_id: r.req_id }));
+  draw(r.cand_mine || await call('cand.mine', { req_id: r.req_id }));
   return box;
 }
 function candShareDlg(r, draw) {

@@ -249,7 +249,7 @@ function api(token, method, args) {
     else {
       const ctx = requireSession_(token);
       DB_.actor = ctx;
-      try { if (props_().getProperty('DATA_FIXES_DONE') !== DATA_FIXES_.map(f => f.id).join(',')) runDataFixes_({ email: 'system', sub: '', user: { name: 'System' }, trigger: ctx }); } catch (e) { console.error('data fix: ' + e); }
+      try { if ((allProps_()['DATA_FIXES_DONE'] || '') !== DATA_FIXES_.map(f => f.id).join(',')) runDataFixes_({ email: 'system', sub: '', user: { name: 'System' }, trigger: ctx }); } catch (e) { console.error('data fix: ' + e); }
       if (def.w && settingBool_('MAINTENANCE') && !has_(ctx, 'ADMIN')) throw new Error('The system is in maintenance mode (storage migration). Please try again later.');
       data = def.fn(ctx, args || {});
     }

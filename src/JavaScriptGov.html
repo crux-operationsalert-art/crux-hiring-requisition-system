@@ -563,7 +563,8 @@ VIEWS.hiring = async p => {
         : h('span', { class: 'small muted' }, r.positions + ' to fill') },
       { l: 'Next step', f: r => h('div', {}, h('span', { class: 'badge ' + tone(r) }, r.status === 'RETURNED' ? 'Sent back to the requester' : (d.buckets.find(b => b.key === r.bucket) || {}).label), h('div', { class: 'small muted', style: 'margin-top:4px' }, r.next)) }],
       rows, r => go('journey', r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }),
-      f.q ? 'No hire matches "' + f.q + '". Check the spelling or clear the search.' : 'No hires in this list – pick another filter above.'));
+      f.q ? 'No hire matches "' + f.q + '". Check the spelling or clear the search.' : 'No hires in this list – pick another filter above.',
+      r => prefetchOnHover('journey.get', jrArgs(r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }))));
   };
   let t = null;
   const q = h('input', { type: 'search', placeholder: 'Search a name, role, branch or HR-2026-…', value: f.q, oninput: e => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value.trim(); draw(); }, 120); } });
@@ -587,7 +588,7 @@ async function candSection(reqId, req) {
     if (!n) return;
     d.candidates.forEach(c => box.appendChild(candRow(c, d, draw)));
   };
-  draw(await call('cand.list', { req_id: reqId }));
+  draw(await readCall('cand.list', { req_id: reqId }));
   return box;
 }
 function candRow(c, d, draw) {
@@ -667,14 +668,16 @@ function candFeedbackDlg(c, rd, d, draw) {
 const JR_NEXT = { REQUEST: 'Open the request', APPROVALS: 'See the approvals', RECRUITMENT: 'Candidates and interviews', START: 'Start onboarding', DETAILS: 'Fill in joining details',
   ROLE: 'Set role and KPIs', KIT: 'Check and generate the kit', SENT: 'E-mail the joining kit', ONBOARDING: 'Open the checklist' };
 VIEWS.journey = async p => {
-  const jr = await call('journey.get', { req: p.req, onb: p.onb, with_data: true });
-  if (jr.data) { if (jr.req) seedRC('req.get', { id: jr.req.req_id }, jr.data.req); if (jr.onb) { seedRC('gov.employee', { id: jr.onb.onb_id }, jr.data.gov); seedRC('onb.get', { id: jr.onb.onb_id }, jr.data.onb); } }
+  // one call for the whole page; shown at once if it was loaded before (or prefetched), refreshed quietly in the background
+  const jr = await readCall('journey.get', jrArgs(p));
+  if (jr.data) { if (jr.req) { seedRC('req.get', { id: jr.req.req_id }, jr.data.req); seedRC('cand.list', { req_id: jr.req.req_id }, jr.data.cand); }
+    if (jr.onb) { seedRC('gov.employee', { id: jr.onb.onb_id }, jr.data.gov); seedRC('onb.get', { id: jr.onb.onb_id }, jr.data.onb); } }
   S.jr = { req: jr.req && jr.req.req_id, onb: jr.onb && jr.onb.onb_id, tab: p.tab };
   const wrap = h('div', { class: 'jr-tabs' + (S.jrAll ? ' all' : '') });
   const find = id => document.getElementById(id) || wrap.querySelector('#' + id);
   const secOf = el => el ? (el.classList.contains('jr-sec') ? el : el.closest('.jr-sec')) : null;
   const markChips = () => wrap.querySelectorAll('.jr-step').forEach(c => { const sec = secOf(find(c.dataset.where)) || find('jr-later'); c.classList.toggle('viewing', !wrap.classList.contains('all') && !!sec && sec.classList.contains('show')); });
-  const showSec = id => { wrap.querySelectorAll('.jr-sec').forEach(x => x.classList.toggle('show', x.id === id)); S.jr.tab = id; markChips(); };
+  const showSec = id => { wrap.querySelectorAll('.jr-sec').forEach(x => x.classList.toggle('show', x.id === id)); S.jr.tab = id; p.tab = id; markChips(); };
   const scroll = id => {
     const el = find(id), sec = secOf(el) || (id === 'jr-later' ? find('jr-later') : null); if (!el && !sec) return;
     if (sec && !wrap.classList.contains('all')) showSec(sec.id);
@@ -746,6 +749,7 @@ VIEWS.journey = async p => {
   if (first) showSec(first);
   // the page opens at the top (trail and section in view); it moves down only when a link asked for a particular place
   if (p.open) setTimeout(() => scroll('gov-sec-open'), 500); else if ((p.jump || p.step) && tgt && !want && tgt !== first && wrap.querySelector('#' + tgt)) setTimeout(() => scroll(tgt), 300);
+  delete p.jump; delete p.open; delete p.step;   // one-time: a quiet refresh of this page must not jump or open a dialog again
   return wrap;
 };
 

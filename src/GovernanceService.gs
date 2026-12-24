@@ -638,7 +638,8 @@ function journeyGet_(ctx, a) {
     onb: onb ? { onb_id: onb.onb_id, subject_name: onb.subject_name, designation: onb.designation, location: onb.location, kind: onb.kind, payroll: onb.payroll, status: onb.status, percent: num_(onb.percent), md: md } : null,
     others: onbs.filter(o => !onb || o.onb_id !== onb.onb_id).map(o => ({ onb_id: o.onb_id, subject_name: o.subject_name })), steps: steps, current: (steps.find(x => x.status === 'CURRENT') || {}).key || '',
     // everything the page shows, in this one call (the browser no longer makes 4-5 calls one after another)
-    data: a.with_data ? { req: req ? fullView_(ctx, getReq_(ctx, req.req_id)) : null, gov: onb && onb.payroll !== 'BA' ? govEmployee_(ctx, onb.onb_id) : null, onb: onb ? onbGet_(ctx, onb.onb_id) : null } : null };
+    data: a.with_data ? { req: req ? fullView_(ctx, getReq_(ctx, req.req_id)) : null, gov: onb && onb.payroll !== 'BA' ? govEmployee_(ctx, onb.onb_id) : null, onb: onb ? onbGet_(ctx, onb.onb_id) : null,
+      cand: req && (md || RECRUITMENT_STATUSES.indexOf(st) >= 0 || recruited) ? (() => { try { return candList_(ctx, req.req_id); } catch (e) { return null; } })() : null } : null };
 }
 
 /**
