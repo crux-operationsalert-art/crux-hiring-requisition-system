@@ -245,3 +245,27 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 
 **v7 live (Version 46, 18:25 IST) and v7.1 (Version 47, 18:37 IST).** v7.1: the Candidates step on a request that is not approved yet says when it opens (instead of jumping to the request); Back ignores a page already on screen; anchors clear the sticky header on phones. Live check as Admin: Home (needs-you list, At a glance), Hiring (chips with counts, overdue chip), HR-2026-0011 and HR-2026-0009 hire pages (trail as tabs, Next bar – "Start hiring – verify the request and assign a recruiter" on the approved one), All hires link, browser Back returns to the hire page; Schibsted Grotesk loads from Google Fonts. Emulated `google.script.history` (handler silent / echo / synchronous) in the local harness: clicks, Back and Forward all work, no repeated renders.
 **Known limitation.** On the live system a hire page takes about 6–8 s to open (one server call that builds the request, joining-kit and checklist data); the first call after a new version is slower. The skeleton and progress bar show it is working; making that call faster is the next candidate.
+
+## v7.2 – 24-Dec-2026: faster pages
+**Request.** "continue" – the next item was the hire page's load time (6–8 s warm, 12–18 s cold).
+**Diagnosis (perfProbe on live).** Each uncached sheet read costs about 0.4–0.5 s; the activity log was never cached and was read on every request page; four list/journey reads wiped the browser's screen cache on every call.
+**Done (Version 48, 23:57 IST).** Activity log cached; one Script-properties read per call; candidates and a requester's shared candidates come with the page's single call; reads no longer wipe the screen cache; lists and hire pages load ahead after Home and when the pointer rests on a row; no background redraw while someone types. Unit 176/215/124, UI 58/42/33 green before deploy.
+
+## v7.3 – 24/25-Dec-2026: CRUX Policy link (joining pack and KRAs/KPIs from CRUX Policy)
+**Request (23:38 IST).** Link the HR tool to CRUX Policy (its API, key and Apps Script integration code supplied). Answers: joining pack – "Adapt the letters and policies from the Policy link, scrap all that can be replaced and tell the Policy link what's missing in it and has to be made"; KRAs/KPIs – from CRUX Policy.
+
+**Decisions / change log.**
+| # | Decision | Why |
+|---|---|---|
+| C1 | The API key is pasted by Admin in Admin › Settings › CRUX Policy link (masked field) and stored only in Script property `CRUX_API_KEY`; never returned to a browser, a sheet, a log or an e-mail (tested). The API address is the setting `CRUX_POLICY_API_URL` (not in the public repo). | The editor's Script-properties page is read-only once a project has more than 50 properties (user's screenshot, 23:48 IST), and the key must not be typed by Claude. |
+| C2 | "Test the link" pings CRUX Policy and copies its roles list to the `Policy_Roles` tab (CRUX Policy stays the source); refreshed daily. | Role matching and pages work without a call to CRUX Policy on every view. |
+| C3 | A hire uses CRUX Policy when Admin has switched new packs to CRUX Policy, the link is set up, the hire is a Company employee (not a BA hire) and no HR-tool kit was already e-mailed to them. A hire whose CRUX pack went out stays on CRUX Policy. Switch default: HR tool, until the pack's field formats are confirmed against CRUX Policy's example. | Issued documents are never rewritten; no letter goes out with figures in a format CRUX Policy may print wrongly. |
+| C4 | Role: exact title or alias → used; a "similar" title is only suggested; HR chooses otherwise. KRAs/KPIs shown read-only, as CRUX Policy gives them; the role as sent is kept with the pack. | KRAs/KPIs come from CRUX Policy (user's answer). |
+| C5 | Readiness = 7 checks (role, employee details, place and joining date, salary approved, PF/TDS, Company representative, no blocking issue) in the same one-form dialog; letter-text checks of the HR-tool kit do not apply. | CRUX Policy writes the letters. |
+| C6 | The pack is made at Send (POST /onboarding) – not at preview – and reused while the details are unchanged; changed details make a new pack, the e-mail says it replaces the earlier link, the earlier pack stays on record. | No orphan links when HR cancels a preview; safe retries. |
+| C7 | E-mail from hr@ with the personal link, previewed first; recorded as a sent package (history) and on the hire; checklist ticks "Appointment letter issued" on send and "Signed acceptance" / "Policy acknowledgement" when signed (status on demand and daily). | One step for HR; nothing manual to track. |
+| C8 | The list of what CRUX Policy still has to make, and what its API needs, is a separate document for the CRUX Policy side. | User's answer. |
+
+**Status.** Version 48 (key box) and Version 49 (the pack flow, switched off until chosen) live. Unit 176 / 215 / 151 (v3 + 26 new: X1–X9, Y0–Y17), sweep 0 errors, UI 58 / 42 / 33, live-copy crawl clean.
+**Open.** (1) The user adds the API address and key in Admin › Settings and tests the link. (2) Field formats of POST /onboarding (monthly/yearly amounts, date and wording formats) – the example from the CRUX link code is requested; then switch new packs to CRUX Policy. (3) Whether `contact` should carry the e-mail or the mobile.
+**Risks.** CRUX Policy has no endpoint to withdraw an earlier link (listed in the gap document); a replaced link stays valid in CRUX Policy until it adds one.
