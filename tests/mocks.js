@@ -73,7 +73,8 @@ function wrapSheet(ssObj, name) {
       getValues: () => { const out = []; for (let i = 0; i < nr; i++) { const row = sd().data[r - 1 + i] || []; const o = []; for (let j = 0; j < nc; j++) o.push(row[c - 1 + j] === undefined ? '' : row[c - 1 + j]); out.push(o); } return out; },
       setValues: v => { if (v.length !== nr || v.some(x => x.length !== nc)) throw new Error('setValues dimension mismatch ' + v.length + 'x' + (v[0] || []).length + ' vs ' + nr + 'x' + nc);
         v.forEach((row, i) => { const d = sd().data; while (d.length < r + i) d.push([]); row.forEach((val, j) => { d[r - 1 + i][c - 1 + j] = store(val); }); }); return rg; },
-      setValue: v => rg.setValues([[v]]), setNumberFormat: () => rg, setFontWeight: () => rg, setBackground: () => rg, setFontColor: () => rg
+      setValue: v => rg.setValues([[v]]), setNumberFormat: () => rg, setFontWeight: () => rg, setBackground: () => rg, setFontColor: () => rg,
+      clearContent: () => { const d = sd().data; for (let i = 0; i < nr; i++) { const row = d[r - 1 + i]; if (row) for (let j = 0; j < nc; j++) row[c - 1 + j] = ''; } return rg; }
     };
     return rg;
   };
@@ -128,7 +129,23 @@ const ScriptApp = { getProjectTriggers: () => state.triggers, deleteTrigger: t =
   getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/TEST/exec' }),
   newTrigger: fn => { const t = { fn: fn, getHandlerFunction: () => fn, getUniqueId: () => 'T1' }; const c = { timeBased: () => c, everyDays: () => c, everyHours: () => c, everyMinutes: () => c, atHour: () => c, inTimezone: () => c, create: () => { state.triggers.push(t); return t; } }; return c; } };
 const resp = (code, bytes, mime) => ({ getResponseCode: () => code, getContentText: () => Buffer.from(bytes).toString('utf8'), getBlob: () => blob(Array.from(Buffer.from(bytes)), mime || 'application/octet-stream', 'x') });
+/* CRUX Policy API stand-in (https://crux-policy.test/api). The key is checked but never stored in the call log. */
+const CRUX_ROLES_ = [
+  { id: 'PC-024', title: 'Branch Manager', aliases: ['BM', 'Branch Head'], department: 'OPS', department_name: 'Operations', reports_to: 'PC-010', kras: 5, kpis: 12, processes: 4, book: 'BK-OPS', field: false },
+  { id: 'PC-031', title: 'Field Executive', aliases: ['FE', 'Field Officer'], department: 'OPS', department_name: 'Operations', reports_to: 'PC-024', kras: 4, kpis: 8, processes: 3, book: 'BK-FLD', field: true },
+  { id: 'PC-040', title: 'HR Executive', aliases: ['Human Resources Executive'], department: 'HR', department_name: 'Human Resources', reports_to: 'PC-002', kras: 4, kpis: 9, processes: 5, book: 'BK-HR', field: false }];
+function cruxMock_(url, opt) {
+  const path = url.replace(/^https:\/\/crux-policy\.test\/api/, ''), method = String(opt.method || 'get').toUpperCase(), keyOk = (opt.headers || {})['x-api-key'] === (state.cruxKey || 'test-crux-key-0001');
+  state.cruxCalls = (state.cruxCalls || []).concat([{ method: method, path: path, keyOk: keyOk, body: opt.payload ? JSON.parse(opt.payload) : null }]);
+  const J = (code, o) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(o) });
+  if (state.cruxDown) throw new Error('DNS error: crux-policy.test');
+  if (!keyOk) return J(401, { error: 'invalid api key' });
+  if (path === '/ping') return J(200, { roles_built: '2026-12-24T04:30:00Z', roles_hash: 'h-2412', documents_updated: '2026-12-20T10:00:00Z' });
+  if (path === '/roles') return state.cruxRolesFail ? J(500, { error: 'roles not built' }) : J(200, { roles: state.cruxRoles || CRUX_ROLES_ });
+  return J(404, { error: 'not found' });
+}
 const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
+  if (/^https:\/\/crux-policy\.test\/api/.test(url)) return cruxMock_(url, opt);
   if (/github\.io\/.*\.png$/.test(url)) { state.logoFetches = (state.logoFetches || 0) + 1; return resp(200, require('fs').readFileSync(require('path').join(__dirname, '..', 'docs', 'assets', 'crux-logo.png')), 'image/png'); }
   if (/upload\/drive\/v3\/files/.test(url)) { if (state.driveConvertFail) return resp(500, Buffer.from('err')); const id = nid('GDOC'); state.converted = (state.converted || []).concat([{ id: id, bytes: opt.payload.length }]); mkFile({ id: id, type: 'file', name: 'tmp', parents: [] }); state.drive[id] = Object.assign(state.drive[id] || {}, { id: id, type: 'file', trashed: false, parents: [], name: 'tmp' }); return resp(200, Buffer.from(JSON.stringify({ id: id }))); }
   if (/drive\/v3\/files\/[^/]+\/export/.test(url)) return resp(200, Buffer.from('%PDF-1.4 converted'), 'application/pdf');

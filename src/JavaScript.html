@@ -15,7 +15,7 @@ function h(tag, a, ...kids) {
   list.forEach(c => { if (c === null || c === undefined || c === false) return; el.appendChild(c instanceof Node ? c : document.createTextNode(String(c))); });
   return el;
 }
-const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats)|gov\.(dashboard|employees|employee|preflight|policies|download)|charter\.(list|get|pdf)|sal\.(preview|list)|stat\.list|charge\.(view|mis|xlsx)|inv\.(list|pdf)|staff\.(list|get|file)|cand\.(list|resume|mine)|sign\.list|hiring\.list|journey\.get|design\.get|banner\.(recipients|preview)|gov\.mailPreview)$/;
+const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats)|gov\.(dashboard|employees|employee|preflight|policies|download)|charter\.(list|get|pdf)|sal\.(preview|list)|stat\.list|charge\.(view|mis|xlsx)|inv\.(list|pdf)|staff\.(list|get|file)|cand\.(list|resume|mine)|sign\.list|hiring\.list|journey\.get|design\.get|banner\.(recipients|preview)|gov\.mailPreview|crux\.status)$/;
 const RC = {}; // last result of each screen's read, shown instantly while a fresh copy loads
 function call(method, args) {
   if (!READ_RE.test(method)) Object.keys(RC).forEach(k => delete RC[k]); // any change → screens reload fresh
@@ -1259,9 +1259,33 @@ VIEWS.admin = async p => {
   return h('div', {}, h('h1', {}, has('ADMIN') ? 'Administration' : 'Email & settings'), h('div', { class: 'tabs' }, tabs.map(t => h('a', { class: t[0] === tab ? 'on' : '', onclick: () => go('admin', { tab: t[0] }) }, t[1]))), body);
 };
 const ADMIN = {};
+/** The link to CRUX Policy: its address, the API key (typed here once, kept on the server, never shown again) and a test. */
+async function cruxCard() {
+  let s; try { s = await call('crux.status'); } catch (e) { return h('div', { class: 'card' }, h('h2', {}, 'CRUX Policy link'), h('div', { class: 'alert warn' }, e.message)); }
+  const t = s.test, ready = s.url && s.key_set;
+  const st = !ready ? ['warn', 'Not connected – ' + (!s.url && !s.key_set ? 'add the API address and the key' : !s.url ? 'add the API address' : 'add the API key') + ', then save.']
+    : t && t.ok ? ['ok', 'Connected – ' + t.roles + ' roles available. Tested ' + fmtDT(t.at) + '.']
+    : t ? ['warn', 'The last test failed (' + fmtDT(t.at) + '): ' + t.note] : ['info', 'Saved – test the link.'];
+  const urlIn = h('input', { type: 'url', value: s.url || '', placeholder: 'https://…', spellcheck: 'false', autocomplete: 'off' });
+  const keyIn = h('input', { type: 'password', placeholder: s.key_set ? 'Saved – paste only to replace it' : 'Paste the API key', spellcheck: 'false', autocomplete: 'new-password' });
+  const done = () => go('admin', { tab: 'settings' });
+  const info = t && t.ping ? [['Roles list built', fmtDT(t.ping.roles_built) || t.ping.roles_built], ['Roles version', t.ping.roles_hash], ['Documents last updated', fmtDT(t.ping.documents_updated) || t.ping.documents_updated],
+    ['Answer time', t.ms ? (t.ms / 1000).toFixed(1) + ' s' : '']].filter(x => x[1] !== '' && x[1] !== undefined && x[1] !== null) : [];
+  return h('div', { class: 'card', id: 'crux-link' }, h('h2', {}, 'CRUX Policy link'),
+    h('p', { class: 'help', style: 'margin:0 0 10px' }, 'CRUX Policy makes the joining pack (role documents, appointment letter, confidentiality undertaking and conflict-of-interest declaration, with training first) and supplies each role\'s KRAs and KPIs.'),
+    h('div', { class: 'alert ' + st[0] }, st[1]),
+    s.can_edit ? h('div', { class: 'grid', style: 'margin-top:12px' },
+      h('div', {}, h('label', { class: 'f' }, 'API address'), urlIn),
+      h('div', {}, h('label', { class: 'f' }, 'API key'), keyIn, h('div', { class: 'help' }, s.key_set ? 'A key is saved' + (s.key_saved_at ? ' (' + fmtDT(s.key_saved_at) + (s.key_saved_by ? ', ' + s.key_saved_by : '') + ')' : '') + '. It is kept on the server and never shown again.' : 'Kept on the server only – never shown again, never e-mailed or written to the sheet.'))) :
+      h('p', { class: 'small muted', style: 'margin:10px 0 0' }, 'Admin sets the address and the key.'),
+    info.length ? h('div', { class: 'kv', style: 'margin-top:10px' }, info.map(x => [x[0], String(x[1])]).reduce((a, b) => a.concat(b), [])) : null,
+    h('div', { class: 'row', style: 'margin-top:12px' },
+      s.can_edit ? h('button', { class: 'primary sm', onclick: e => act(e.target, () => call('crux.connect', { url: urlIn.value.trim(), key: keyIn.value.trim() })).then(r => { keyIn.value = ''; toast(r.test && r.test.ok ? 'Saved – CRUX Policy is connected' : 'Saved – the test did not pass'); done(); }) }, 'Save and test') : null,
+      ready ? h('button', { class: 'sm', onclick: e => act(e.target, () => call('crux.test')).then(r => { toast(r.test && r.test.ok ? 'The link works' : 'The test did not pass'); done(); }) }, 'Test the link') : null));
+}
 ADMIN.settings = async () => {
-  const s = await call('admin.settings');
-  return h('div', {}, s.warnings.map(w => h('div', { class: 'alert' }, '⚠ ' + w)),
+  const [s, crux] = await Promise.all([call('admin.settings'), cruxCard()]);
+  return h('div', {}, crux, s.warnings.map(w => h('div', { class: 'alert' }, '⚠ ' + w)),
     table([{ l: 'Key', f: r => h('div', {}, h('b', { class: 'mono' }, r.key), h('div', { class: 'small muted' }, r.description)) },
       { l: 'Value', f: r => { const inp = r.type === 'bool' ? h('select', {}, ['TRUE', 'FALSE'].map(v => h('option', { selected: String(r.value).toUpperCase() === v ? 'selected' : null }, v))) : h('input', { value: r.value, type: r.type === 'num' ? 'number' : 'text' });
         return h('div', { class: 'row', style: 'flex-wrap:nowrap' }, inp, h('button', { class: 'sm', onclick: e => act(e.target, () => call('admin.settingSave', { key: r.key, value: inp.value }), 'Saved').then(() => go('admin', { tab: 'settings' })) }, 'Save')); } },

@@ -145,6 +145,11 @@
     "file": "GovernanceService.gs"
   },
   {
+    "name": "CruxPolicy",
+    "type": "SERVER_JS",
+    "file": "CruxPolicy.gs"
+  },
+  {
     "name": "GovRollout",
     "type": "SERVER_JS",
     "file": "GovRollout.gs"

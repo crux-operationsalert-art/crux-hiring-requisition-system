@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
@@ -504,6 +504,27 @@ const sgR = call(hr, 'sign.remove', { id: sid });
 ok('G1. HR removes a saved signatory (audited); requesters cannot', !JSON.stringify(sgR).includes('Test Remove Me') && rows('Activity_Log').some(l => l.action === 'SIGNATORY_REMOVED') &&
   /HR and Admin/.test(err(bm, 'sign.remove', { id: 'x' })), JSON.stringify(sgX).slice(0, 200));
 ok('I1. Staff import asks for the workbook when none is chosen', /Choose the staff workbook/.test(err(hr, 'staff.import', {})));
+
+/* ---- CRUX Policy link: address + key from Admin › Settings (the editor's property list is read-only past 50) ---- */
+const cx0 = call(hr, 'crux.status');
+ok('X1. Before it is set up the link says what is missing; HR sees it, a requester cannot', cx0.url === '' && cx0.key_set === false && cx0.can_edit === false && /permission/.test(err(bm, 'crux.status')));
+ok('X2. Only Admin saves the link; a bad address or key is refused with a plain reason', /permission/.test(err(hr, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'test-crux-key-0001' })) &&
+  /must start with https/.test(err(admin, 'crux.connect', { url: 'http://crux-policy.test/api' })) && /does not look like the API key/.test(err(admin, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'short key' })));
+const cx1 = call(admin, 'crux.connect', { url: 'https://crux-policy.test/api/', key: 'test-crux-key-0001' });
+ok('X3. Saved and tested in one go: address stored without the trailing slash, key in Script properties, roles copied to Policy_Roles', cx1.url === 'https://crux-policy.test/api' && cx1.key_set && cx1.test.ok &&
+  cx1.test.roles === 3 && S.props.CRUX_API_KEY === 'test-crux-key-0001' && rows('Policy_Roles').length === 3 && rows('Policy_Roles').find(r => r.role_id === 'PC-024').title === 'Branch Manager', JSON.stringify(cx1.test));
+const leak = JSON.stringify([cx1, call(admin, 'crux.status'), call(admin, 'admin.settings'), rows('Activity_Log').slice(-20), rows('Settings')]);
+ok('X4. The key never comes back: not in the status, the settings list, the sheet or the activity log', leak.indexOf('test-crux-key-0001') < 0 && rows('Activity_Log').some(l => l.action === 'CRUX_KEY_SAVED' && l.new_value === '(hidden)'));
+ok('X5. Every call to CRUX Policy carries the key header', (S.cruxCalls || []).length >= 2 && S.cruxCalls.every(c => c.keyOk));
+S.cruxKey = 'rotated-key-000002';
+const cx2 = call(hr, 'crux.test');
+ok('X6. A key CRUX Policy no longer accepts: the test fails and says to paste the current key (nothing thrown at HR)', cx2.test.ok === false && /did not accept the key/.test(cx2.test.note) && rows('Policy_Roles').length === 3);
+const cx3 = call(admin, 'crux.connect', { key: 'rotated-key-000002' });
+ok('X7. Admin replaces only the key (the address stays): the link works again', cx3.test.ok && cx3.url === 'https://crux-policy.test/api' && S.props.CRUX_API_KEY === 'rotated-key-000002', JSON.stringify(cx3.test).slice(0, 600));
+S.cruxDown = true; const cx4 = call(hr, 'crux.test'); S.cruxDown = false;
+S.cruxRolesFail = true; const cx5 = call(hr, 'crux.test'); S.cruxRolesFail = false;
+ok('X8. CRUX Policy unreachable, or its roles list failing, is reported in plain words and the saved roles are kept', /could not be reached/.test(cx4.test.note) && /roles list could not be read/.test(cx5.test.note) && rows('Policy_Roles').length === 3);
+ok('X9. The address can also be set in the settings list, with the same https check', /must start with https/.test(err(admin, 'admin.settingSave', { key: 'CRUX_POLICY_API_URL', value: 'ftp://x' })));
 }
 
 console.log(results.join('\n'));

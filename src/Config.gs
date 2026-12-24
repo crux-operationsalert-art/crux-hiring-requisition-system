@@ -130,6 +130,8 @@ var SCHEMA = {
     'aadhaar_last4', 'basic_salary', 'remarks', 'onb_id', 'source', 'created_at', 'updated_at', 'updated_by'],
   Staff_Cases: ['case_id', 'staff_id', 'kind', 'subtype', 'status', 'data', 'checklist', 'docs', 'created_by', 'created_at', 'closed_at', 'history'],
   Candidates: ['cand_id', 'req_id', 'name', 'mobile', 'email', 'source', 'resume_file_id', 'stage', 'rounds', 'notes', 'reason', 'onb_id', 'created_by', 'created_at', 'updated_at', 'history'],
+  // ---- CRUX Policy link: the roles list copied from CRUX Policy (it stays the source; refreshed on test and daily) ----
+  Policy_Roles: ['role_id', 'title', 'aliases', 'department', 'department_name', 'reports_to', 'kras', 'kpis', 'processes', 'book', 'field', 'synced_at', 'roles_hash'],
   Invoice_Drafts: ['inv_id', 'ba_code', 'ba_firm', 'ba_email', 'period_from', 'period_to', 'rec_ids', 'lines', 'amount', 'tax_amount', 'total',
     'status', 'created_by', 'created_at', 'verified_by', 'verified_at', 'invoice_ref', 'invoice_date', 'issued_by', 'issued_at', 'void_reason',
     'pdf_file_id', 'remarks']
@@ -141,7 +143,7 @@ var KEYS = { Users: 'user_id', Requests: 'req_id', Approvals: 'appr_id', Activit
   Conversation: 'msg_id', Stage_Log: 'stage_id', BA_Receivables: 'rec_id', Doc_Templates: 'tpl_id', Doc_Clauses: 'clause_key',
   HR_Documents: 'doc_id', Onboarding: 'onb_id', Charge_Control: 'cc_id', Invoice_Drafts: 'inv_id',
   Position_Charters: 'charter_id', Role_Assignments: 'asg_id', Statutory_Rules: 'rule_id', Salary_Structures: 'sal_id', Doc_Packages: 'pkg_id',
-  Policy_Library: 'policy_id', Business_Metrics: 'metric_id', Staff: 'staff_id', Staff_Cases: 'case_id', Candidates: 'cand_id' };
+  Policy_Library: 'policy_id', Business_Metrics: 'metric_id', Staff: 'staff_id', Staff_Cases: 'case_id', Candidates: 'cand_id', Policy_Roles: 'role_id' };
 
 /**
  * Requisition lifecycle – the single source of truth for allowed status changes.
@@ -172,6 +174,7 @@ var DEFAULT_SETTINGS = [
   ['HR_EMAIL', 'hr@cruxindia.co.in', 'HR / Talent Acquisition mailbox (confirmed by management 27-Nov-2026)'],
   ['HR_EMAIL_CONFIRMED', 'TRUE', 'TRUE once HR_EMAIL is confirmed. Email stays off while FALSE.'],
   ['EMAIL_ENABLED', 'TRUE', 'Master switch for outbound email (needs HR_EMAIL_CONFIRMED=TRUE)'],
+  ['CRUX_POLICY_API_URL', '', 'Address of the CRUX Policy API (set in Admin › Settings › CRUX Policy link). The key is kept in Script properties, never here.'],
   ['ADMIN_EMAILS', 'operations.alert@cruxindia.co.in', 'Comma-separated. Bootstrap admins.'],
   ['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in', 'Comma-separated Finance approver emails (required for company hiring)'],
   ['STAFF_DOMAINS', 'cruxindia.co.in', 'Only these email domains may hold HR/Finance/Admin roles'],
