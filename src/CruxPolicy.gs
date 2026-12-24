@@ -427,28 +427,39 @@ function cruxShape_(v, depth) {
 /** Read-only: what the live CRUX Policy API answers – ping, roles, one role in full, departments, books, sync, and any self-description. */
 function cruxProbe() {
   assertOwner_();
-  const out = [], log = (k, v) => out.push(k + ': ' + v);
-  log('address set', !!cruxUrl_()); log('key set', !!cruxKey_());
-  if (!cruxReady_()) { console.log(out.join('\n')); return out.join('\n'); }
+  const say = (k, v) => console.log(k + ': ' + String(v).slice(0, 1800));
+  say('address set', !!cruxUrl_()); say('key set', !!cruxKey_());
+  if (!cruxReady_()) return 'not connected';
   const get = p => { try { return { ok: true, d: cruxCall_('get', p) }; } catch (e) { return { ok: false, e: String(e.message || e).slice(0, 200) }; } };
-  ['/ping', '/sync'].forEach(p => { const r = get(p); log('GET ' + p, r.ok ? cruxShape_(r.d) : 'ERROR ' + r.e); });
+  const ping = get('/ping');
+  if (ping.ok) { const b = ping.d.books || {}; const p2 = Object.assign({}, ping.d); delete p2.books;
+    say('GET /ping', JSON.stringify(p2)); say('books in ping', Object.keys(b).length + ' – ' + Object.keys(b).slice(0, 8).join(', ') + ' … ' + Object.keys(b).slice(-3).join(', ')); } else say('GET /ping', 'ERROR ' + ping.e);
   const roles = get('/roles');
   if (roles.ok) {
     const list = roles.d.roles || [];
-    log('GET /roles', list.length + ' roles; first: ' + cruxShape_(list[0]));
-    log('role titles', list.slice(0, 60).map(r => r.id + ' ' + r.title).join(' | '));
-    const pick = list.find(r => /branch manager/i.test(r.title)) || list[0];
-    if (pick) { const r1 = get('/roles/' + encodeURIComponent(pick.id)); log('GET /roles/' + pick.id, r1.ok ? cruxShape_(r1.d) : 'ERROR ' + r1.e);
-      if (r1.ok) { const j = r1.d.joining || {}; log('joining', JSON.stringify(j).slice(0, 1500)); log('docs', JSON.stringify(r1.d.docs || {}).slice(0, 1500)); } }
-  } else log('GET /roles', 'ERROR ' + roles.e);
-  const deps = get('/departments'); log('GET /departments', deps.ok ? cruxShape_(deps.d) : 'ERROR ' + deps.e);
-  const books = get('/books'); log('GET /books', books.ok ? cruxShape_(books.d) : 'ERROR ' + books.e);
-  if (books.ok) log('books', JSON.stringify(books.d).slice(0, 1500));
-  ['', '/', '/help', '/docs', '/openapi.json', '/endpoints', '/schema', '/onboarding', '/documents', '/signing', '/sign', '/letters', '/templates', '/forms', '/employees', '/webhooks'].forEach(p => {
-    const r = get(p); log('GET ' + (p || '(base)'), r.ok ? cruxShape_(r.d).slice(0, 900) : 'ERROR ' + r.e);
+    say('GET /roles', list.length + ' roles; keys of one: ' + Object.keys(list[0] || {}).join(', '));
+    const pick = list.find(r => /^branch manager$/i.test(r.title)) || list[0];
+    const r1 = get('/roles/' + encodeURIComponent(pick.id));
+    if (r1.ok) { const d = r1.d; say('GET /roles/' + pick.id + ' keys', Object.keys(d).join(', '));
+      ['purpose', 'reports_to', 'requirements', 'responsibilities', 'kras', 'kpis', 'processes', 'joining', 'docs', 'book'].forEach(k => say('  ' + k, cruxShape_(d[k]).slice(0, 600)));
+      say('  joining (full)', JSON.stringify(d.joining || {}).slice(0, 1800));
+      Object.keys(d.docs || {}).forEach(k => say('  docs.' + k, JSON.stringify((d.docs || {})[k]).slice(0, 900)));
+      say('  processes[0]', JSON.stringify((d.processes || [])[0] || null).slice(0, 900));
+      const docId = ((d.docs || {}).role || [])[0];
+      const did = docId && typeof docId === 'object' ? docId.id || docId.doc : docId;
+      if (did) { const dd = get('/documents/' + encodeURIComponent(did)); say('GET /documents/' + did, dd.ok ? cruxShape_(dd.d).slice(0, 900) : 'ERROR ' + dd.e);
+        const dh = get('/documents/' + encodeURIComponent(did) + '?format=html'); say('GET /documents/' + did + '?format=html', dh.ok ? cruxShape_(dh.d).slice(0, 600) : 'ERROR ' + dh.e); }
+      const bk = d.book ? get('/books/' + encodeURIComponent(d.book)) : null; if (bk) say('GET /books/' + d.book, bk.ok ? cruxShape_(bk.d).slice(0, 400) : 'ERROR ' + bk.e);
+    } else say('GET /roles/' + pick.id, 'ERROR ' + r1.e);
+  } else say('GET /roles', 'ERROR ' + roles.e);
+  const deps = get('/departments'); say('GET /departments', deps.ok ? cruxShape_(deps.d).slice(0, 900) : 'ERROR ' + deps.e);
+  if (deps.ok) { const dl = deps.d.departments || deps.d; const d0 = Array.isArray(dl) ? dl[0] : null;
+    if (d0 && d0.id) { const dd = get('/departments/' + encodeURIComponent(d0.id)); say('GET /departments/' + d0.id, dd.ok ? cruxShape_(dd.d).slice(0, 900) : 'ERROR ' + dd.e); } }
+  const books = get('/books'); say('GET /books', books.ok ? cruxShape_(books.d).slice(0, 900) : 'ERROR ' + books.e);
+  ['', '/', '/help', '/docs', '/openapi.json', '/endpoints', '/schema', '/onboarding', '/documents', '/signing', '/sign', '/letters', '/templates', '/forms', '/employees', '/webhooks', '/hooks'].forEach(p => {
+    const r = get(p); say('GET ' + (p || '(base)'), r.ok ? cruxShape_(r.d).slice(0, 900) : 'ERROR ' + r.e);
   });
-  console.log(out.join('\n'));
-  return out.join('\n');
+  return 'done';
 }
 /**
  * Owner-only, editor: proves the HR tool → CRUX Policy direction with ONE clearly marked TEST pack whose contact is the HR
