@@ -376,14 +376,19 @@ function updateFromGitHub() {
   assertOwner_();
   const repo = props_().getProperty('GITHUB_REPO') || (props_().getProperty('ACTIVE_SS_ID') ? setting_('GITHUB_REPO') : '');
   if (!repo) throw new Error('Set Script Property GITHUB_REPO = owner/repo');
-  const base = 'https://raw.githubusercontent.com/' + repo + '/main/src/';
+  // the newest commit, read by its id: the raw "main" address can serve a copy a few minutes old
+  let ref = 'main', note = '';
+  try { const c = J_(UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/commits/main', { muteHttpExceptions: true, headers: { Accept: 'application/vnd.github+json' } }).getContentText(), {});
+    if (/^[0-9a-f]{40}$/.test(c.sha || '')) { ref = c.sha; note = ' at ' + c.sha.slice(0, 7) + ' (' + String(((c.commit || {}).message) || '').split('\n')[0].slice(0, 80) + ')'; } } catch (e) { note = ' (latest commit not resolved – used main)'; }
+  const base = 'https://raw.githubusercontent.com/' + repo + '/' + ref + '/src/';
   const list = JSON.parse(UrlFetchApp.fetch(base + 'manifest.json').getContentText());
-  const files = list.map(f => ({ name: f.name, type: f.type, source: UrlFetchApp.fetch(base + f.file).getContentText() }));
+  const got = UrlFetchApp.fetchAll(list.map(f => ({ url: base + f.file, muteHttpExceptions: true })));
+  const files = list.map((f, i) => { if (got[i].getResponseCode() !== 200) throw new Error('Could not read ' + f.file + ' (HTTP ' + got[i].getResponseCode() + ') – nothing was changed.'); return { name: f.name, type: f.type, source: got[i].getContentText() }; });
   const res = UrlFetchApp.fetch('https://script.googleapis.com/v1/projects/' + ScriptApp.getScriptId() + '/content', {
     method: 'put', contentType: 'application/json', muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, payload: JSON.stringify({ files: files }) });
   if (res.getResponseCode() !== 200) throw new Error('Update failed: ' + res.getContentText().slice(0, 500));
-  console.log('Updated ' + files.length + ' files from ' + repo + '. Reload the editor, run setup(), then redeploy a new version.');
+  console.log('Updated ' + files.length + ' files from ' + repo + note + '. Reload the editor, run setup(), then redeploy a new version.');
   return files.length;
 }
 
