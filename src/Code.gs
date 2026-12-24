@@ -378,8 +378,13 @@ function updateFromGitHub() {
   if (!repo) throw new Error('Set Script Property GITHUB_REPO = owner/repo');
   // the newest commit, read by its id: the raw "main" address can serve a copy a few minutes old
   let ref = 'main', note = '';
-  try { const c = J_(UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/commits/main', { muteHttpExceptions: true, headers: { Accept: 'application/vnd.github+json' } }).getContentText(), {});
-    if (/^[0-9a-f]{40}$/.test(c.sha || '')) { ref = c.sha; note = ' at ' + c.sha.slice(0, 7) + ' (' + String(((c.commit || {}).message) || '').split('\n')[0].slice(0, 80) + ')'; } } catch (e) { note = ' (latest commit not resolved – used main)'; }
+  try {   // git's own ref list: not rate-limited like the GitHub API and never cached
+    const m = /([0-9a-f]{40}) refs\/heads\/main/.exec(UrlFetchApp.fetch('https://github.com/' + repo + '.git/info/refs?service=git-upload-pack', { muteHttpExceptions: true }).getContentText());
+    if (m) { ref = m[1]; note = ' at ' + ref.slice(0, 7); }
+  } catch (e) { /* the API below */ }
+  if (ref === 'main') try { const c = J_(UrlFetchApp.fetch('https://api.github.com/repos/' + repo + '/commits/main', { muteHttpExceptions: true, headers: { Accept: 'application/vnd.github+json' } }).getContentText(), {});
+    if (/^[0-9a-f]{40}$/.test(c.sha || '')) { ref = c.sha; note = ' at ' + c.sha.slice(0, 7); } } catch (e) { /* main */ }
+  if (ref === 'main') note = ' (newest commit not found – used "main", which can be a few minutes old: check the log line of the change you expect)';
   const base = 'https://raw.githubusercontent.com/' + repo + '/' + ref + '/src/';
   const list = JSON.parse(UrlFetchApp.fetch(base + 'manifest.json').getContentText());
   const got = UrlFetchApp.fetchAll(list.map(f => ({ url: base + f.file, muteHttpExceptions: true })));
