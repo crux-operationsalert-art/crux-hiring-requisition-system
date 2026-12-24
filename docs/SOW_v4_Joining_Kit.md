@@ -329,3 +329,5 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 | G7 | Rate card edits were dated by the browser's UTC date: just after midnight IST they failed ("cannot start before the current version"). | India date, as on the server. |
 
 **Verification.** Unit 176 / 217 / 108, UI 58 / 42 / 32 (ui_test_v3 rewritten for the CRUX flow and the kit on record) + CRUX UI 7, route sweep 0 crude errors and no write route open to a new requester, live-data copy: 13 users crawled with 0 page errors, 0 failed calls; all 6 live hires opened (2 kits on record, 4 on CRUX Policy) with 0 errors.
+
+**Status (25-Dec 02:10 IST).** Committed and pushed (9f7a87d). Not yet live: the built-in browser was signed out of Google and the sign-in request expired unanswered. Live stays on Version 51 (v7.5) until then. Next: sign in → updateFromGitHub (log must say "at 9f7a87d" or later) → deploy Version 52 "v7.6 HR-tool kit, charters, policy library and joining templates removed" → open the live Hiring list and one hire page of each kind.
