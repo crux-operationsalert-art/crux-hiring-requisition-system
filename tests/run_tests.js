@@ -161,7 +161,7 @@ ok('    Forged ID token for other audience rejected', /different application/.te
 ok('    Token without app-issued nonce rejected; nonce is single-use', (() => { const n = call('', 'auth.start').nonce, mk = x => 'h.' + Buffer.from(JSON.stringify(Object.assign({ aud: CID, iss: 'accounts.google.com', exp: 9e9, email_verified: 'true', sub: '77', email: 'x@gmail.com' }, x))).toString('base64url') + '.s';
   const noNonce = /not started from this app/.test(callErr('', 'auth.signIn', { idToken: mk({}) }) || ''); call('', 'auth.signIn', { idToken: mk({ nonce: n }) });
   return noNonce && /not started from this app/.test(callErr('', 'auth.signIn', { idToken: mk({ nonce: n }) }) || ''); })());
-ok('    Only exported entry points are public', Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k) && !M.globals[k] && ['console', 'Buffer', 'URL'].indexOf(k) < 0).sort().join(',') === 'api,cruxProbe,cruxSendTest,doGet,include,perfProbe,runDailyJobs,runHourlyJobs,runQueue,sendTestEmail,setup,updateFromGitHub',
+ok('    Only exported entry points are public', Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k) && !M.globals[k] && ['console', 'Buffer', 'URL'].indexOf(k) < 0).sort().join(',') === 'api,cruxProbe,cruxProbeDocs,cruxSendTest,doGet,include,perfProbe,runDailyJobs,runHourlyJobs,runQueue,sendTestEmail,setup,updateFromGitHub',
   Object.keys(ctx).filter(k => typeof ctx[k] === 'function' && !/_$/.test(k)).join(','));
 
 // self-approval routing

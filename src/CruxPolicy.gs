@@ -485,3 +485,22 @@ function cruxSendTest() {
   console.log(out.join('\n'));
   return out.join('\n');
 }
+/** Read-only, editor: titles of the documents a role signs at joining, its instruments and forms, and which HR instruments exist (I-HR-01 … I-HR-30). */
+function cruxProbeDocs() {
+  assertOwner_();
+  if (!cruxReady_()) return 'not connected';
+  const base = cruxUrl_(), key = cruxKey_();
+  const fetchAll = ids => UrlFetchApp.fetchAll(ids.map(id => ({ url: base + '/documents/' + encodeURIComponent(id), method: 'get', muteHttpExceptions: true, headers: { 'x-api-key': key, Accept: 'application/json' } })))
+    .map((r, i) => { const d = J_(r.getContentText(), null); return { id: ids[i], code: r.getResponseCode(), title: d && d.title || '', cat: d && d.meta && d.meta.category || '', status: d && d.meta && d.meta.status || '', sections: d && Array.isArray(d.sections) ? d.sections.length : 0 }; });
+  const role = cruxCall_('get', '/roles/PC-016'), j = role.joining || {}, docs = role.docs || {};
+  const say = (k, list) => list.forEach(x => console.log(k + ' ' + x.id + ' [' + x.code + '] ' + x.title + (x.cat ? ' · ' + x.cat : '') + (x.status ? ' · ' + x.status : '') + ' · ' + x.sections + ' sections'));
+  say('sign_doc', fetchAll(j.sign_docs || []));
+  say('instrument', fetchAll(j.instruments || []));
+  say('form', fetchAll(docs.forms || []));
+  const hr = []; for (let i = 1; i <= 30; i++) hr.push('I-HR-' + (i < 10 ? '0' : '') + i);
+  say('HR instrument', fetchAll(hr).filter(x => x.code === 200));
+  const other = ['I-GOV-01', 'I-GOV-02', 'I-OPS-01', 'I-FIN-01', 'I-IT-01', 'I-LRC-01', 'I-BA-01', 'I-CON-01'];
+  say('other instrument', fetchAll(other).filter(x => x.code === 200));
+  console.log('courses: ' + JSON.stringify(role.courses || {}));
+  return 'done';
+}
