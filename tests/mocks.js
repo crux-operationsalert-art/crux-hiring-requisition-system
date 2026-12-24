@@ -130,10 +130,18 @@ const ScriptApp = { getProjectTriggers: () => state.triggers, deleteTrigger: t =
   newTrigger: fn => { const t = { fn: fn, getHandlerFunction: () => fn, getUniqueId: () => 'T1' }; const c = { timeBased: () => c, everyDays: () => c, everyHours: () => c, everyMinutes: () => c, atHour: () => c, inTimezone: () => c, create: () => { state.triggers.push(t); return t; } }; return c; } };
 const resp = (code, bytes, mime) => ({ getResponseCode: () => code, getContentText: () => Buffer.from(bytes).toString('utf8'), getBlob: () => blob(Array.from(Buffer.from(bytes)), mime || 'application/octet-stream', 'x') });
 /* CRUX Policy API stand-in (https://crux-policy.test/api). The key is checked but never stored in the call log. */
-const CRUX_ROLES_ = [
-  { id: 'PC-024', title: 'Branch Manager', aliases: ['BM', 'Branch Head'], department: 'OPS', department_name: 'Operations', reports_to: 'PC-010', kras: 5, kpis: 12, processes: 4, book: 'BK-OPS', field: false },
-  { id: 'PC-031', title: 'Field Executive', aliases: ['FE', 'Field Officer'], department: 'OPS', department_name: 'Operations', reports_to: 'PC-024', kras: 4, kpis: 8, processes: 3, book: 'BK-FLD', field: true },
-  { id: 'PC-040', title: 'HR Executive', aliases: ['Human Resources Executive'], department: 'HR', department_name: 'Human Resources', reports_to: 'PC-002', kras: 4, kpis: 9, processes: 5, book: 'BK-HR', field: false }];
+const CRUX_ROLES_ = [   // the live list's shape (25-Dec-2026): titles can carry two names
+  { id: 'PC-016', title: 'Branch Manager', aliases: ['BM', 'Branch Head'], department: 'CH-003', department_name: 'Operations', reports_to: 'Regional Head', kras: 5, kpis: 5, processes: 45, book: 'role_PC-016', field: false },
+  { id: 'PC-024', title: 'Senior Executive / Field Executive (Investigator)', aliases: ['FE', 'Field Officer'], department: 'CH-003', department_name: 'Operations', reports_to: 'Branch Manager', kras: 4, kpis: 8, processes: 3, book: 'role_PC-024', field: true },
+  { id: 'PC-028', title: 'HR Executive / Admin & HR Executive', aliases: ['Human Resources Executive'], department: 'CH-005', department_name: 'Human Resources', reports_to: 'HR Manager', kras: 4, kpis: 9, processes: 5, book: 'role_PC-028', field: false },
+  { id: 'PC-014', title: 'Zonal Head / Zonal Manager', aliases: [], department: 'CH-003', department_name: 'Operations', reports_to: 'National Head – Operations', kras: 5, kpis: 6, processes: 12, book: '', field: false }];
+// CRUX Policy HR-042 as published (Standard requirements table) – state.cruxTermsRows replaces the rows in a test
+const CRUX_HR042_ = () => ({ id: 'HR-042', title: 'Notice Period, Probation & Employment Terms Schedule', version: '1.0', updated_at: '2026-12-25T00:00:00Z', meta: { status: 'Version 1.0 – issued for adoption' },
+  sections: [{ h: 'Purpose', blocks: [{ p: 'Sets the standard probation, confirmation and notice terms.' }] },
+    { h: 'Standard requirements', blocks: state.cruxTermsBroken ? [{ p: 'Table moved.' }] : [{ t: { cols: ['Term', 'Staff and executives', 'Team leaders, managers and Branch Managers', 'AVP and above'],
+      rows: state.cruxTermsRows || [['Probation', '90 days', '90 days', '90 days'], ['Probation extension', 'Once, up to 90 days, with written reasons', 'Once, up to 90 days, with written reasons', 'Once, up to 90 days, with written reasons'],
+        ['Notice during probation (either side)', '15 days', '15 days', '30 days'], ['Notice after confirmation (either side)', '30 days', '90 days', '90 days']] } }, { b: ['The statutory minimum applies where longer.'] }] }] });
+const CRUX_DOC_TITLES_ = { 'GOV-006': 'Code of Business Conduct, Gifts, Hospitality & Anti-Bribery Policy', 'HR-005': 'Attendance, Working Hours, Shifts, Leave & Holiday Policy', 'PC-016': 'Position Charter – Branch Manager', 'CH-003': 'Department Charter – Operations' };
 function cruxMock_(url, opt) {
   const path = url.replace(/^https:\/\/crux-policy\.test\/api/, ''), method = String(opt.method || 'get').toUpperCase(), keyOk = (opt.headers || {})['x-api-key'] === (state.cruxKey || 'test-crux-key-0001');
   state.cruxCalls = (state.cruxCalls || []).concat([{ method: method, path: path, keyOk: keyOk, body: opt.payload ? JSON.parse(opt.payload) : null }]);
@@ -145,19 +153,31 @@ function cruxMock_(url, opt) {
   const rm = path.match(/^\/roles\/([^/?]+)$/);
   if (rm) { const r = (state.cruxRoles || CRUX_ROLES_).find(x => x.id === decodeURIComponent(rm[1])); if (!r) return J(404, { error: 'no such role' });
     return J(200, { id: r.id, title: r.title, department: r.department, department_name: r.department_name, reports_to: r.reports_to, purpose: 'Runs the ' + r.title + ' work to the Company standard.',
-      responsibilities: ['Plan the day', 'Report daily'], kras: [{ n: 1, title: 'Business and TAT', desc: 'Cases closed within TAT', kpis: [1, 2] }, { n: 2, title: 'Quality', desc: 'Reports without rework', kpis: [3] }],
-      kpis: [{ n: 1, text: 'Cases closed vs received' }, { n: 2, text: 'Cases within TAT %' }, { n: 3, text: 'Reports returned for rework %' }], processes: [], docs: {},
-      joining: { sign_docs: ['Appointment letter', 'Confidentiality undertaking', 'Conflict-of-interest declaration', r.title + ' SOP'], instruments: [], training: ['Induction module'], courses: [] }, book: r.book }); }
+      status: 'Version 1.0 – issued for adoption', version: '1.0', updated_at: '2026-12-25T00:00:00Z', field: r.field, requirements: [],
+      responsibilities: [{ text: 'Plan the day', chair: r.title }, { text: 'Report daily', chair: r.title }], kras: [{ n: 1, title: 'Business and TAT', desc: 'Cases closed within TAT', kpis: [1, 2] }, { n: 2, title: 'Quality', desc: 'Reports without rework', kpis: [3] }],
+      kpis: [{ n: 1, text: 'Cases closed vs received' }, { n: 2, text: 'Cases within TAT %' }, { n: 3, text: 'Reports returned for rework %' }],
+      processes: [{ doc: 'OPS-001', title: 'Case intake', steps: [], activities: [['Receive', 'R']] }, { doc: 'OPS-002', title: 'Field visit', steps: [], activities: [] }, { doc: 'OPS-003', title: 'Report', steps: [], activities: [] }],
+      docs: { role: [r.id], forms: ['CHK-015', 'CHK-016'], related: [], approvals: [], processes: ['OPS-001'], department: [r.department] },
+      courses: { induction: 'One Crux – the induction' }, joining: { courses: ['induction'], training: 'induction', sign_docs: ['GOV-006', 'HR-005', r.id, r.department], instruments: ['I-HR-02', 'I-HR-03', 'I-HR-05'] }, book: r.book }); }
+  const dm = path.match(/^\/documents\/([^/?]+)$/);
+  if (dm) { const id = decodeURIComponent(dm[1]); state.cruxDocReads = (state.cruxDocReads || 0) + 1;
+    if (id === 'HR-042') return J(200, CRUX_HR042_());
+    return CRUX_DOC_TITLES_[id] ? J(200, { id: id, title: CRUX_DOC_TITLES_[id], version: '1.0', sections: [] }) : J(404, { error: 'Unknown route. See GET /v1/ping.' }); }
+  const pm = path.match(/^\/departments\/([^/?]+)$/);
+  if (pm) return decodeURIComponent(pm[1]) === 'CH-003' ? J(200, { id: 'CH-003', name: 'Operations', title: 'Department Charter – Operations', book: 'dept_CH-003', roles: [{ id: 'PC-016', title: 'Branch Manager' }] }) : J(404, { error: 'Unknown route. See GET /v1/ping.' });
+  const bm = path.match(/^\/books\/([^/?]+)$/);
+  if (bm) { const k = decodeURIComponent(bm[1]); return /^(role|dept)_/.test(k) ? J(200, { url: 'https://storage.test/books/' + k + '.pdf?token=signed', file: 'CRUX_Book_' + k + '.pdf', bytes: 3682260, pages: 539, built: '2026-12-25T00:00:00Z', expires_in: 600 }) : J(404, { error: 'no such book' }); }
   if (path === '/onboarding' && method === 'POST') { if (state.cruxPostFail) return J(500, { error: 'pack builder down' });
     const b = JSON.parse(opt.payload); state.cruxOnbN = (state.cruxOnbN || 0) + 1; const id = 'OB-' + state.cruxOnbN;
     (state.cruxOnb = state.cruxOnb || {})[id] = { status: 'sent', body: b };
-    return J(200, { id: id, sign_url: 'https://crux-policy.test/sign/' + id + '-tok', pack: 'PK-' + b.designation, pack_title: 'Joining pack – ' + b.designation, training: true,
-      items: [{ type: 'appointment_letter', id: 'D-1', title: 'Appointment letter', version: '3' }, { type: 'policy', id: 'D-2', title: 'Code of conduct', version: '2' }, { type: 'undertaking', id: 'D-3', title: 'Confidentiality undertaking', version: '1' }],
+    return J(200, { id: id, sign_url: 'https://crux-policy.test/sign/#t=' + id + '-tok', pack: 'S-000' + state.cruxOnbN, pack_id: state.cruxOnbN, pack_title: 'Joining documents – ' + b.designation, training: 'induction',
+      items: [{ id: 'GOV-006', type: 'document', title: CRUX_DOC_TITLES_['GOV-006'], version: '1.0' }, { id: 'HR-005', type: 'document', title: CRUX_DOC_TITLES_['HR-005'], version: '1.0' },
+        { id: 'I-HR-02', type: 'letter', title: 'Appointment Letter', version: '1.0' }, { id: 'I-HR-03', type: 'letter', title: 'Confidentiality Undertaking (Employee)', version: '1.0' }],
       status_url: 'https://crux-policy.test/api/onboarding/' + id }); }
   const om = path.match(/^\/onboarding\/([^/?]+)$/);
   if (om) { const x = (state.cruxOnb || {})[decodeURIComponent(om[1])]; if (!x) return J(404, { error: 'no such onboarding' });
-    return J(200, { id: om[1], status: x.status, opened_at: x.opened_at || null, signed_at: x.signed_at || null, training_passed: !!x.training_passed }); }
-  return J(404, { error: 'not found' });
+    return J(200, { id: om[1], status: x.status, opened_at: x.opened_at || null, signed_at: x.signed_at || null, training_passed: !!x.training_passed, superseded_by: null, created_by: 'HRMS (API)' }); }
+  return J(404, { error: 'Unknown route. See GET /v1/ping.' });
 }
 const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
   if (/^https:\/\/crux-policy\.test\/api/.test(url)) return cruxMock_(url, opt);

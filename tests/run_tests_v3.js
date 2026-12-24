@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_, cruxFields_, cruxMode_, cruxDaily_, cruxPack_ };';
+  '\nglobalThis.__x = { cruxRoleMatch_, cruxTerms_, govDisc_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_, cruxFields_, cruxMode_, cruxDaily_, cruxPack_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -512,18 +512,19 @@ ok('X2. Only Admin saves the link; a bad address or key is refused with a plain 
   /must start with https/.test(err(admin, 'crux.connect', { url: 'http://crux-policy.test/api' })) && /does not look like the API key/.test(err(admin, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'short key' })));
 const cx1 = call(admin, 'crux.connect', { url: 'https://crux-policy.test/api/', key: 'test-crux-key-0001' });
 ok('X3. Saved and tested in one go: address stored without the trailing slash, key in Script properties, roles copied to Policy_Roles', cx1.url === 'https://crux-policy.test/api' && cx1.key_set && cx1.test.ok &&
-  cx1.test.roles === 3 && S.props.CRUX_API_KEY === 'test-crux-key-0001' && rows('Policy_Roles').length === 3 && rows('Policy_Roles').find(r => r.role_id === 'PC-024').title === 'Branch Manager', JSON.stringify(cx1.test));
+  cx1.test.roles === 4 && S.props.CRUX_API_KEY === 'test-crux-key-0001' && rows('Policy_Roles').length === 4 && rows('Policy_Roles').find(r => r.role_id === 'PC-016').title === 'Branch Manager' &&
+  cx1.test.terms && cx1.test.terms.doc === 'HR-042' && cx1.test.terms.levels.length === 3 && cx1.test.terms.levels[1].notice === 90, JSON.stringify(cx1.test));
 const leak = JSON.stringify([cx1, call(admin, 'crux.status'), call(admin, 'admin.settings'), rows('Activity_Log').slice(-20), rows('Settings')]);
 ok('X4. The key never comes back: not in the status, the settings list, the sheet or the activity log', leak.indexOf('test-crux-key-0001') < 0 && rows('Activity_Log').some(l => l.action === 'CRUX_KEY_SAVED' && l.new_value === '(hidden)'));
 ok('X5. Every call to CRUX Policy carries the key header', (S.cruxCalls || []).length >= 2 && S.cruxCalls.every(c => c.keyOk));
 S.cruxKey = 'rotated-key-000002';
 const cx2 = call(hr, 'crux.test');
-ok('X6. A key CRUX Policy no longer accepts: the test fails and says to paste the current key (nothing thrown at HR)', cx2.test.ok === false && /did not accept the key/.test(cx2.test.note) && rows('Policy_Roles').length === 3);
+ok('X6. A key CRUX Policy no longer accepts: the test fails and says to paste the current key (nothing thrown at HR)', cx2.test.ok === false && /did not accept the key/.test(cx2.test.note) && rows('Policy_Roles').length === 4);
 const cx3 = call(admin, 'crux.connect', { key: 'rotated-key-000002' });
 ok('X7. Admin replaces only the key (the address stays): the link works again', cx3.test.ok && cx3.url === 'https://crux-policy.test/api' && S.props.CRUX_API_KEY === 'rotated-key-000002', JSON.stringify(cx3.test).slice(0, 600));
 S.cruxDown = true; const cx4 = call(hr, 'crux.test'); S.cruxDown = false;
 S.cruxRolesFail = true; const cx5 = call(hr, 'crux.test'); S.cruxRolesFail = false;
-ok('X8. CRUX Policy unreachable, or its roles list failing, is reported in plain words and the saved roles are kept', /could not be reached/.test(cx4.test.note) && /roles list could not be read/.test(cx5.test.note) && rows('Policy_Roles').length === 3);
+ok('X8. CRUX Policy unreachable, or its roles list failing, is reported in plain words and the saved roles are kept', /could not be reached/.test(cx4.test.note) && /roles list could not be read/.test(cx5.test.note) && rows('Policy_Roles').length === 4);
 ok('X9. The address can also be set in the settings list, with the same https check', /must start with https/.test(err(admin, 'admin.settingSave', { key: 'CRUX_POLICY_API_URL', value: 'ftp://x' })));
 
 /* ---- Joining pack from CRUX Policy: role from CRUX Policy, one e-mail with the personal link, signing tracked ---- */
@@ -534,19 +535,24 @@ const cxE = call(hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, 
   location: 'Pune, Maharashtra', personal_email: 'crux.hire.personal@example.com', joining_date: '2027-01-05', comp_basis: 'CTC', comp_amount: 420000, state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
 const CX = cxE.record.onb_id, pfc0 = call(hr, 'gov.preflight', { id: CX });
 ok('Y2. A new hire uses CRUX Policy: 7 checks (no letter-text checks), the role found by its title, what is missing turned into questions', pfc0.crux === true && pfc0.audit.max === 7 && pfc0.status === 'BLOCKED' &&
-  pfc0.audit.checks.find(c => c.key === 'ROLE').ok && pfc0.role.role_id === 'PC-024' && pfc0.decisions.some(d => d.key === 'PARTICULARS') && pfc0.decisions.some(d => d.key === 'SAL_APPROVE') &&
+  pfc0.audit.checks.find(c => c.key === 'ROLE').ok && pfc0.role.role_id === 'PC-016' && pfc0.decisions.some(d => d.key === 'PARTICULARS') && pfc0.decisions.some(d => d.key === 'SAL_APPROVE') &&
   !pfc0.decisions.some(d => ['STATE_LEAVE', 'TIME_SPLIT', 'ASG_VALIDATE', 'CHARTER_APPROVAL'].indexOf(d.key) >= 0) && !rows('Doc_Packages').some(p => p.onb_id === CX), JSON.stringify(pfc0.audit.checks.filter(c => !c.ok)));
 const rl = call(hr, 'crux.role', { id: CX });
-ok('Y3. Step 6 shows the CRUX Policy role with its KRAs and KPIs (read-only) and the documents signed at joining', rl.current.role_id === 'PC-024' && rl.current.how === 'title' && rl.detail.kras.length === 2 &&
-  rl.detail.kpis.length === 3 && rl.detail.joining.sign_docs.length === 4 && rl.options.length === 3 && /permission|restricted/.test(err(bm, 'crux.role', { id: CX })));
+ok('Y3. Step 6 shows the CRUX Policy role with its KRAs and KPIs (read-only), the documents and letters by name, the training by name and the books', rl.current.role_id === 'PC-016' && rl.current.how === 'title' && rl.detail.kras.length === 2 &&
+  rl.detail.kpis.length === 3 && rl.detail.joining.sign_docs.length === 4 && rl.detail.joining.sign_docs[0].id === 'GOV-006' && /Code of Business Conduct/.test(rl.detail.joining.sign_docs[0].title) &&
+  rl.detail.joining.instruments.map(x => x.title).join('|') === 'Appointment Letter|Confidentiality, Data Protection & Intellectual Property Undertaking (Employee)|Conflict of Interest & Outside-Interest Declaration' &&
+  rl.detail.joining.training.join() === 'One Crux – the induction' && rl.detail.book === 'role_PC-016' && rl.detail.department_id === 'CH-003' && rl.detail.counts.processes === 3 && rl.detail.counts.checklists === 2 &&
+  rl.detail.responsibilities[0] === 'Plan the day' && rl.options.length === 4 && /permission|restricted/.test(err(bm, 'crux.role', { id: CX })), JSON.stringify(rl.detail.joining));
 const pfc1 = call(hr, 'gov.finalise', { id: CX, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876543210', curr_address: 'Flat 2, Lane 5, Kothrud, Pune 411038' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
 ok('Y4. Answering the form makes it ready; no HR-tool kit is generated; CRUX Policy is not called before Send', pfc1.status === 'READY' && pfc1.audit.score === 7 && !rows('HR_Documents').some(d => d.onb_id === CX) &&
   !(S.cruxCalls || []).some(c => c.path === '/onboarding'), JSON.stringify([pfc1.status, pfc1.missing]));
 const fx = X.cruxFields_(X.onbRow_(CX)), salX = JSON.parse(rows('Salary_Structures').filter(s => s.onb_id === CX).pop().result), basicM = Math.round(salX.earnings.find(e => /^Basic/.test(e.head)).monthly);
-ok('Y5. The pack fields come from the record: monthly pay heads add up to gross, CTC is the approved annual CTC, dates written out, the Company representative named',
-  fx.basic === basicM && fx.basic + fx.hra + fx.other === fx.gross && fx.gross === Math.round(salX.gross_monthly) && fx.ctc === salX.reconciliation.ctc_annual && fx.join_date === '05 January 2027' &&
-  /411038/.test(fx.emp_addr) && /Pune/.test(fx.location) && !!fx.co_rep && !!fx.co_rep_role && fx.work_days === 'Monday to Saturday' && fx.office_start === '10:00 AM' && fx.lunch === '30 minutes' &&
-  pfc1.fields.some(f => f.key === 'ctc' && f.value === fx.ctc), JSON.stringify(fx));
+const shownX = k => (pfc1.fields.find(f => f.key === k) || {}).shown;
+ok('Y5. The pack fields in the letter\'s own formats: monthly pay heads add up to gross, CTC annual, dates as YYYY-MM-DD, HR-042 terms for a Branch Manager (probation 3 months = 90 days, notice 15 / 90 days), hours left to CRUX Policy',
+  fx.basic === basicM && fx.basic + fx.hra + fx.other === fx.gross && fx.gross === Math.round(salX.gross_monthly) && fx.ctc === salX.reconciliation.ctc_annual && fx.join_date === '2027-01-05' && /^\d{4}-\d{2}-\d{2}$/.test(fx.letter_date) &&
+  /411038/.test(fx.emp_addr) && /Pune/.test(fx.location) && !!fx.co_rep && !!fx.co_rep_role && fx.probation === 3 && fx.probation_notice === 15 && fx.notice === 90 && /^CRUX\/HR\/AL\//.test(fx.ref) &&
+  !('work_days' in fx) && !('office_start' in fx) && !('lunch' in fx) && pfc1.fields.some(f => f.key === 'ctc' && f.value === fx.ctc) && shownX('probation') === '3 months (90 days in HR-042)' && shownX('notice') === '90 days' &&
+  shownX('join_date') === '05 January 2027' && /HR-005/.test(shownX('hours')) && pfc1.level.current === 'Team leaders, managers and Branch Managers' && pfc1.level.how === 'suggested' && pfc1.level.options.length === 3, JSON.stringify([fx, pfc1.level]));
 const pvX = call(hr, 'gov.mailPreview', { id: CX });
 ok('Y6. The preview: from hr@, no attachments, the button to the pack, and a note that the link is made when HR sends', pvX.attachments.length === 0 && /Open my joining pack/.test(pvX.html) && /created when HR sends/.test(pvX.body) &&
   /when you click Send/.test(pvX.note) && pvX.to === 'crux.hire.personal@example.com' && /zm\.test@cruxindia\.co\.in/.test(pvX.cc.join(',')));
@@ -554,8 +560,9 @@ const mX0 = (S.relay || []).length;
 call(hr, 'gov.send', { id: CX });
 const posts = (S.cruxCalls || []).filter(c => c.path === '/onboarding'), mX = (S.relay || []).slice(mX0).pop(), oX = X.onbRow_(CX), cpX = X.cruxPack_(oX), pkgX = rows('Doc_Packages').filter(p => p.onb_id === CX);
 ok('Y7. Send: CRUX Policy makes the pack once (role PC-024, the fields shown), the e-mail goes from hr@ with the personal link; recorded on the hire and as a sent package',
-  posts.length === 1 && posts[0].body.designation === 'PC-024' && posts[0].body.contact === 'crux.hire.personal@example.com' && posts[0].body.fields.ctc === fx.ctc &&
-  !!mX && mX.body.to === 'crux.hire.personal@example.com' && mX.body.html.indexOf('https://crux-policy.test/sign/OB-') >= 0 && !mX.body.attachments.length &&
+  posts.length === 1 && posts[0].body.designation === 'PC-016' && posts[0].body.fields.join_date === '2027-01-05' && posts[0].body.fields.notice === 90 && posts[0].body.contact === 'crux.hire.personal@example.com' && posts[0].body.fields.ctc === fx.ctc &&
+  !!mX && mX.body.to === 'crux.hire.personal@example.com' && mX.body.html.indexOf('https://crux-policy.test/sign/#t=OB-') >= 0 && !mX.body.attachments.length && /One Crux – the induction/.test(mX.body.plain) &&
+  JSON.parse(S.props.CRUX_TITLES || '{}')['I-HR-03'] === 'Confidentiality Undertaking (Employee)' && cpX.level === 'Team leaders, managers and Branch Managers' &&
   cpX.id && cpX.sent_at && cpX.status === 'sent' && pkgX.length === 1 && pkgX[0].email_status === 'SENT' && JSON.parse(pkgX[0].readiness).source === 'CRUX_POLICY' &&
   rows('Activity_Log').some(l => l.action === 'CRUX_PACK_SENT' && l.entity_id === CX), JSON.stringify(posts.map(p => p.body.designation)));
 const onbX = call(hr, 'onb.get', { id: CX }), itX = k => (onbX.items || []).find(i => i.key === k) || {};
@@ -582,13 +589,13 @@ ok('Y11. Signing status: opened, then signed (saved only when it changes); the c
   st1.changed && st1.status === 'opened' && st2.changed && st2.status === 'signed' && st2.training_passed === true && st3.changed === false &&
   it2('SIGNED_ACCEPTANCE').status === 'DONE' && it2('POLICY_ACK_RECEIVED').status === 'DONE' && gX.stages.find(s => s.key === 'ACCEPTED').status === 'DONE' &&
   jX2.steps.find(s => s.key === 'SIGNED').status === 'DONE' && gX.crux.pack.status === 'signed' && rows('Activity_Log').filter(l => l.action === 'CRUX_PACK_STATUS' && l.entity_id === CX).length === 2);
-ok('Y12. After the pack went out the role changes only with a reason; an unknown role is refused; requesters cannot touch it', /Give the reason/.test(err(hr, 'crux.roleSet', { id: CX, role_id: 'PC-031' })) &&
-  /not in the CRUX Policy list/.test(err(hr, 'crux.roleSet', { id: CX, role_id: 'PC-999' })) && /permission|restricted/.test(err(bm, 'crux.roleSet', { id: CX, role_id: 'PC-024' })) && /permission|restricted/.test(err(bm, 'crux.packStatus', { id: CX })));
+ok('Y12. After the pack went out the role changes only with a reason; an unknown role is refused; requesters cannot touch it', /Give the reason/.test(err(hr, 'crux.roleSet', { id: CX, role_id: 'PC-024' })) &&
+  /not in the CRUX Policy list/.test(err(hr, 'crux.roleSet', { id: CX, role_id: 'PC-999' })) && /permission|restricted/.test(err(bm, 'crux.roleSet', { id: CX, role_id: 'PC-016' })) && /permission|restricted/.test(err(bm, 'crux.packStatus', { id: CX })));
 const cxF = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'New post', employee: { name: 'Test Crux Analyst', designation: 'MIS Analyst', department: 'Operations', location: 'Mumbai', personal_email: 'crux.analyst@example.com', joining_date: '2027-01-10', comp_basis: 'CTC', comp_amount: 300000, state: 'MH', gender: 'F' } });
 const CF = cxF.record.onb_id, rlF = call(hr, 'crux.role', { id: CF }), pfF = call(hr, 'gov.preflight', { id: CF });
-const rlF2 = call(hr, 'crux.roleSet', { id: CF, role_id: 'PC-040' }), pfF2 = call(hr, 'gov.preflight', { id: CF });
+const rlF2 = call(hr, 'crux.roleSet', { id: CF, role_id: 'PC-028' }), pfF2 = call(hr, 'gov.preflight', { id: CF });
 ok('Y13. A designation CRUX Policy does not have: no role is assumed, the check says to choose one; HR chooses it and the check passes', !rlF.current && pfF.audit.checks.find(c => c.key === 'ROLE').ok === false &&
-  /choose one/.test(pfF.audit.checks.find(c => c.key === 'ROLE').note) && pfF.todo.some(t => t.key === 'ROLE') && rlF2.current.role_id === 'PC-040' && rlF2.current.how === 'chosen' && pfF2.audit.checks.find(c => c.key === 'ROLE').ok);
+  /choose one/.test(pfF.audit.checks.find(c => c.key === 'ROLE').note) && pfF.todo.some(t => t.key === 'ROLE') && rlF2.current.role_id === 'PC-028' && rlF2.current.how === 'chosen' && pfF2.audit.checks.find(c => c.key === 'ROLE').ok);
 set('JOINING_KIT_SOURCE', 'HR_TOOL');
 const pfH = call(hr, 'gov.preflight', { id: CF }), pfHX = call(hr, 'gov.preflight', { id: CX });
 set('JOINING_KIT_SOURCE', 'CRUX_POLICY');
@@ -601,7 +608,34 @@ ok('Y16. The API key is never in an e-mail, a record or a log', leak2.indexOf(S.
 S.cruxOnb[cp2.id].status = 'signed';
 const pX = rows('Onboarding').find(o => o.onb_id === CX); X.withLock_(() => X.writeRow_('Onboarding', pX, { crux_pack: JSON.stringify(Object.assign(JSON.parse(pX.crux_pack), { status: 'sent' })) })); X.finish_();
 const daily = X.cruxDaily_();
-ok('Y17. The daily job refreshes the roles list and the status of open packs', /roles 3/.test(daily) && /Test Crux Hire: signed/.test(daily) && X.cruxPack_(X.onbRow_(CX)).status === 'signed', daily);
+ok('Y17. The daily job refreshes the roles list and the status of open packs', /roles 4/.test(daily) && /Test Crux Hire: signed/.test(daily) && X.cruxPack_(X.onbRow_(CX)).status === 'signed', daily);
+
+/* ---- v7.4: terms from CRUX Policy HR-042 by level, the second name of a role, the books ---- */
+const lv0 = call(hr, 'gov.preflight', { id: CF });
+ok('Y18. The level is suggested from the role (HR Executive → staff: notice 15 / 30 days); HR changes it in one step and the terms follow; a level CRUX Policy does not have is refused; requesters cannot',
+  lv0.level.current === 'Staff and executives' && (() => { const r = call(hr, 'crux.levelSet', { id: CF, level: 'AVP and above' }); return r.level.current === 'AVP and above' && r.level.how === 'chosen' &&
+    X.cruxFields_(X.onbRow_(CF)).probation_notice === 30 && X.cruxFields_(X.onbRow_(CF)).notice === 90; })() && /Choose one of the levels/.test(err(hr, 'crux.levelSet', { id: CF, level: 'Interns' })) &&
+  /permission|restricted/.test(err(bm, 'crux.levelSet', { id: CF, level: 'Staff and executives' })) && rows('Activity_Log').some(l => l.action === 'CRUX_LEVEL_SET' && l.entity_id === CF), JSON.stringify(lv0.level));
+call(hr, 'crux.levelSet', { id: CF, level: 'Staff and executives' });
+ok('Y19. A role found by its second name ("Zonal Manager" → Zonal Head / Zonal Manager); a near name is only suggested', X.cruxRoleMatch_('Zonal Manager').role_id === 'PC-014' && X.cruxRoleMatch_('Zonal Manager').how === 'title' &&
+  X.cruxRoleMatch_('Field Executive').role_id === 'PC-024' && X.cruxRoleMatch_('Senior Zonal Manager').how === 'similar');
+const bkR = call(hr, 'crux.book', { role_id: 'PC-016' }), bkD = call(hr, 'crux.book', { dept_id: 'CH-003' });
+ok('Y20. The role book and the department book open from a fresh CRUX Policy link; no book is said plainly; requesters cannot', /^https:\/\/storage\.test\/books\/role_PC-016\.pdf/.test(bkR.url) && bkR.pages === 539 && bkR.minutes === 10 &&
+  /dept_CH-003/.test(bkD.url) && /no book for this role/.test(err(hr, 'crux.book', { role_id: 'PC-014' })) && /permission|restricted/.test(err(bm, 'crux.book', { role_id: 'PC-016' })));
+delete S.cache.CRUXTERMS; S.cruxTermsBroken = true;
+const pfT = call(hr, 'gov.preflight', { id: CF });
+delete S.cache.CRUXTERMS; S.cruxTermsBroken = false; S.cruxTermsRows = [['Probation', '100 days', '100 days', '100 days'], ['Notice during probation (either side)', '15 days', '15 days', '30 days'], ['Notice after confirmation (either side)', '30 days', '90 days', '90 days']];
+const pfT2 = call(hr, 'gov.preflight', { id: CX });
+delete S.cache.CRUXTERMS; S.cruxTermsRows = null;
+const pfT3 = call(hr, 'gov.preflight', { id: CX });
+ok('Y21. If CRUX Policy\'s terms cannot be read, or probation is not in whole months for its letter, nothing can be sent and the form says why; once fixed it is ready again',
+  pfT.status === 'BLOCKED' && pfT.missing.some(m => /Standard terms from CRUX Policy – .*no "Standard requirements" table/.test(m)) && pfT2.status === 'BLOCKED' && pfT2.missing.some(m => /100 days.*whole months/.test(m)) &&
+  pfT3.missing.every(m => !/Standard terms|whole months/.test(m)), JSON.stringify([pfT.missing, pfT2.missing, pfT3.missing]));
+const reads0 = S.cruxDocReads || 0; call(hr, 'crux.role', { id: CX }); call(hr, 'crux.role', { id: CX }); call(hr, 'gov.preflight', { id: CF });
+const pfC = call(hr, 'gov.preflight', { id: CF });
+ok('Y23. A hire with no HR-tool Position Charter is not held up by it on CRUX Policy (the role comes from CRUX Policy); other open issues still count',
+  pfC.audit.checks.find(c => c.key === 'OPEN').ok && !pfC.decisions.some(d => d.key === 'CHARTER_MISSING') && X.govDisc_(X.onbRow_(CF)).some(d => d.key === 'CHARTER_MISSING'), JSON.stringify(pfC.audit.checks.filter(c => !c.ok)));
+ok('Y22. Titles and terms are cached: opening the role and the form again does not read CRUX Policy documents again', (S.cruxDocReads || 0) === reads0, String((S.cruxDocReads || 0) - reads0));
 }
 
 console.log(results.join('\n'));

@@ -99,6 +99,14 @@ if (process.argv.indexOf('--v2') > 0) {
   if (process.argv.indexOf('--dup') > 0) { X.withLock_(() => X.append_('Users', { user_id: '', email: 'Branch.Pune@cruxindia.co.in', name: 'Pune duplicate', roles: 'REQUESTER', status: 'ACTIVE', created_at: new Date().toISOString() })); X.finish_(); }
   global.__DEMO = { reqba: pq.req_id, onbcx: ocx.onb_id, onbba: oba.onb_id, onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: byType('APPOINTMENT_LETTER'), comp: byType('COMP_ANNEXURE'), agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
 }
+/* ---- optional CRUX Policy demo (node tests/ui_server.js 8768 --gov --crux): the link on the mock CRUX Policy, a Branch Manager ready to send ---- */
+if (process.argv.indexOf('--crux') > 0) {
+  call(A, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'test-crux-key-0001' }); set('JOINING_KIT_SOURCE', 'CRUX_POLICY');
+  const e = call(T.hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Branch opening', employee: { name: 'Test Crux Hire', designation: 'Branch Manager', department: 'Operations',
+    location: 'Pune, Maharashtra', personal_email: 'crux.hire.personal@example.com', joining_date: '2027-01-05', comp_basis: 'CTC', comp_amount: 420000, state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
+  call(T.hr, 'gov.finalise', { id: e.record.onb_id, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876543210', curr_address: 'Flat 2, Lane 5, Kothrud, Pune 411038' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+  global.__DEMO = Object.assign(global.__DEMO || {}, { crux: e.record.onb_id });
+}
 const read = f => fs.readFileSync(path.join(SRC, f), 'utf8');
 const shim = `<script>window.google = { script: { run: (function () { function mk(ok, ko) { return { withSuccessHandler: f => mk(f, ko), withFailureHandler: f => mk(ok, f),
   api: (t, m, a) => fetch('/api', { method: 'POST', body: JSON.stringify({ t: t, m: m, a: a }) }).then(r => r.text()).then(s => ok && ok(s)).catch(e => ko && ko(e)) }; } return mk(); })() } };</script>`;

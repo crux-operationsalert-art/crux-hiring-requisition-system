@@ -269,3 +269,33 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 **Status.** Version 48 (key box) and Version 49 (the pack flow, switched off until chosen) live. Unit 176 / 215 / 151 (v3 + 26 new: X1–X9, Y0–Y17), sweep 0 errors, UI 58 / 42 / 33, live-copy crawl clean.
 **Open.** (1) The user adds the API address and key in Admin › Settings and tests the link. (2) Field formats of POST /onboarding (monthly/yearly amounts, date and wording formats) – the example from the CRUX link code is requested; then switch new packs to CRUX Policy. (3) Whether `contact` should carry the e-mail or the mobile.
 **Risks.** CRUX Policy has no endpoint to withdraw an earlier link (listed in the gap document); a replaced link stays valid in CRUX Policy until it adds one.
+
+## v7.4 – 25-Dec-2026: CRUX Policy link checked both ways; signing explored; packs in CRUX Policy's own terms
+**Request (00:32 IST).** "See if the two way communication is happening to send details to the tool too and not just receive it / Also if we are able use the document signing feature in the policy tool and what all we can do and how all we can utilise it / Then we will build around that and delete the documents and features that are not needed anymore in this tool."
+
+**Verified live (evidence in the Apps Script log, 25-Dec 00:10–01:01 IST).**
+| Direction | Call | Result |
+|---|---|---|
+| CRUX Policy → HR tool | GET /ping, /roles, /roles/PC-016, /departments, /documents/{id}, /books | 43 roles (KRAs, KPIs, processes, joining documents per role), 16 departments, policy text, 60 role/department/client books (PDF links valid 10 min) |
+| HR tool → CRUX Policy | POST /onboarding (TEST pack, contact hr@) | Pack S-0007 (id 9) "Joining documents – Branch Manager": 10 documents + 3 letters, personal signing link |
+| CRUX Policy → HR tool | GET /onboarding/9 | status "sent", created_by "HRMS (API)", training_passed false |
+
+**Signing (read on the live signing page; nothing ticked or signed).** Personal link → training first ("One Crux – the induction", about 15 minutes, short assessment; signing opens only after passing) → each of 10 documents read and confirmed (Code of Business Conduct GOV-006, HR-005, HR-010, HR-011 POSH, IT-001, IT-003, HR-035, IT-019, position charter, department charter) → 3 letters accepted with typed name and drawn signature (I-HR-02 Appointment Letter, I-HR-03 Confidentiality/Data Protection/IP Undertaking, I-HR-05 Conflict of Interest declaration); about 34 minutes. Status back: sent / opened / signed, training passed. Not in the API: other letters, BA packs, withdrawing a link, signed copies, events, a preview, the letters' field list.
+
+**Findings and fixes (v7.4).**
+| # | Finding | Fix |
+|---|---|---|
+| F1 | The appointment letter's fields are typed: dates YYYY-MM-DD, probation in months, notices in days, lunch in minutes, office hours 24h; pay heads monthly, CTC annual. The HR tool sent words ("100 calendar days", "05 January 2027") that would print as "on probation for 100 calendar days months". | Fields sent in the letter's formats; working days, hours and lunch no longer sent (the letter prints CRUX Policy's HR-005 standard). The send form shows each value as the letter reads it. |
+| F2 | CRUX Policy HR-042 (v1.0, confirmed by the HR head 20-Dec) sets probation 90 days for all; notice 15/30 days (staff), 15/90 days (team leaders, managers, Branch Managers), 30/90 days (AVP and above). The HR tool's master spec (10-Dec) says 100 days, 15 days / one month, 30-minute lunch. | Packs take HR-042's terms, read live from CRUX Policy (cached 6 h); the level is suggested from the role and HR confirms it in the send form (one select). Admin › CRUX Policy link lists the terms in force. **Decision D1 below.** |
+| F3 | HR-042 says 90 days; the letter counts months → the pack carries 3 months. | Shown to HR as "3 months (90 days in HR-042)"; a non-whole-month probation blocks sending with the reason. Asked of CRUX Policy (needs list, item 1). |
+| F4 | Live role shapes differ from the first build: training is a course key, documents are ids, responsibilities are objects; a role detail can exceed the cache limit. | Role card shows training, documents and letters by name, the role and department books, version and counts; the cached copy leaves out process maps. |
+| F5 | Titles can carry two names ("Zonal Head / Zonal Manager"). | Each name matches on its own. |
+| F6 | A hire with no HR-tool Position Charter was blocked by CHARTER_MISSING even on CRUX Policy. | Ignored for CRUX packs (the role comes from CRUX Policy). |
+| F7 | updateFromGitHub took a stale "main" when the GitHub API was rate-limited. | Commit found from git's ref list, then the commits feed, then the API; last resort cache-busted, and the log says which. |
+
+**Decisions needed (user).**
+- D1 – Terms for new joiners: CRUX Policy HR-042 (90 days probation; notice 90 days after confirmation for managers and above; 60-minute lunch) or the HR tool's master spec (100 days; one month; 30 minutes). Packs from CRUX Policy follow HR-042 unless told otherwise.
+- D2 – Which HR-tool parts to delete once new packs come from CRUX Policy (list in the report; nothing deleted yet).
+- D3 – Test pack S-0007 can be deleted in CRUX Policy (no API to delete it).
+
+**Status.** Unit 176 / 215 / 157 (v3 + 6 new: Y18–Y23, Y3/Y5/Y7 rewritten to the live shapes), UI 58 / 42 / 33 + new CRUX UI suite 7/7 (tests/ui_test_crux.py), sweep 0 errors. Needs list updated (15 items). JOINING_KIT_SOURCE stays HR_TOOL until D1.

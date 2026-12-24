@@ -80,6 +80,8 @@ function cruxTest_(ctx) {
     out.ms = Date.now() - t0;
     try { out.roles = cruxSyncRoles_(ctx, p.roles_hash).count; out.ok = true; }
     catch (e) { out.note = 'The link works, but the roles list could not be read: ' + String(e.message || e).slice(0, 250); }
+    try { const t = cruxTerms_(true); out.terms = { doc: t.doc, version: t.version, levels: t.levels }; }
+    catch (e) { out.terms_note = String(e.message || e).slice(0, 250); }
   } catch (e) { out.note = String(e.message || e).slice(0, 300); }
   cruxMetaPut_({ test: out });
   audit_(ctx, 'CRUX_TEST', 'System', 'CRUX_POLICY', '', 'link', '', out.ok ? 'OK' : 'FAILED', out.ok ? out.roles + ' roles' : out.note);
@@ -123,14 +125,16 @@ function cruxMode_(o) {
 function cruxRoles_() { try { return readAll_('Policy_Roles'); } catch (e) { return []; } }
 function cruxNorm_(s) { return String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim(); }
 function cruxAliases_(r) { const a = J_(r.aliases, null); return (Array.isArray(a) ? a : String(r.aliases || '').split(/[,;]/)).map(cruxNorm_).filter(Boolean); }
+/** A CRUX Policy title can carry two names ("Zonal Head / Zonal Manager"): each one matches on its own. */
+function cruxTitleParts_(title) { return [cruxNorm_(title)].concat(String(title || '').split(/\s+\/\s+/).map(cruxNorm_)).filter((v, i, a) => v && a.indexOf(v) === i); }
 /** The CRUX Policy role for a designation: exact title, then an alias; otherwise the closest title, offered only as a suggestion. */
 function cruxRoleMatch_(designation) {
   const roles = cruxRoles_(), d = cruxNorm_(designation);
   if (!d || !roles.length) return null;
-  let r = roles.find(x => cruxNorm_(x.title) === d); if (r) return { role_id: r.role_id, title: r.title, how: 'title' };
+  let r = roles.find(x => cruxTitleParts_(x.title).indexOf(d) >= 0); if (r) return { role_id: r.role_id, title: r.title, how: 'title' };
   r = roles.find(x => cruxAliases_(x).indexOf(d) >= 0); if (r) return { role_id: r.role_id, title: r.title, how: 'alias' };
   const dw = d.split(' ').filter(w => w.length > 1);
-  const score = x => { const tw = cruxNorm_(x.title).split(' ').filter(w => w.length > 1); return dw.filter(w => tw.indexOf(w) >= 0).length / Math.max(dw.length, tw.length, 1); };
+  const score = x => Math.max.apply(null, cruxTitleParts_(x.title).map(p => { const tw = p.split(' ').filter(w => w.length > 1); return dw.filter(w => tw.indexOf(w) >= 0).length / Math.max(dw.length, tw.length, 1); }).concat([0]));
   const best = roles.map(x => ({ x: x, s: score(x) })).sort((a, b) => b.s - a.s)[0];
   return best && best.s >= 0.5 ? { role_id: best.x.role_id, title: best.x.title, how: 'similar', score: Math.round(best.s * 100) / 100 } : null;
 }
@@ -150,19 +154,54 @@ function cruxRoleDetail_(roleId) {
   const key = 'CRUXROLE:' + roleId + ':' + String(cruxMeta_().roles_hash || '').slice(0, 40), c = CacheService.getScriptCache();
   const hit = c.get(key); if (hit) return J_(hit, null);
   const d = cruxCall_('get', '/roles/' + encodeURIComponent(roleId)), role = d.role && typeof d.role === 'object' ? d.role : d;
-  try { const s = JSON.stringify(role); if (s.length < 95000) c.put(key, s, 21600); } catch (e) { /* not cached */ }
-  return role;
+  // the process maps and checklists stay in CRUX Policy (and in the role book); the pages need only their number
+  const lite = Object.assign({}, role, { processes: undefined, docs: undefined, steps: undefined, checks: undefined,
+    processes_count: Array.isArray(role.processes) ? role.processes.length : num_(role.processes), forms_count: Array.isArray((role.docs || {}).forms) ? role.docs.forms.length : 0 });
+  try { const s = JSON.stringify(lite); if (s.length < 95000) c.put(key, s, 21600); } catch (e) { /* not cached */ }
+  return JSON.parse(JSON.stringify(lite));
 }
 function cruxText_(x) { return typeof x === 'string' ? x : x && typeof x === 'object' ? String(x.title || x.name || x.text || x.label || x.id || '') : String(x === undefined || x === null ? '' : x); }
-/** The role as the browser shows it: read-only, exactly as CRUX Policy gives it. */
+/** Titles of CRUX Policy documents and letters. Documents: GET /documents/{id} (cached six hours). Letters (I-…) have no document route:
+ *  their titles are learned from the packs CRUX Policy makes; the three joining letters are known from the first pack. */
+var CRUX_KNOWN_TITLES_ = { 'I-HR-02': 'Appointment Letter', 'I-HR-03': 'Confidentiality, Data Protection & Intellectual Property Undertaking (Employee)', 'I-HR-05': 'Conflict of Interest & Outside-Interest Declaration' };
+var CRUX_TITLES_PROP_ = 'CRUX_TITLES';
+function cruxRememberTitles_(items) {
+  const add = {}; (items || []).forEach(x => { if (x && x.id && x.title) add[String(x.id).slice(0, 40)] = String(x.title).slice(0, 140); });
+  if (!Object.keys(add).length) return;
+  try {
+    const t = Object.assign(J_(props_().getProperty(CRUX_TITLES_PROP_) || '', {}) || {}, add);
+    let keys = Object.keys(t); while (keys.length && JSON.stringify(keys.reduce((m, k) => (m[k] = t[k], m), {})).length > 8000) keys = keys.slice(1);   // a property holds 9 KB
+    props_().setProperty(CRUX_TITLES_PROP_, JSON.stringify(keys.reduce((m, k) => (m[k] = t[k], m), {}))); DB_.props = null;
+  } catch (e) { console.error('titles not kept', e); }
+}
+function cruxDocTitles_(ids) {
+  const c = CacheService.getScriptCache(), known = Object.assign({}, CRUX_KNOWN_TITLES_, J_(props_().getProperty(CRUX_TITLES_PROP_) || '', {}) || {}), out = {}, need = [];
+  (ids || []).filter(Boolean).forEach(id => { const hit = known[id] || c.get('CRUXDOC:' + id); if (hit) out[id] = hit; else if (!/^I-/.test(id) && need.indexOf(id) < 0) need.push(id); });
+  if (need.length && cruxReady_()) try {
+    const base = cruxUrl_(), key = cruxKey_();
+    UrlFetchApp.fetchAll(need.slice(0, 30).map(id => ({ url: base + '/documents/' + encodeURIComponent(id), method: 'get', muteHttpExceptions: true, headers: { 'x-api-key': key, Accept: 'application/json' } })))
+      .forEach((r, n) => { const d = r.getResponseCode() === 200 ? J_(r.getContentText(), null) : null; if (d && d.title) { out[need[n]] = str_(d.title, 300); c.put('CRUXDOC:' + need[n], out[need[n]], 21600); } });
+  } catch (e) { /* the ids are shown instead */ }
+  return out;
+}
+/** The role as the browser shows it: read-only, exactly as CRUX Policy gives it (documents and letters with their titles, the training by name). */
 function cruxRoleView_(d) {
   d = d || {}; const arr = v => Array.isArray(v) ? v : [], j = d.joining || {};
-  return { id: str_(d.id, 40), title: str_(d.title, 200), department: str_(d.department_name || d.department, 120), reports_to: cruxText_(d.reports_to).slice(0, 120), purpose: str_(d.purpose, 3000),
+  const cmap = d.courses && typeof d.courses === 'object' && !Array.isArray(d.courses) ? d.courses : {};
+  const course = k => str_(cmap[k] === undefined ? k : cruxText_(cmap[k]), 200);
+  const ids = v => arr(v).map(cruxText_).map(x => str_(x, 60)).filter(Boolean);
+  const signIds = ids(j.sign_docs), instIds = ids(j.instruments), T = cruxDocTitles_(signIds.concat(instIds)), doc = id => ({ id: id, title: T[id] || '' });
+  const training = (Array.isArray(j.training) ? j.training : j.training ? [j.training] : []).map(cruxText_).filter(Boolean);
+  return { id: str_(d.id, 40), title: str_(d.title, 200), department: str_(d.department_name || d.department, 120), department_id: str_(d.department, 40), reports_to: cruxText_(d.reports_to).slice(0, 120), purpose: str_(d.purpose, 3000),
+    status: str_(d.status, 120), version: str_(d.version, 20), updated_at: str_(d.updated_at, 40), book: str_(d.book, 80),
     responsibilities: arr(d.responsibilities).slice(0, 60).map(x => cruxText_(x).slice(0, 600)),
     kras: arr(d.kras).slice(0, 30).map((k, i) => ({ n: k && k.n !== undefined ? k.n : i + 1, title: str_(k && k.title, 300), desc: str_(k && k.desc, 1500), kpis: arr(k && k.kpis).slice(0, 30) })),
     kpis: arr(d.kpis).slice(0, 80).map((k, i) => ({ n: k && k.n !== undefined ? k.n : i + 1, text: cruxText_(k).slice(0, 800) })),
-    joining: { sign_docs: arr(j.sign_docs).map(cruxText_).filter(Boolean), instruments: arr(j.instruments).map(cruxText_).filter(Boolean), training: arr(j.training).map(cruxText_).filter(Boolean), courses: arr(j.courses).map(cruxText_).filter(Boolean) } };
+    joining: { sign_docs: signIds.map(doc), instruments: instIds.map(doc), training: training.map(course), courses: ids(j.courses).map(course) },
+    counts: { processes: num_(d.processes_count) || arr(d.processes).length, checklists: num_(d.forms_count) || arr((d.docs || {}).forms).length } };
 }
+/** A title for the e-mail and the page, whichever shape the snapshot has (older packs kept plain titles). */
+function cruxDocName_(x) { return typeof x === 'string' ? x : x ? String(x.title || x.id || '') : ''; }
 
 /** Step 6 on the hire page: the role, a suggestion when the designation has no exact match, the list to choose from, and the KRAs/KPIs. */
 function cruxRoleGet_(ctx, a) {
@@ -189,11 +228,26 @@ function cruxRoleSet_(ctx, a) {
   return cruxRoleGet_(ctx, { id: a.id });
 }
 
+/** A fresh link to a CRUX Policy book (PDF): the role book (role_id) or the department book (dept_id). CRUX Policy's links last ten minutes. */
+function cruxBook_(ctx, a) {
+  govReq_(ctx); a = a || {};
+  let key = '', what = a.role_id ? 'role' : 'department';
+  if (a.role_id) key = str_(cruxRoleDetail_(str_(a.role_id, 40)).book, 80);
+  else if (a.dept_id) key = str_((cruxCall_('get', '/departments/' + encodeURIComponent(str_(a.dept_id, 40))) || {}).book, 80);
+  if (!key) throw new Error('CRUX Policy has no book for this ' + what + '.');
+  const b = cruxCall_('get', '/books/' + encodeURIComponent(key));
+  if (!/^https:\/\//i.test(String(b.url || ''))) throw new Error('CRUX Policy did not return a link to the book.');
+  return { url: String(b.url), file: str_(b.file, 200), pages: num_(b.pages), mb: Math.round(num_(b.bytes) / 104857.6) / 10, minutes: Math.round((num_(b.expires_in) || 600) / 60) };
+}
+
+/** Open issues on the record that matter for a CRUX Policy pack. A missing HR-tool Position Charter does not: the role, KRAs and KPIs come from CRUX Policy. */
+var CRUX_SKIP_DISC_ = ['CHARTER_MISSING'];
+function cruxDisc_(o) { return govDisc_(o).filter(d => CRUX_SKIP_DISC_.indexOf(d.key) < 0); }
 /* ---------------- Readiness: what the pack needs (the same shape as the HR-tool kit's readiness, so the joining-details form works unchanged) ---------------- */
 function cruxChecks_(o) {
   const P = govPart_(o), em = kitEmailProblem_(o.issue_email || o.personal_email || o.official_email), role = cruxRoleFor_(o);
   const sal = salCurrent_(o.onb_id), r = sal ? J_(sal.result, null) : null, rc = r ? r.reconciliation || {} : {}, inp = sal ? J_(sal.inputs, {}) : {};
-  const sg = govSignatory_(o), open = govDisc_(o).filter(x => !x.resolved && x.blocking);
+  const sg = govSignatory_(o), open = cruxDisc_(o).filter(x => !x.resolved && x.blocking);
   const pin = a => /\b\d{6}\b/.test(String(a || '').replace(/\s(?=\d{3}\b)/g, ''));
   const partM = [em && 'personal e-mail – ' + em, !str_(P.mobile) && 'mobile', !str_(P.curr_address) && 'current address', str_(P.curr_address) && !pin(P.curr_address) && 'current address has no PIN code'].filter(Boolean);
   const posM = [!govPlace_(o) && 'place of work', !(o.joining_date && o.joining_date_status === 'CONFIRMED') && 'confirmed date of joining'].filter(Boolean);
@@ -215,7 +269,7 @@ function cruxReadiness_(o) {
   const audit = cruxChecks_(o), fail = k => audit.checks.some(c => c.key === k && !c.ok), note = k => (audit.checks.find(c => c.key === k) || {}).note || '';
   const recipient = o.issue_email || o.personal_email || '';
   const sal = salCurrent_(o.onb_id), inp = sal ? J_(sal.inputs, {}) : {};
-  const decisions = govDisc_(o).filter(d => !d.resolved && d.blocking).map(d => govDecisionFor_(o, d));
+  const decisions = cruxDisc_(o).filter(d => !d.resolved && d.blocking).map(d => govDecisionFor_(o, d));
   const salOpt = sal ? { key: 'SAL_OPTIONS', type: 'sal_options', text: 'Provident Fund and TDS for this employee.', pf: str_(inp.pf_applicable).toUpperCase() || ((J_(sal.result, {}).pf || {}).applies ? 'YES' : 'NO'),
     tds: str_(inp.tds_deduct).toUpperCase() || 'YES', pf_mandatory: !(J_(sal.result, {}).pf || {}).above_ceiling } : null;
   if (salOpt && (!str_(inp.pf_applicable) || !str_(inp.tds_deduct))) decisions.push(salOpt);
@@ -238,35 +292,84 @@ function cruxReadiness_(o) {
   const fails = audit.checks.filter(c => !c.ok).map(c => c.label.split(' (')[0] + (c.note ? ' – ' + c.note : ''));
   return { crux: true, audit: audit, per_document: { CRUX_PACK: fails }, ready: fails.length ? [] : ['CRUX_PACK'], not_ready: fails.length ? ['CRUX_PACK'] : [],
     send_blockers: (recipient ? [] : ['Recipient email not recorded']).concat(fails), decisions: decisions, todo: todo, review: review, recipient: recipient,
-    policies_available: [], policies_missing: [], warnings: govDisc_(o).filter(d => !d.resolved && !d.blocking).map(d => d.key + ': ' + d.text) };
+    policies_available: [], policies_missing: [], warnings: cruxDisc_(o).filter(d => !d.resolved && !d.blocking).map(d => d.key + ': ' + d.text) };
+}
+
+/* ---------------- Standard terms from CRUX Policy: HR-042 sets probation and notice by level ---------------- */
+var CRUX_TERMS_DOC_ = 'HR-042';
+/** HR-042's "Standard requirements" table, read from CRUX Policy (cached six hours; fresh=true reads it again): each level with probation and notice in days. */
+function cruxTerms_(fresh) {
+  const c = CacheService.getScriptCache(), hit = fresh ? null : J_(c.get('CRUXTERMS') || '', null); if (hit && hit.levels) return hit;
+  const d = cruxCall_('get', '/documents/' + CRUX_TERMS_DOC_), name = CRUX_TERMS_DOC_ + (d.title ? ' (' + str_(d.title, 120) + ')' : '');
+  const sec = (d.sections || []).find(x => /standard requirements/i.test(String(x && x.h || ''))) || {};
+  const tb = ((sec.blocks || []).find(b => b && b.t && Array.isArray(b.t.rows)) || {}).t;
+  if (!tb) throw new Error('CRUX Policy ' + name + ' has no "Standard requirements" table, so probation and notice cannot be read.');
+  const row = re => (tb.rows.find(r => re.test(String((r || [])[0] || ''))) || []).slice(1);
+  const days = v => { const m = /(\d+)\s*days?/i.exec(String(v || '')); return m ? Number(m[1]) : 0; };
+  const pr = row(/^probation$/i), np = row(/notice during probation/i), nc = row(/notice after confirmation/i);
+  const levels = (tb.cols || []).slice(1).map((label, i) => ({ label: str_(label, 120), probation: days(pr[i]), probation_notice: days(np[i]), notice: days(nc[i]) }));
+  if (!levels.length || levels.some(l => !l.label || !l.probation || !l.probation_notice || !l.notice)) throw new Error('CRUX Policy ' + name + ': probation and notice could not be read in days for every level.');
+  const out = { doc: CRUX_TERMS_DOC_, title: str_(d.title, 200), version: str_(d.version, 20), updated_at: str_(d.updated_at, 40), levels: levels };
+  c.put('CRUXTERMS', JSON.stringify(out), 21600); return out;
+}
+/** A first guess of the HR-042 level from the role's title; HR confirms or changes it in the send form. */
+function cruxLevelGuess_(terms, title) {
+  const t = String(title || '').toLowerCase(), L = terms.levels, pick = re => L.find(l => re.test(l.label.toLowerCase()));
+  const top = pick(/avp|above/), mid = pick(/manager|leader/), base = pick(/staff|executive/) || L[0];
+  if (top && (/\b(avp|vp|vice president|chief|chairman|director|company secretary)\b/.test(t) || /national head|\bhead\s*[–-]/.test(t))) return top;
+  if (mid && /\b(manager|team leader|leader|head|supervisor)\b/.test(t)) return mid;
+  return base;
+}
+/** This hire's level: chosen by HR, or guessed from the CRUX Policy role. */
+function cruxLevelFor_(o, terms) {
+  terms = terms || cruxTerms_(); const pk = cruxPack_(o), role = cruxRoleFor_(o);
+  const chosen = pk.level ? terms.levels.find(l => l.label === pk.level) : null;
+  return Object.assign({}, chosen || cruxLevelGuess_(terms, role ? role.title : o.designation), { how: chosen ? 'chosen' : 'suggested' });
+}
+function cruxLevelSet_(ctx, a) {
+  govReq_(ctx); a = a || {};
+  const terms = cruxTerms_(), lv = terms.levels.find(l => l.label === str_(a.level, 120));
+  if (!lv) throw new Error('Choose one of the levels in CRUX Policy ' + terms.doc + '.');
+  withLock_(() => {
+    const o = onbRow_(a.id), pk = cruxPack_(o); if (pk.level === lv.label) return;
+    writeRow_('Onboarding', o, { crux_pack: JSON.stringify(Object.assign({}, pk, { level: lv.label })), updated_at: now_() });
+    audit_(ctx, 'CRUX_LEVEL_SET', 'Onboarding', o.onb_id, o.req_id, 'level', pk.level || '', lv.label, 'Level for probation and notice (CRUX Policy ' + terms.doc + ')');
+  });
+  return cruxPreflight_(ctx, a.id);
 }
 
 /* ---------------- The pack: fields, the e-mail with the personal link, sending, signing status ---------------- */
 var CRUX_ST_LABEL_ = { sent: 'link sent – not opened yet', opened: 'opened – not signed yet', signed: 'signed', revoked: 'link withdrawn in CRUX Policy' };
-/** Working days, office hours and lunch from the standard terms text ("Monday to Saturday, 10:00 AM to 7:00 PM, including a 30-minute lunch break"). */
-function cruxHours_(t) {
-  const s = String(t.hours || ''), tm = s.match(/(\d{1,2}[:.]\d{2}\s*[AP]M)\s*(?:to|–|-)\s*(\d{1,2}[:.]\d{2}\s*[AP]M)/i), days = s.match(/^([A-Za-z]+day\s+to\s+[A-Za-z]+day)/i), lunch = s.match(/(\d+)[- ]minute/i);
-  return { work_days: days ? days[1] : 'Monday to Saturday', office_start: tm ? tm[1].toUpperCase() : '10:00 AM', office_end: tm ? tm[2].toUpperCase() : '7:00 PM', lunch: lunch ? lunch[1] + ' minutes' : '30 minutes' };
-}
-/** What CRUX Policy prints in the pack – from this hire's confirmed joining details, standard terms and approved salary structure. */
+/**
+ * What CRUX Policy prints in the pack: this hire's confirmed joining details, the approved salary structure and HR-042's terms for the hire's level.
+ * Formats follow CRUX Policy's appointment letter: dates as YYYY-MM-DD, probation in months, notice in days, pay as plain numbers.
+ * Working days, office hours and lunch are not sent: the letter prints CRUX Policy's own standard (HR-005).
+ */
 function cruxFields_(o) {
-  const sal = salCurrent_(o.onb_id), r = sal ? J_(sal.result, {}) || {} : {}, P = govPart_(o), sg = govSignatory_(o), t = Object.assign({}, GOV_STANDARD_TERMS_, govTerms_(o)), hrs = cruxHours_(t);
+  const sal = salCurrent_(o.onb_id), r = sal ? J_(sal.result, {}) || {} : {}, P = govPart_(o), sg = govSignatory_(o), lv = cruxLevelFor_(o);
   const earn = re => Math.round(num_(((r.earnings || []).find(x => re.test(x.head)) || {}).monthly));
   const basic = earn(/^Basic/i), hra = earn(/House Rent|\bHRA\b/i), gross = Math.round(num_(r.gross_monthly));
   const erPf = Math.round((r.employer || []).filter(x => /Employer PF|EPF admin/i.test(x.head)).reduce((a, x) => a + num_(x.monthly), 0));
-  const clip = (s, re) => String(s || '').replace(re, '').trim();
-  return { emp_code: str_(o.employee_code, 40), emp_addr: str_(P.curr_address, 300), location: kitPlaceFull_(o) || govPlace_(o), join_date: longDate_(o.joining_date), letter_date: longDate_(today_()),
-    ref: govRef_(o, num_(cruxPack_(o).version) + 1),
-    probation: clip(t.probation, /\s*from the date of joining\s*$/i), probation_notice: clip(t.notice_probation, /\s*or salary in lieu\s*$/i), notice: clip(t.notice_confirmed, /\s*or salary in lieu\s*$/i),
-    work_days: hrs.work_days, office_start: hrs.office_start, office_end: hrs.office_end, lunch: hrs.lunch,
+  const iso = v => (/^(\d{4}-\d{2}-\d{2})/.exec(String(v || '')) || [])[1] || '';
+  if (lv.probation % 30) throw new Error('CRUX Policy ' + CRUX_TERMS_DOC_ + ' sets probation at ' + lv.probation + ' days, but its appointment letter counts probation in whole months – CRUX Policy has to change the letter first.');
+  return { emp_code: str_(o.employee_code, 40), emp_addr: str_(P.curr_address, 300), location: kitPlaceFull_(o) || govPlace_(o), join_date: iso(o.joining_date), letter_date: today_(),
+    ref: govRef_(o, num_(cruxPack_(o).version) + 1).replace('/APPT/', '/AL/'),
+    probation: lv.probation / 30, probation_notice: lv.probation_notice, notice: lv.notice,
     basic: basic, hra: hra, other: Math.max(0, gross - basic - hra), gross: gross, employer_pf: erPf, ctc: Math.round(num_((r.reconciliation || {}).ctc_annual)),
     co_rep: str_(sg.name, 120), co_rep_role: str_(sg.designation, 120) };
 }
 /** The same field labels HR sees before sending – so what CRUX Policy prints is checked by a person first. */
 var CRUX_FIELD_LABELS_ = [['emp_code', 'Employee code'], ['emp_addr', 'Address in the letter'], ['location', 'Place of work'], ['join_date', 'Date of joining'], ['letter_date', 'Letter date'], ['ref', 'Reference'],
-  ['probation', 'Probation'], ['probation_notice', 'Notice during probation'], ['notice', 'Notice after confirmation'], ['work_days', 'Working days'], ['office_start', 'Office starts'], ['office_end', 'Office ends'], ['lunch', 'Lunch'],
+  ['probation', 'Probation'], ['probation_notice', 'Notice during probation'], ['notice', 'Notice after confirmation'],
   ['basic', 'Basic (₹ a month)'], ['hra', 'HRA (₹ a month)'], ['other', 'Other allowances (₹ a month)'], ['gross', 'Gross (₹ a month)'], ['employer_pf', 'Employer PF (₹ a month)'], ['ctc', 'CTC (₹ a year)'],
   ['co_rep', 'Signs for the Company'], ['co_rep_role', 'Their designation']];
+/** The fields as HR reads them in the form (the raw value goes to CRUX Policy; "shown" is how the letter reads). */
+function cruxFieldsShown_(f, lv) {
+  const shown = { join_date: longDate_(f.join_date), letter_date: longDate_(f.letter_date) + ' (the day the pack is made)', probation: f.probation + ' months (' + lv.probation + ' days in ' + CRUX_TERMS_DOC_ + ')',
+    probation_notice: f.probation_notice + ' days', notice: f.notice + ' days' };
+  return CRUX_FIELD_LABELS_.map(l => ({ key: l[0], label: l[1], value: f[l[0]], shown: shown[l[0]] }))
+    .concat([{ key: 'hours', label: 'Working days, office hours and lunch', value: '', shown: 'CRUX Policy\'s standard (HR-005)' }]);
+}
 function cruxHash_(roleId, name, contact, fields) {
   const f = Object.assign({}, fields); delete f.letter_date; delete f.ref;   // a new day or the next version number alone is no reason for a new link
   return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([roleId, name, contact, f])).map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join('').slice(0, 24);
@@ -286,11 +389,13 @@ function cruxPreflight_(ctx, onbId) {
   const rq = o.req_id ? findById_('Requests', o.req_id) : null;
   const cc = docCc_(rd.recipient, [setting_('ONB_ISSUE_CC'), bool_(setting_('ONB_ISSUE_CC_REPORTING', 'TRUE')) ? o.reporting_to_email : '', rq && rq.requester_email, rq && rq.dept_head_email, rq && rq.recruiter_email].filter(Boolean).join(','));
   const missing = [].concat(rd.send_blockers, !route.ok ? [route.note] : [], !cruxReady_() ? ['The CRUX Policy link is not set up (Admin › Settings › CRUX Policy link)'] : []);
-  let fields = null; try { fields = rd.audit.score === rd.audit.max ? cruxFields_(o) : null; } catch (e) { fields = null; }
+  let terms = null, lv = null; if (cruxReady_()) try { terms = cruxTerms_(); lv = cruxLevelFor_(o, terms); } catch (e) { missing.push('Standard terms from CRUX Policy – ' + String(e.message || e).slice(0, 300)); }
+  let fields = null; if (lv && rd.audit.score === rd.audit.max) try { fields = cruxFields_(o); } catch (e) { missing.push(String(e.message || e).slice(0, 300)); }
   return { crux: true, employee: o.subject_name, recipient: rd.recipient, cc: cc.filter((v, i, a) => v && a.indexOf(v) === i), sender: route.ok ? route.from : '', sent_via: route.via, from_ok: route.ok, from_note: route.note || '',
     relay_ready: route.ok, relay_note: route.note || '', app_sender: { from: Session.getEffectiveUser().getEmail(), name: setting_('EMAIL_SENDER_NAME', 'Crux India HR'), reply_to: hrAddr_() },
     package: pk.sent_at ? { version: num_(pk.version) || 1, status: 'FINAL', email_status: 'SENT', sent_at: pk.sent_at } : null, pack: cruxPackView_(o),
-    role: role, fields: fields ? CRUX_FIELD_LABELS_.map(l => ({ key: l[0], label: l[1], value: fields[l[0]] })) : null,
+    role: role, fields: fields ? cruxFieldsShown_(fields, lv) : null,
+    level: lv ? { current: lv.label, how: lv.how, doc: terms.doc, version: terms.version, options: terms.levels.map(l => ({ label: l.label, text: 'probation ' + l.probation + ' days · notice ' + l.probation_notice + ' days in probation, ' + l.notice + ' days after' })) } : null,
     attached: ['No attachments – the e-mail carries the employee\'s personal link to the joining pack in CRUX Policy (training first, then the documents to sign online)'], excluded: [],
     audit: rd.audit, decisions: rd.decisions, review: rd.review, todo: rd.todo, missing: missing, policies_missing: [], warnings: rd.warnings,
     status: missing.length ? 'BLOCKED' : pk.sent_at ? 'ALREADY_SENT' : 'READY', need_build: false };
@@ -301,12 +406,14 @@ function cruxMail_(o, link, pk, role) {
   const hr = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', sal = salut_(o), dojL = longDate_(o.joining_date), place = kitPlaceFull_(o) || govPlace_(o), company = setting_('COMPANY_NAME') || 'Crux';
   const past = !!o.joining_date && String(o.joining_date).slice(0, 10) <= today_(), again = num_(pk.version) > 1 && !!link;
   const rows = [['Designation', o.designation], ['Department', o.department], ['Place of work', place], ['Reporting authority', o.reporting_to], ['Date of joining', dojL], ['HR contact', hr]].filter(r => r[1]);
-  const items = (pk.items || []).map(x => x.title).filter(Boolean), rv = pk.role || role || {}, signDocs = items.length ? items : ((rv.joining || {}).sign_docs || []);
-  const training = pk.training !== undefined && pk.training !== null ? !!pk.training : ((rv.joining || {}).training || []).length > 0;
+  const items = (pk.items || []).map(x => x.title).filter(Boolean), rv = pk.role || role || {}, rj = rv.joining || {};
+  const signDocs = items.length ? items : (rj.sign_docs || []).concat(rj.instruments || []).map(cruxDocName_).filter(Boolean);
+  const course = [].concat(rj.training || []).map(cruxDocName_).filter(Boolean)[0] || '';
+  const training = pk.training !== undefined && pk.training !== null ? !!pk.training : !!course;
   const subject = (again ? 'Updated: ' : '') + 'Welcome to ' + company + ' – your joining pack';
   const intro = (past ? 'Welcome aboard! Further to your joining on ' + dojL + ', your joining pack as ' + o.designation + ' is ready.' : 'We are delighted to confirm your appointment as ' + o.designation + '. Your joining pack is ready.') +
     ' It is in CRUX Policy, the Company\'s policy system, where you read and sign your documents online.';
-  const steps = ['Open your personal link below. It is meant only for you – please do not forward it.', training ? 'Complete the short training first – the documents open once it is done.' : '',
+  const steps = ['Open your personal link below. It is meant only for you – please do not forward it.', training ? 'Complete the short training first' + (course ? ' (' + course + ')' : '') + ' – you can sign once you have passed it.' : '',
     'Read each document and sign it online' + (signDocs.length ? ': ' + signDocs.join(', ') + '.' : '.'), 'Please finish within seven days of receiving this e-mail.', 'For any question, reply to this e-mail – it reaches HR.'].filter(Boolean);
   const earlier = again ? 'This replaces the link we sent earlier – please use only the link in this e-mail.' : '';
   const href = link || '#', btnNote = link ? 'If the button does not open, copy this link into your browser: ' + link : 'Your personal link is created when HR sends this e-mail.';
@@ -352,10 +459,11 @@ function cruxSend_(ctx, onbId, a) {
     if (!pk.id || pk.fields_hash !== hash || pk.status === 'revoked') {
       const res = cruxCall_('post', '/onboarding', { designation: role.role_id, name: o.subject_name, contact: to, fields: fields });
       if (!res.id || !res.sign_url) throw new Error('CRUX Policy did not return a signing link.');
+      cruxRememberTitles_(res.items);
       let snap = null; try { snap = cruxRoleView_(cruxRoleDetail_(role.role_id)); } catch (e) { snap = { id: role.role_id, title: role.title }; }
       pk = Object.assign({}, pk, { id: String(res.id), sign_url: String(res.sign_url), pack: res.pack || '', pack_title: str_(res.pack_title, 300), training: res.training === undefined ? null : res.training,
         items: (Array.isArray(res.items) ? res.items : []).slice(0, 60).map(x => ({ type: str_(x.type, 40), id: str_(x.id, 60), title: str_(x.title, 300), version: str_(x.version, 20) })), status_url: str_(res.status_url, 500),
-        fields_hash: hash, fields: fields, role: snap, role_id: role.role_id, status: 'sent', opened_at: '', signed_at: '', training_passed: null, created_at: now_(), created_by: ctx.email, version: num_(pk.version) + 1,
+        fields_hash: hash, fields: fields, level: cruxLevelFor_(o).label, role: snap, role_id: role.role_id, status: 'sent', opened_at: '', signed_at: '', training_passed: null, created_at: now_(), created_by: ctx.email, version: num_(pk.version) + 1,
         previous: pk.id ? (pk.previous || []).concat([{ id: pk.id, sent_at: pk.sent_at || '', replaced_at: now_() }]) : (pk.previous || []), sent_at: pk.sent_at || '' });
       withLock_(() => {   // keep the pack id at once: if only the e-mail fails, the retry reuses this pack
         const o2 = onbRow_(onbId); writeRow_('Onboarding', o2, { crux_pack: JSON.stringify(Object.assign({}, pk, { sending_at: cruxPack_(o2).sending_at || '' })) });
@@ -472,12 +580,12 @@ function cruxSendTest() {
   const roles = cruxRoles_().length ? cruxRoles_() : ((cruxCall_('get', '/roles') || {}).roles || []).map(r => ({ role_id: r.id, title: r.title }));
   const r = roles.find(x => /branch manager/i.test(x.title)) || roles[0];
   if (!r) throw new Error('CRUX Policy has no roles.');
-  const t = Object.assign({}, GOV_STANDARD_TERMS_), hrs = cruxHours_(t), clip = (s, re) => String(s || '').replace(re, '').trim();
-  const fields = { emp_code: 'TEST-0001', emp_addr: 'TEST address – HR tool link check, Thane 400601', location: 'Thane, Maharashtra', join_date: longDate_(today_()), letter_date: longDate_(today_()),
-    ref: 'CRUX/HR/APPT/TEST/LINK-CHECK', probation: clip(t.probation, /\s*from the date of joining\s*$/i), probation_notice: clip(t.notice_probation, /\s*or salary in lieu\s*$/i),
-    notice: clip(t.notice_confirmed, /\s*or salary in lieu\s*$/i), work_days: hrs.work_days, office_start: hrs.office_start, office_end: hrs.office_end, lunch: hrs.lunch,
+  const lv = cruxLevelGuess_(cruxTerms_(), r.title);
+  const fields = { emp_code: 'TEST-0001', emp_addr: 'TEST address – HR tool link check, Thane 400601', location: 'Thane, Maharashtra', join_date: today_(), letter_date: today_(),
+    ref: 'CRUX/HR/AL/TEST/LINK-CHECK', probation: lv.probation / 30, probation_notice: lv.probation_notice, notice: lv.notice,
     basic: 12345, hra: 2345, other: 3456, gross: 18146, employer_pf: 1481, ctc: 235524, co_rep: 'TEST signatory', co_rep_role: 'TEST designation' };
   const res = cruxCall_('post', '/onboarding', { designation: r.role_id, name: 'TEST – HR tool link check (ignore)', contact: hrAddr_(), fields: fields });
+  cruxRememberTitles_(res.items);
   const st = res.id ? cruxCall_('get', '/onboarding/' + encodeURIComponent(res.id)) : null;
   const out = ['sent → CRUX Policy: role ' + r.role_id + ' ' + r.title + ', contact ' + hrAddr_(), 'answer: ' + cruxShape_(res), 'items: ' + JSON.stringify(res.items || []).slice(0, 1500), 'sign_url: ' + (res.sign_url || ''), 'status back: ' + cruxShape_(st)];
   audit_(null, 'CRUX_LINK_TEST_PACK', 'System', 'CRUX_POLICY', '', 'onboarding', '', String(res.id || ''), 'TEST pack for ' + hrAddr_() + ' (link check from the editor)');
@@ -502,35 +610,5 @@ function cruxProbeDocs() {
   const other = ['I-GOV-01', 'I-GOV-02', 'I-OPS-01', 'I-FIN-01', 'I-IT-01', 'I-LRC-01', 'I-BA-01', 'I-CON-01'];
   say('other instrument', fetchAll(other).filter(x => x.code === 200));
   console.log('courses: ' + JSON.stringify(role.courses || {}));
-  return 'done';
-}
-/** Read-only, editor: what CRUX Policy's HR policies say about probation, notice, working hours and lunch (the appointment letter's terms). */
-/** Editor only: prints CRUX Policy's notice/probation schedule (HR-042) in full, one log line per section, so its values are read exactly. */
-function cruxProbeDoc() {
-  assertOwner_();
-  if (!cruxReady_()) return 'not connected';
-  ['HR-042'].forEach(id => {
-    const d = cruxCall_('get', '/documents/' + id);
-    console.log(id + ' ' + (d.title || '') + ' v' + (d.version || '') + ' ' + JSON.stringify(d.meta || {}).slice(0, 600));
-    (d.sections || []).forEach(s => console.log('## ' + (s.h || '') + '\n' + JSON.stringify(s.blocks || []).slice(0, 7000)));
-  });
-  return 'done';
-}
-function cruxProbeTerms() {
-  assertOwner_();
-  if (!cruxReady_()) return 'not connected';
-  const base = cruxUrl_(), key = cruxKey_(), ids = [];
-  for (let i = 1; i <= 45; i++) ids.push('HR-' + (i < 10 ? '00' : '0') + i);
-  const res = UrlFetchApp.fetchAll(ids.map(id => ({ url: base + '/documents/' + id, method: 'get', muteHttpExceptions: true, headers: { 'x-api-key': key, Accept: 'application/json' } })));
-  const re = /probation|notice period|days' (written )?notice|lunch|working hours|confirmation of employment|10:00|19:00|7:00 PM/i;
-  res.forEach((r, i) => {
-    if (r.getResponseCode() !== 200) return;
-    const d = J_(r.getContentText(), null); if (!d) return;
-    const text = [];
-    const walk = v => { if (typeof v === 'string') text.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.keys(v).forEach(k => walk(v[k])); };
-    walk(d.sections || []);
-    const hits = text.join(' ').split(/(?<=[.;])\s+/).filter(x => re.test(x)).slice(0, 8);
-    console.log(ids[i] + ' ' + (d.title || '') + (hits.length ? '\n   • ' + hits.map(h => h.slice(0, 300)).join('\n   • ') : ''));
-  });
   return 'done';
 }

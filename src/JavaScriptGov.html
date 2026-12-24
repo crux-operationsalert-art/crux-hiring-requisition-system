@@ -221,12 +221,28 @@ function cruxRoleCard(o, role, refresh) {
       h('tbody', {}, v.kras.map(k => h('tr', {}, h('td', { style: 'width:42%' }, h('b', {}, k.title), k.desc ? h('div', { class: 'small muted' }, k.desc) : null),
         h('td', {}, (k.kpis || []).length ? h('ul', { class: 'small', style: 'margin:0;padding-left:18px' }, k.kpis.map(n => h('li', {}, typeof n === 'object' ? (n.text || JSON.stringify(n)) : kpiText(n)))) : h('span', { class: 'small muted' }, '—'))))))));
     else if ((v.kpis || []).length) body.appendChild(h('ul', { class: 'small' }, v.kpis.map(k => h('li', {}, k.text))));
-    const j = v.joining || {};
-    if ((j.sign_docs || []).length || (j.training || []).length) body.appendChild(h('div', { class: 'small', style: 'margin-top:10px' },
-      (j.training || []).length ? h('div', {}, h('b', {}, 'Training first: '), j.training.join(', ')) : null, (j.sign_docs || []).length ? h('div', {}, h('b', {}, 'Signed at joining: '), j.sign_docs.join(', ')) : null));
+    const j = v.joining || {}, nm = x => typeof x === 'string' ? x : x.title ? x.title + ' (' + x.id + ')' : x.id, docs = (j.sign_docs || []).map(nm), letters = (j.instruments || []).map(nm);
+    if (docs.length || letters.length || (j.training || []).length) body.appendChild(h('div', { class: 'small', style: 'margin-top:10px' },
+      (j.training || []).length ? h('div', {}, h('b', {}, 'Training first: '), j.training.join(', '), ' – with a short assessment; signing opens once it is passed.') : null,
+      docs.length ? h('div', { style: 'margin-top:4px' }, h('b', {}, 'Read and confirmed at joining (' + docs.length + '): '), docs.join(' · ')) : null,
+      letters.length ? h('div', { style: 'margin-top:4px' }, h('b', {}, 'Letters signed online (' + letters.length + '): '), letters.join(' · ')) : null));
+    const facts = [v.status, (v.counts || {}).processes ? v.counts.processes + ' processes' : '', (v.counts || {}).checklists ? v.counts.checklists + ' checklists' : ''].filter(Boolean).join(' · ');
+    body.appendChild(h('div', { class: 'row', style: 'gap:6px;margin-top:10px;flex-wrap:wrap;align-items:center' },
+      v.book ? h('button', { class: 'sm', onclick: e => cruxOpenBook(e, { role_id: v.id }) }, 'Role book (PDF)') : null,
+      v.department_id ? h('button', { class: 'sm', onclick: e => cruxOpenBook(e, { dept_id: v.department_id }) }, 'Department book (PDF)') : null,
+      facts ? h('span', { class: 'small muted' }, facts) : null));
     body.appendChild(h('div', { class: 'small muted', style: 'margin-top:8px' }, 'KRAs and KPIs are kept in CRUX Policy – change them there; this page shows them as they are.'));
   }).catch(e => { body.innerHTML = ''; body.appendChild(h('div', { class: 'alert warn small' }, e.message)); });
   return card;
+}
+/** Opens a CRUX Policy book: the tab opens on the click (so the browser does not block it) and gets the fresh link when it arrives. */
+function cruxOpenBook(e, args) {
+  const w = window.open('', '_blank');
+  return act(e.target, () => call('crux.book', args)).then(b => {
+    if (w && !w.closed) w.location.href = b.url;
+    else modal('Book from CRUX Policy', h('p', {}, h('a', { href: b.url, target: '_blank', rel: 'noopener' }, 'Open ' + (b.file || 'the book')), ' – the link works for ' + b.minutes + ' minutes.'), [{ label: 'Close', fn: (x, c) => c() }]);
+    toast((b.file || 'Book') + (b.pages ? ' – ' + b.pages + ' pages' : ''));
+  }).catch(() => { if (w && !w.closed) w.close(); });
 }
 /** Pick the CRUX Policy role for this hire (search by name; after the pack went out a reason is needed). */
 async function cruxRoleDlg(o, done) {
@@ -481,15 +497,19 @@ function govSendDialog(o, pf, done) {
     pf.missing.filter(x => !pf.audit.checks.some(c => !c.ok && x.indexOf(c.label.split(':')[0]) === 0) && !/is a draft/.test(x)).map(x => h('li', {}, x)))] : null;
   const role = cx && pf.role ? [h('h3', {}, 'Role from CRUX Policy'), h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'grow' }, h('b', {}, pf.role.title), h('span', { class: 'small muted' }, ' · ' + pf.role.role_id + (pf.role.department ? ' · ' + pf.role.department : ''))),
     h('button', { class: 'sm', onclick: () => { rm(); cruxRoleDlg(o, done); } }, 'Change'))] : null;
+  const lvl = cx && pf.level ? [h('h3', {}, 'Level for probation and notice'), (() => { const sel = h('select', { style: 'max-width:100%' }, pf.level.options.map(x => h('option', { value: x.label, selected: x.label === pf.level.current || null }, x.label + ' – ' + x.text)));
+      sel.onchange = () => act(null, () => call('crux.levelSet', { id: o.onb_id, level: sel.value }), 'Level saved').then(next => { rm(); govSendDialog(o, next, done); }).catch(() => { sel.value = pf.level.current; }); return sel; })(),
+    h('div', { class: 'small muted', style: 'margin-top:4px' }, (pf.level.how === 'chosen' ? 'Chosen by HR. ' : 'Suggested from the role – change it if it is wrong. ') + 'The terms come from CRUX Policy ' + pf.level.doc + (pf.level.version ? ' v' + pf.level.version : '') + '.')] : null;
+  const shown = f => f.shown !== undefined && f.shown !== null && f.shown !== '' ? String(f.shown) : f.value === '' || f.value === null || f.value === undefined ? '—' : typeof f.value === 'number' && /₹/.test(f.label) ? inr(f.value) : String(f.value);
   const prints = cx && pf.fields ? h('details', { open: pf.status === 'READY' || null }, h('summary', {}, h('b', {}, 'What CRUX Policy will print in the pack')),
-    kvTable(pf.fields.map(f => [f.label, f.value === '' || f.value === null || f.value === undefined ? '—' : typeof f.value === 'number' && /₹/.test(f.label) ? inr(f.value) : String(f.value)])),
-    h('div', { class: 'small muted', style: 'margin-top:4px' }, 'From the joining details, the standard terms and the approved salary structure. Anything wrong is corrected here or in the salary structure, never in CRUX Policy.')) : null;
+    kvTable(pf.fields.map(f => [f.label, shown(f)])),
+    h('div', { class: 'small muted', style: 'margin-top:4px' }, 'From the joining details, CRUX Policy\'s standard terms and the approved salary structure. Anything wrong is corrected here or in the salary structure, never in CRUX Policy.')) : null;
   const mail = [h('h3', {}, 'Email'), kvTable([['To', pf.recipient || '—'], ['Copy', pf.cc.join(', ')], [cx ? 'Carries' : 'Attached', pf.attached.join(' · ')]].concat(pf.excluded.length ? [['Never emailed', pf.excluded.join(' · ')]] : [])),
     h('div', { class: 'alert ' + (pf.from_ok ? 'ok' : 'bad') + ' small', style: 'margin-top:8px' }, pf.from_ok ? 'From: ' + pf.sender + ' (' + pf.sent_via + ')' : 'Cannot send yet – ' + pf.from_note),
     pf.status === 'ALREADY_SENT' ? reason : null];
   const notes = (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null;
   // CRUX Policy: what will be sent comes first; the boxes to change details fold away once everything is answered
-  const body = cx ? h('div', {}, head, decs, todo, decs ? basis : null, blocking, role, prints, mail, review, review && !decs ? basis : null, notes)
+  const body = cx ? h('div', {}, head, decs, todo, decs ? basis : null, blocking, role, lvl, prints, mail, review, review && !decs ? basis : null, notes)
     : h('div', {}, head, decs, todo, review, basis, blocking, mail, notes);
   const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
   if (pf.need_build && !pf.decisions.length) buttons.push({ label: pf.audit.score === pf.audit.max ? 'Generate the final joining kit' : 'Generate a draft to check', cls: 'primary', fn: (x, c) => act(x.target, async () => {
