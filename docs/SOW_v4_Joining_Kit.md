@@ -292,12 +292,12 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 | F5 | Titles can carry two names ("Zonal Head / Zonal Manager"). | Each name matches on its own. |
 | F6 | A hire with no HR-tool Position Charter was blocked by CHARTER_MISSING even on CRUX Policy. | Ignored for CRUX packs (the role comes from CRUX Policy). |
 | F7 | updateFromGitHub took a stale "main" when the GitHub API was rate-limited. | Commit found from git's ref list, then the commits feed, then the API; last resort cache-busted, and the log says which. |
+| F8 | Role suggestions picked on shared generic words ("Branch Head" → Accounts Head). | Distinctive words weigh more, plurals and -y/-ies match: Branch Head → Branch Manager, Admin Executive → Admin & HR Executive. |
 
 **Decisions needed (user).**
 - D1 – Terms for new joiners: CRUX Policy HR-042 (90 days probation; notice 90 days after confirmation for managers and above; 60-minute lunch) or the HR tool's master spec (100 days; one month; 30 minutes). Packs from CRUX Policy follow HR-042 unless told otherwise.
 - D2 – Which HR-tool parts to delete once new packs come from CRUX Policy (list in the report; nothing deleted yet).
 - D3 – Test pack S-0007 can be deleted in CRUX Policy (no API to delete it).
 
-| F8 | Role suggestions picked on shared generic words ("Branch Head" → Accounts Head). | Distinctive words weigh more, plurals and -y/-ies match: Branch Head → Branch Manager, Admin Executive → Admin & HR Executive. |
 
 **Status.** Version 50 live (01:22 IST, commit e3c2916). Live check (cruxCheckLive, read-only): HR-042 read (90/15/30 · 90/15/90 · 90/30/90 days); PC-016, PC-025, PC-012 shown with all 10 documents, 3 letters and the training by name, levels guessed right; role book (539 pages) and Operations department book (506 pages) open. Unit 176 / 215 / 157, UI 58 / 42 / 33 + CRUX UI 7/7 (tests/ui_test_crux.py), sweep 0 errors, live-copy crawl of 13 users 0 errors. CRUX Policy needs list updated (15 items). JOINING_KIT_SOURCE stays HR_TOOL until D1.
