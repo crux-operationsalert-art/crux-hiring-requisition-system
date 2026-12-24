@@ -505,6 +505,17 @@ function cruxProbeDocs() {
   return 'done';
 }
 /** Read-only, editor: what CRUX Policy's HR policies say about probation, notice, working hours and lunch (the appointment letter's terms). */
+/** Editor only: prints CRUX Policy's notice/probation schedule (HR-042) in full, one log line per section, so its values are read exactly. */
+function cruxProbeDoc() {
+  assertOwner_();
+  if (!cruxReady_()) return 'not connected';
+  ['HR-042'].forEach(id => {
+    const d = cruxCall_('get', '/documents/' + id);
+    console.log(id + ' ' + (d.title || '') + ' v' + (d.version || '') + ' ' + JSON.stringify(d.meta || {}).slice(0, 600));
+    (d.sections || []).forEach(s => console.log('## ' + (s.h || '') + '\n' + JSON.stringify(s.blocks || []).slice(0, 7000)));
+  });
+  return 'done';
+}
 function cruxProbeTerms() {
   assertOwner_();
   if (!cruxReady_()) return 'not connected';
