@@ -475,3 +475,37 @@ function runDataFixes_(ctx) {
   });
   return log;
 }
+
+
+/**
+ * Owner-only, run from the Apps Script editor: how long the busiest pages take on the server and where the time goes
+ * (sheet reads, shared-cache reads, everything else). Reads only – it opens the same views a user opens.
+ */
+function perfProbe() {
+  assertOwner_();
+  const me = String(Session.getEffectiveUser().getEmail()).toLowerCase();
+  const u = findBy_('Users', 'email', me); if (!u) throw new Error('The script owner is not a user of the tool.');
+  const ctx = ctxFromUser_(u, me.split('@')[1] || '');
+  const reqs = readAll_('Requests').filter(r => r.status && r.status !== 'DRAFT');
+  const appr = reqs.filter(r => ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS'].indexOf(r.status) >= 0).slice(-1)[0] || reqs.slice(-1)[0];
+  const ret = reqs.filter(r => r.status === 'RETURNED' || /^PENDING/.test(r.status)).slice(-1)[0] || appr;
+  const onb = readAll_('Onboarding').filter(o => o.status !== 'CANCELLED' && o.kind === ONB_KIND.EMPLOYEE && o.payroll !== 'BA').slice(-1)[0];
+  const runs = [['report.dashboard', {}], ['req.queue', {}], ['hiring.list', {}], ['staff.list', {}], ['req.get', { id: ret.req_id }],
+    ['journey.get', { req: ret.req_id, with_data: true }], ['journey.get', { req: appr.req_id, with_data: true }], ['cand.list', { req_id: appr.req_id }],
+    onb ? ['journey.get', { onb: onb.onb_id, with_data: true }] : null, onb ? ['gov.employee', { id: onb.onb_id }] : null, onb ? ['onb.get', { id: onb.onb_id }] : null].filter(Boolean);
+  const out = [];
+  runs.forEach(run => {
+    const m = run[0], a = run[1]; if (!API_[m]) return;
+    ['first', 'again'].forEach(pass => {
+      DB_.cache = {}; DB_.head = {}; DB_.props = null; PERF_.reads = []; PERF_.on = true;   // as a new request: memory empty, shared cache as it is
+      const t0 = Date.now(); let err = '';
+      try { API_[m].fn(ctx, JSON.parse(JSON.stringify(a))); } catch (e) { err = String(e.message || e); }
+      PERF_.on = false;
+      const ms = Date.now() - t0, sh = PERF_.reads.filter(x => x.src === 'sheet'), ca = PERF_.reads.filter(x => x.src === 'cache');
+      const sum = l => l.reduce((t, x) => t + x.ms, 0), top = l => l.slice().sort((x, y) => y.ms - x.ms).slice(0, 5).map(x => x.name + ' ' + x.ms + 'ms/' + x.rows + 'r').join(', ');
+      out.push(m + ' ' + JSON.stringify(a).replace(/"with_data":true/, 'data') + ' [' + pass + '] ' + ms + ' ms | sheet ' + sh.length + ' = ' + sum(sh) + ' ms (' + top(sh) + ') | cache ' + ca.length + ' = ' + sum(ca) + ' ms (' + top(ca) + ') | other ' + (ms - sum(sh) - sum(ca)) + ' ms' + (err ? ' | ERROR ' + err : ''));
+    });
+  });
+  out.forEach(l => console.log(l));
+  return out.join('\n');
+}

@@ -84,13 +84,17 @@ function cachePut_(name, pack) {
   } catch (e) { /* cache is best-effort */ }
 }
 
+/** Timing of sheet reads – switched on only by perfProbe() (editor) to see where a slow page spends its time. */
+var PERF_ = { on: false, reads: [] };
 /** Read every row of a tab as objects. Cached per execution and across requests; invalidated on write. */
 function readAll_(name) {
   if (DB_.pending[name] && DB_.pending[name].length) flushPending_();
   if (DB_.cache[name]) return DB_.cache[name];
+  const t0 = PERF_.on ? Date.now() : 0;
   // Inside the write lock always read the sheet itself: a cached copy can be one write behind (caused duplicate users).
-  let pack = DB_.locked ? null : cacheGet_(name);
-  if (!pack) { pack = readSheet_(name); cachePut_(name, pack); }
+  let pack = DB_.locked ? null : cacheGet_(name), src = 'cache';
+  if (!pack) { pack = readSheet_(name); cachePut_(name, pack); src = 'sheet'; }
+  if (PERF_.on) PERF_.reads.push({ name: name, src: src, ms: Date.now() - t0, rows: pack.rows.length });
   if (pack.h && pack.h.length) DB_.head[name] = pack.h;
   return (DB_.cache[name] = pack.rows);
 }
