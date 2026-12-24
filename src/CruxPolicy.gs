@@ -532,6 +532,23 @@ function cruxShape_(v, depth) {
   if (typeof v === 'string') return JSON.stringify(v.length > 60 ? v.slice(0, 57) + '…' : v);
   return String(v);
 }
+/** Read-only, editor: runs the pages' own CRUX Policy code against the live link – HR-042 terms, three roles as the role card shows them,
+ *  the books and the role matching for designations in use. Makes no pack and changes no record; book links are not printed. */
+function cruxCheckLive() {
+  assertOwner_();
+  if (!cruxReady_()) return 'not connected';
+  const sys = { email: 'system', sub: '', user: { name: 'System' }, roles: ['HR', 'ADMIN'] }, say = (k, v) => console.log(k + ': ' + String(v).slice(0, 1500));
+  const t = cruxTerms_(true); say('terms ' + t.doc + ' v' + t.version, t.levels.map(l => l.label + ' = ' + l.probation + 'd / ' + l.probation_notice + 'd / ' + l.notice + 'd').join(' | '));
+  ['PC-016', 'PC-025', 'PC-012'].forEach(id => { try {
+    const v = cruxRoleView_(cruxRoleDetail_(id)), j = v.joining;
+    say(id + ' ' + v.title, 'level ' + cruxLevelGuess_(t, v.title).label + ' · ' + v.status + ' · dept ' + v.department_id + ' ' + v.department + ' · book ' + v.book + ' · ' + v.counts.processes + ' processes, ' + v.counts.checklists + ' checklists · KRAs ' + v.kras.length + ', KPIs ' + v.kpis.length);
+    say('  training', j.training.join(', ')); say('  documents', j.sign_docs.map(x => x.id + ' ' + (x.title || '(no title)')).join(' | ')); say('  letters', j.instruments.map(x => x.id + ' ' + (x.title || '(no title)')).join(' | '));
+  } catch (e) { say(id, 'ERROR ' + e.message); } });
+  [{ role_id: 'PC-016' }, { dept_id: (cruxRoleDetail_('PC-016') || {}).department }].forEach(a => { try { const b = cruxBook_(sys, a); say('book ' + JSON.stringify(a), b.file + ' · ' + b.pages + ' pages · ' + b.mb + ' MB · link ' + b.minutes + ' min'); } catch (e) { say('book ' + JSON.stringify(a), 'ERROR ' + e.message); } });
+  ['Branch Manager', 'Zonal Manager', 'Branch Head', 'Back Office Executive', 'BOE', 'Admin Executive', 'Talent Acquisition Executive', 'Client Servicing Executive', 'AVP – Corporate Communication & Strategies']
+    .forEach(d => { const m = cruxRoleMatch_(d); say('match "' + d + '"', m ? m.role_id + ' ' + m.title + ' (' + m.how + (m.score ? ' ' + m.score : '') + ')' : 'none'); });
+  return 'done';
+}
 /** Read-only: what the live CRUX Policy API answers – ping, roles, one role in full, departments, books, sync, and any self-description. */
 function cruxProbe() {
   assertOwner_();
