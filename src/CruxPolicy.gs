@@ -504,3 +504,22 @@ function cruxProbeDocs() {
   console.log('courses: ' + JSON.stringify(role.courses || {}));
   return 'done';
 }
+/** Read-only, editor: what CRUX Policy's HR policies say about probation, notice, working hours and lunch (the appointment letter's terms). */
+function cruxProbeTerms() {
+  assertOwner_();
+  if (!cruxReady_()) return 'not connected';
+  const base = cruxUrl_(), key = cruxKey_(), ids = [];
+  for (let i = 1; i <= 45; i++) ids.push('HR-' + (i < 10 ? '00' : '0') + i);
+  const res = UrlFetchApp.fetchAll(ids.map(id => ({ url: base + '/documents/' + id, method: 'get', muteHttpExceptions: true, headers: { 'x-api-key': key, Accept: 'application/json' } })));
+  const re = /probation|notice period|days' (written )?notice|lunch|working hours|confirmation of employment|10:00|19:00|7:00 PM/i;
+  res.forEach((r, i) => {
+    if (r.getResponseCode() !== 200) return;
+    const d = J_(r.getContentText(), null); if (!d) return;
+    const text = [];
+    const walk = v => { if (typeof v === 'string') text.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') Object.keys(v).forEach(k => walk(v[k])); };
+    walk(d.sections || []);
+    const hits = text.join(' ').split(/(?<=[.;])\s+/).filter(x => re.test(x)).slice(0, 8);
+    console.log(ids[i] + ' ' + (d.title || '') + (hits.length ? '\n   • ' + hits.map(h => h.slice(0, 300)).join('\n   • ') : ''));
+  });
+  return 'done';
+}
