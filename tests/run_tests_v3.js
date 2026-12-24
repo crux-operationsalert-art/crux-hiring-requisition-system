@@ -618,7 +618,9 @@ ok('Y18. The level is suggested from the role (HR Executive → staff: notice 15
   /permission|restricted/.test(err(bm, 'crux.levelSet', { id: CF, level: 'Staff and executives' })) && rows('Activity_Log').some(l => l.action === 'CRUX_LEVEL_SET' && l.entity_id === CF), JSON.stringify(lv0.level));
 call(hr, 'crux.levelSet', { id: CF, level: 'Staff and executives' });
 ok('Y19. A role found by its second name ("Zonal Manager" → Zonal Head / Zonal Manager); a near name is only suggested', X.cruxRoleMatch_('Zonal Manager').role_id === 'PC-014' && X.cruxRoleMatch_('Zonal Manager').how === 'title' &&
-  X.cruxRoleMatch_('Field Executive').role_id === 'PC-024' && X.cruxRoleMatch_('Senior Zonal Manager').how === 'similar');
+  X.cruxRoleMatch_('Field Executive').role_id === 'PC-024' && X.cruxRoleMatch_('Senior Zonal Manager').how === 'similar' &&
+  X.cruxRoleMatch_('Admin Executive').role_id === 'PC-028' && X.cruxRoleMatch_('Field Executives').role_id === 'PC-024' && X.cruxRoleMatch_('Branch Head').how === 'alias' && X.cruxRoleMatch_('Accounts Executive') === null,
+  JSON.stringify(['Admin Executive', 'Field Executives', 'Accounts Executive'].map(d => X.cruxRoleMatch_(d))));
 const bkR = call(hr, 'crux.book', { role_id: 'PC-016' }), bkD = call(hr, 'crux.book', { dept_id: 'CH-003' });
 ok('Y20. The role book and the department book open from a fresh CRUX Policy link; no book is said plainly; requesters cannot', /^https:\/\/storage\.test\/books\/role_PC-016\.pdf/.test(bkR.url) && bkR.pages === 539 && bkR.minutes === 10 &&
   /dept_CH-003/.test(bkD.url) && /no book for this role/.test(err(hr, 'crux.book', { role_id: 'PC-014' })) && /permission|restricted/.test(err(bm, 'crux.book', { role_id: 'PC-016' })));

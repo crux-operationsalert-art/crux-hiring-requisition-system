@@ -133,8 +133,12 @@ function cruxRoleMatch_(designation) {
   if (!d || !roles.length) return null;
   let r = roles.find(x => cruxTitleParts_(x.title).indexOf(d) >= 0); if (r) return { role_id: r.role_id, title: r.title, how: 'title' };
   r = roles.find(x => cruxAliases_(x).indexOf(d) >= 0); if (r) return { role_id: r.role_id, title: r.title, how: 'alias' };
-  const dw = d.split(' ').filter(w => w.length > 1);
-  const score = x => Math.max.apply(null, cruxTitleParts_(x.title).map(p => { const tw = p.split(' ').filter(w => w.length > 1); return dw.filter(w => tw.indexOf(w) >= 0).length / Math.max(dw.length, tw.length, 1); }).concat([0]));
+  // words compared on their stem; the words most titles share (executive, manager, head …) count for little, so "Branch Head" is nearer Branch Manager than Accounts Head
+  const stem = w => w.replace(/(ies|y)$/, 'i').replace(/(?<!s)s$/, ''), GEN = /^(executive|manager|head|officer|senior|junior|assistant|associate|deputy|lead|avp|vp|chief)$/, STOP = /^(and|of|the|for|in)$/;
+  const words = t => t.split(' ').filter(w => w.length > 1 && !STOP.test(w)).map(w => ({ w: stem(w), k: GEN.test(w) ? 0.3 : 1 }));
+  const dw = words(d), wsum = a => a.reduce((n, x) => n + x.k, 0);
+  const score = x => Math.max.apply(null, cruxTitleParts_(x.title).map(p => { const tw = words(p), tws = tw.map(y => y.w);
+    return wsum(dw.filter(x2 => tws.indexOf(x2.w) >= 0)) / Math.max(wsum(dw), wsum(tw), 0.001); }).concat([0]));
   const best = roles.map(x => ({ x: x, s: score(x) })).sort((a, b) => b.s - a.s)[0];
   return best && best.s >= 0.5 ? { role_id: best.x.role_id, title: best.x.title, how: 'similar', score: Math.round(best.s * 100) / 100 } : null;
 }
