@@ -135,13 +135,15 @@ function govJump(o, target, refresh) {
     STAGE_ONBOARDING: () => document.getElementById('jr-onb') ? sec('jr-onb') : go('journey', { onb: o.onb_id, jump: 'ONB' }), STAGE_RECORDS: () => govResolveDlg(o, 'RECORDS_DONE', 'Mark statutory & HR records complete', { text: 'Confirm that PF/ESI registration, UAN, employee code, bank details and the HR master record are complete.' }, refresh),
     IDENTITY: () => go('admin', { tab: 'settings' }), DATES: () => o.joining_date_status === 'CONFIRMED' ? sec('gov-sec-record') : send(),
     PARTICULARS: send,
-    ROLE: roleFix, KPI: roleFix, OSH: () => sec('gov-sec-salary'), COMP: send, PFTDS: send, TERMS: send, POSITION: send,
+    ROLE: () => S.govCrux === o.onb_id ? cruxRoleDlg(o, refresh) : roleFix(), KPI: roleFix, OSH: () => sec('gov-sec-salary'), COMP: send, PFTDS: send, TERMS: send, POSITION: send, SIGNATORY: send,
     POLICY: () => go('gov', { tab: 'policies' }), TEXT: () => govKitPreview(o, 'APPOINTMENT_PACK'), CONSISTENCY: () => govKitPreview(o, 'APPOINTMENT_PACK'), OPEN: () => sec('gov-sec-open')
   };
   (map[target] || (() => sec('gov-sec-docs')))();
 }
 /* ---------- The hire page (embedded in the journey): one next action, the kit you can see, everything else folded away ---------- */
 function govEmpCompact(d, o, rd, refresh, open, done) {
+  S.govCrux = rd.crux ? o.onb_id : null;
+  if (rd.crux) return cruxCompact(d, o, rd, refresh, open, done);
   const jp = v => { try { return JSON.parse(v || '[]'); } catch (e) { return []; } };
   const pkE = d.packages.find(x => x.audience === 'EMPLOYEE'), pkI = d.packages.find(x => x.audience === 'INTERNAL');
   const kitDocs = pkE ? jp(pkE.doc_ids).map(id => d.documents.find(x => x.doc_id === id)).filter(Boolean) : [];
@@ -158,7 +160,6 @@ function govEmpCompact(d, o, rd, refresh, open, done) {
   else if (!latestFinal) next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, '✓ All 12 checks pass. Generate the final kit – it opens straight away so you can read it.'), h('button', { class: 'primary', onclick: build }, 'Generate the final joining kit'));
   else next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, '✓ Final kit v' + pkE.version + ' is ready. Read it once, then e-mail it.'),
     h('div', { class: 'row', style: 'gap:6px' }, h('button', { onclick: () => govKitView(o, kitDocs) }, 'Read the kit'), h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'E-mail the joining kit')));
-  const rec = [['Joining date', o.joining_date ? fmtD(o.joining_date) : '—'], ['Salary', o.comp_amount ? o.comp_basis + ' ' + inr(o.comp_amount) : '—'], ['Reporting to', o.reporting_to], ['Personal e-mail', o.issue_email || o.personal_email], ['Gender', o.gender], ['Employee code', o.employee_code]];
   return h('div', {},
     h('div', { class: 'card', id: 'gov-sec-docs', style: 'border-left:3px solid ' + (sent ? 'var(--ok)' : 'var(--navy)') },
       h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Next step'), h('span', { class: 'badge ' + (full ? 'ok' : 'warn') }, 'Checks ' + rd.audit.score + '/' + rd.audit.max)), next,
@@ -169,10 +170,85 @@ function govEmpCompact(d, o, rd, refresh, open, done) {
       h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, h('button', { class: 'sm ghost', onclick: () => govKitPreview(o, 'APPOINTMENT_PACK', rd.audit.kit) }, 'Preview with today\'s details'),
         !sent ? h('button', { class: 'sm ghost', onclick: build }, kitDocs.length ? 'Regenerate' : 'Generate a draft') : null,
         h('button', { class: 'sm ghost', onclick: e => act(e.target, () => bannerDialog(o)) }, 'Welcome banner'))),
-    h('span', { id: 'gov-sec-open' }),
+    govCommonCards(d, o, refresh, done, false));
+}
+/* ---------- Joining pack from CRUX Policy: the role (KRAs and KPIs from CRUX Policy), one e-mail with the personal link, signing tracked ---------- */
+const CRUX_TONE = { sent: 'warn', opened: 'warn', signed: 'ok', revoked: 'bad' };
+function cruxCompact(d, o, rd, refresh, open, done) {
+  const c = d.crux || {}, pk = c.pack || {}, sent = !!pk.sent_at, bad = rd.audit.checks.filter(x => !x.ok), full = !bad.length;
+  const stBadge = pk.status ? h('span', { class: 'badge ' + (CRUX_TONE[pk.status] || '') }, pk.status === 'signed' ? '✓ Signed' + (pk.signed_at ? ' ' + fmtD(pk.signed_at) : '') : pk.status_label || pk.status) : null;
+  const statusBtn = h('button', { class: 'sm', onclick: e => act(e.target, () => call('crux.packStatus', { id: o.onb_id })).then(r => { toast(r.changed ? 'Updated: ' + r.status_label : 'No change – ' + r.status_label); if (r.changed) refresh(); }) }, 'Check signing status');
+  const copyBtn = pk.sign_url ? h('button', { class: 'sm ghost', title: 'Copy the employee\'s personal link (for example to send it on WhatsApp)', onclick: () => { try { navigator.clipboard.writeText(pk.sign_url); toast('Link copied'); } catch (e) { prompt('Copy the link', pk.sign_url); } } }, 'Copy the link') : null;
+  let next;
+  if (sent) next = h('div', {},
+    h('div', { class: 'alert ' + (pk.status === 'signed' ? 'ok' : 'info') }, pk.status === 'signed' ? '✓ ' + o.subject_name + ' signed the joining pack in CRUX Policy' + (pk.signed_at ? ' on ' + fmtD(pk.signed_at) : '') + '. Next: tick off the onboarding checklist below.'
+      : 'Joining pack link e-mailed to ' + pk.sent_to + ' on ' + fmtDT(pk.sent_at) + '. ' + (pk.status === 'opened' ? 'They opened it' + (pk.opened_at ? ' on ' + fmtDT(pk.opened_at) : '') + ' but have not signed yet.' : 'Not opened yet.') + (pk.training_passed ? ' Training passed.' : '')),
+    h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap' }, pk.status !== 'signed' ? statusBtn : null, copyBtn, h('button', { class: 'sm', onclick: e => govSendFlow(e, o, refresh) }, 'Send again (with a reason)'),
+      h('button', { class: pk.status === 'signed' ? 'primary sm' : 'sm', onclick: e => act(e.target, () => bannerDialog(o)) }, 'Send the welcome announcement')));
+  else if (bad.length) next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, h('b', {}, bad.length + ' thing(s) still needed: '), bad.map(x => x.label.split(' (')[0]).join(' · ')),
+    bad.length === 1 && bad[0].key === 'ROLE' ? h('button', { class: 'primary', onclick: () => cruxRoleDlg(o, refresh) }, 'Choose the role from CRUX Policy')
+      : h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'Complete the joining details (one form)'));
+  else next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, '✓ Ready. CRUX Policy makes the pack when you send: the e-mail carries ' + o.subject_name + '\'s personal link – training first, then the documents to sign online.'),
+    h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'Check and e-mail the joining pack'));
+  return h('div', {},
+    h('div', { class: 'card', id: 'gov-sec-docs', style: 'border-left:3px solid ' + (sent ? 'var(--ok)' : 'var(--navy)') },
+      h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Next step'), stBadge || h('span', { class: 'badge ' + (full ? 'ok' : 'warn') }, 'Checks ' + rd.audit.score + '/' + rd.audit.max)), next,
+      bad.length ? h('details', { style: 'margin-top:8px' }, h('summary', { class: 'small' }, 'What exactly is missing'), h('ul', { class: 'small' }, bad.map(x => h('li', { class: 'gov-link', role: 'button', onclick: () => govJump(o, x.key, refresh) }, x.label.split(' (')[0] + (x.note ? ' – ' + x.note : '') + '  → fix')))) : null,
+      pk.last_error && !sent ? h('div', { class: 'alert warn small', style: 'margin-top:8px' }, 'The last attempt failed: ' + pk.last_error) : null),
+    cruxRoleCard(o, c.role, refresh),
+    sent ? h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Joining pack in CRUX Policy'), h('span', { class: 'small muted' }, (pk.pack_title || 'Pack') + ' · ' + pk.id + (pk.version > 1 ? ' · version ' + pk.version : ''))),
+      (pk.items || []).length ? h('ul', { class: 'small', style: 'margin:8px 0' }, pk.items.map(x => h('li', {}, x.title + (x.version ? ' (v' + x.version + ')' : '')))) : h('p', { class: 'small muted' }, 'CRUX Policy did not list the documents.'),
+      pk.training !== null && pk.training !== undefined ? h('div', { class: 'small muted' }, pk.training ? 'Training comes first' + (pk.training_passed ? ' – passed.' : ' – not passed yet.') : 'No training in this pack.') : null) : null,
+    govCommonCards(d, o, refresh, done, true));
+}
+/** The role card: CRUX Policy's role for this hire with its KRAs and KPIs (read-only – they are changed in CRUX Policy). Loads after the page. */
+function cruxRoleCard(o, role, refresh) {
+  const body = h('div', { class: 'muted small' }, 'Loading the role from CRUX Policy…');
+  const card = h('div', { class: 'card', id: 'crux-role' }, h('div', { class: 'row', style: 'align-items:center;gap:8px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Role, KRAs and KPIs'),
+    h('span', { class: 'small muted' }, 'from CRUX Policy'), h('button', { class: 'sm', onclick: () => cruxRoleDlg(o, refresh) }, role ? 'Change role' : 'Choose the role')), body);
+  readCall('crux.role', { id: o.onb_id }).then(r => {
+    body.innerHTML = ''; body.className = '';
+    const v = r.detail, how = r.current ? ({ title: 'matched by the designation', alias: 'matched by another name of the role', chosen: 'chosen by HR' })[r.current.how] || '' : '';
+    if (!r.current) { body.appendChild(h('div', { class: 'alert warn' }, r.suggestion ? 'No exact match for "' + r.designation + '". Closest in CRUX Policy: ' + r.suggestion.title + ' (' + r.suggestion.role_id + ').' : 'No role in CRUX Policy matches "' + r.designation + '". Choose one – or ask for it to be added in CRUX Policy.',
+      r.suggestion ? h('button', { class: 'sm primary', style: 'margin-left:8px', onclick: e => act(e.target, () => call('crux.roleSet', { id: o.onb_id, role_id: r.suggestion.role_id }), 'Role set').then(refresh) }, 'Use ' + r.suggestion.title) : null)); return; }
+    body.appendChild(h('div', { style: 'margin:6px 0 10px' }, h('b', {}, r.current.title), h('span', { class: 'small muted' }, ' · ' + r.current.role_id + (r.current.department ? ' · ' + r.current.department : '') + (how ? ' · ' + how : '')),
+      r.snapshot_at ? h('div', { class: 'small muted' }, 'As sent in the pack on ' + fmtDT(r.snapshot_at) + '.') : null));
+    if (r.error) { body.appendChild(h('div', { class: 'alert warn small' }, 'CRUX Policy could not be read just now: ' + r.error)); return; }
+    if (!v) return;
+    if (v.purpose) body.appendChild(h('p', { style: 'margin:0 0 10px' }, v.purpose));
+    const kpiText = n => ((v.kpis || []).find(k => String(k.n) === String(n)) || {}).text || ('KPI ' + n);
+    if ((v.kras || []).length) body.appendChild(h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'KRA'), h('th', {}, 'KPIs'))),
+      h('tbody', {}, v.kras.map(k => h('tr', {}, h('td', { style: 'width:42%' }, h('b', {}, k.title), k.desc ? h('div', { class: 'small muted' }, k.desc) : null),
+        h('td', {}, (k.kpis || []).length ? h('ul', { class: 'small', style: 'margin:0;padding-left:18px' }, k.kpis.map(n => h('li', {}, typeof n === 'object' ? (n.text || JSON.stringify(n)) : kpiText(n)))) : h('span', { class: 'small muted' }, '—'))))))));
+    else if ((v.kpis || []).length) body.appendChild(h('ul', { class: 'small' }, v.kpis.map(k => h('li', {}, k.text))));
+    const j = v.joining || {};
+    if ((j.sign_docs || []).length || (j.training || []).length) body.appendChild(h('div', { class: 'small', style: 'margin-top:10px' },
+      (j.training || []).length ? h('div', {}, h('b', {}, 'Training first: '), j.training.join(', ')) : null, (j.sign_docs || []).length ? h('div', {}, h('b', {}, 'Signed at joining: '), j.sign_docs.join(', ')) : null));
+    body.appendChild(h('div', { class: 'small muted', style: 'margin-top:8px' }, 'KRAs and KPIs are kept in CRUX Policy – change them there; this page shows them as they are.'));
+  }).catch(e => { body.innerHTML = ''; body.appendChild(h('div', { class: 'alert warn small' }, e.message)); });
+  return card;
+}
+/** Pick the CRUX Policy role for this hire (search by name; after the pack went out a reason is needed). */
+async function cruxRoleDlg(o, done) {
+  const r = await call('crux.role', { id: o.onb_id });
+  if (!r.options.length) return modal('Choose the role', h('div', { class: 'alert warn' }, 'The CRUX Policy roles list is empty. Admin › Settings › CRUX Policy link › Test the link refreshes it.'), [{ label: 'Close', fn: (e, c) => c() }]);
+  const cur = (r.current || r.suggestion || {}).role_id || '', q = h('input', { placeholder: 'Type to filter, e.g. manager', style: 'width:100%' });
+  const sel = h('select', { size: 10, style: 'width:100%' }, r.options.map(x => h('option', { value: x.role_id, selected: x.role_id === cur || null }, x.title + (x.department ? ' – ' + x.department : '') + ' (' + x.role_id + ')')));
+  q.oninput = () => { const t = q.value.trim().toLowerCase(); Array.from(sel.options).forEach(op => { op.hidden = !!t && op.textContent.toLowerCase().indexOf(t) < 0; }); };
+  const why = h('input', { placeholder: 'Reason for the change (the pack is then sent again)', style: 'width:100%' });
+  modal('Role from CRUX Policy – ' + o.subject_name, h('div', {}, h('p', { class: 'small muted', style: 'margin:0 0 8px' }, 'Designation on the record: ' + r.designation + '. The KRAs, KPIs and joining documents of the role you choose go into the pack.'),
+    q, sel, r.sent ? [h('label', { class: 'f' }, 'Reason'), why] : null),
+    [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Use this role', cls: 'primary', fn: (e, c) => act(e.target, async () => { if (!sel.value) throw new Error('Choose a role.');
+      await call('crux.roleSet', { id: o.onb_id, role_id: sel.value, reason: why.value.trim() }); c(); done(); }, 'Role set') }]);
+}
+/** Joining details, salary, (the HR tool's role design) and the history – the same on the hire page whichever system makes the pack. */
+function govCommonCards(d, o, refresh, done, crux) {
+  const pkI = d.packages.find(x => x.audience === 'INTERNAL');
+  const rec = [['Joining date', o.joining_date ? fmtD(o.joining_date) : '—'], ['Salary', o.comp_amount ? o.comp_basis + ' ' + inr(o.comp_amount) : '—'], ['Reporting to', o.reporting_to], ['Personal e-mail', o.issue_email || o.personal_email], ['Gender', o.gender], ['Employee code', o.employee_code]];
+  return [h('span', { id: 'gov-sec-open' }),
     h('div', { class: 'card', id: 'gov-sec-record' }, h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Joining details'), h('button', { class: 'sm', onclick: e => govSendFlow(e, o, refresh) }, 'Edit')), kvTable(rec)),
     h('details', { class: 'card', id: 'gov-sec-salary' }, h('summary', {}, h('b', {}, 'Salary structure'), d.salary ? h('span', { class: 'small muted' }, ' · CTC ' + inr(d.salary.ctc_annual || (d.salary.result || {}).ctc_annual) ) : null), govSalVersions(d.salary_versions, refresh)),
-    h('details', { class: 'card', id: 'gov-sec-roles' }, h('summary', {}, h('b', {}, 'Role, KRAs and KPIs')),
+    crux ? null : h('details', { class: 'card', id: 'gov-sec-roles' }, h('summary', {}, h('b', {}, 'Role, KRAs and KPIs')),
       table([{ l: 'Type', k: 'asg_type' }, { l: 'Title', k: 'title' }, { l: 'Status', f: a => badge(a.status) }, { l: '', f: a => a.charter_id ? h('button', { class: 'sm', onclick: e => { e.stopPropagation(); designEditor(a.charter_id, refresh); } }, 'Open role design') : '' }], d.assignments)),
     h('details', { class: 'card', id: 'gov-sec-register' }, h('summary', {}, h('b', {}, 'History – every version, e-mails and audit trail')),
       h('h3', {}, 'Packages'), table([{ l: 'Package', f: x => x.audience + ' v' + x.version }, { l: 'Status', f: x => badge(x.status) }, { l: 'E-mail', f: x => badge(x.email_status) }, { l: 'Sent', f: x => x.sent_at ? fmtDT(x.sent_at) + ' → ' + x.email_to : '' }, { l: 'Built', f: x => fmtDT(x.created_at) }], d.packages.slice(0, 30)),
@@ -183,7 +259,7 @@ function govEmpCompact(d, o, rd, refresh, open, done) {
       pkI ? h('button', { class: 'sm', style: 'margin-top:6px', onclick: e => dlFile(e, () => call('gov.download', { pkg_id: pkI.pkg_id })) }, 'Internal HR file (ZIP)') : null,
       done.length ? [h('h3', {}, 'Resolved decisions'), table([{ l: 'Item', k: 'key' }, { l: 'Decision', k: 'resolution' }, { l: 'By', f: x => x.resolved_by + ' · ' + fmtDT(x.resolved_at) }], done)] : null,
       h('h3', {}, 'Audit trail'), table([{ l: 'When', f: l => fmtDT(l.at) }, { l: 'Who', k: 'by' }, { l: 'Action', k: 'action' }, { l: 'Details', f: l => h('span', { class: 'small' }, l.details) }], d.audit.slice(0, 80)),
-      h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => govResolveDlg(o, 'RECORDS_DONE', 'Mark statutory & HR records complete', { text: 'PF/ESI registration, UAN, employee code, bank details and the HR master record are complete.' }, refresh) }, 'Mark statutory & HR records complete')));
+      h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => govResolveDlg(o, 'RECORDS_DONE', 'Mark statutory & HR records complete', { text: 'PF/ESI registration, UAN, employee code, bank details and the HR master record are complete.' }, refresh) }, 'Mark statutory & HR records complete'))];
 }
 const govTabs = (cur) => h('div', { class: 'tabs' }, [['charters', 'Role designs (KRAs, KPIs, SOP)'], ['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['policies', 'Policy library'], ['md', 'New MD-directed hire'], ['@docs', 'Letter templates'], ['@onb', 'BA onboarding']]
   .map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => t[0][0] === '@' ? go(t[0].slice(1)) : go('gov', { tab: t[0] }) }, t[1])));
@@ -357,7 +433,10 @@ function govSendDialog(o, pf, done) {
             if (r.address) { if (!v.perm_address) put('perm_address', r.address); if (!v.curr_address) put('curr_address', r.address); }
             out(); ocrNote.textContent = got.length ? '✓ Read from the ' + (r.doc_type || 'document') + ': ' + got.join(', ').replace(/_/g, ' ') + '. Check them before applying.' : 'Nothing readable found – type the details.';
           } catch (e) { ocrNote.textContent = e.message; } } }), ocrNote));
-      box.appendChild(h('div', { class: 'grid2' }, fld('dob', 'Date of birth *', { type: 'date' }), fld('aadhaar_last4', 'Aadhaar – last four digits only *', { maxlength: 4, inputmode: 'numeric', placeholder: 'e.g. 1234' }),
+      if (d.crux) box.appendChild(h('div', { class: 'grid2' }, fld('mobile', 'Mobile *'), fld('curr_address', 'Current address (with PIN; printed in the letter) *'), fld('perm_address', 'Permanent address (with PIN)'),
+        fld('emergency', 'Emergency contact (name, relation, phone – not the employee\'s own)'), fld('dob', 'Date of birth', { type: 'date' }), fld('aadhaar_last4', 'Aadhaar – last four digits only', { maxlength: 4, inputmode: 'numeric', placeholder: 'e.g. 1234' }),
+        fld('uan', 'UAN' + (d.need_uan ? ' (had PF before)' : ' (if any)'), { maxlength: 12, inputmode: 'numeric', placeholder: '12 digits' }), fld('lwd_prev', 'Last working day with previous employer')));
+      else box.appendChild(h('div', { class: 'grid2' }, fld('dob', 'Date of birth *', { type: 'date' }), fld('aadhaar_last4', 'Aadhaar – last four digits only *', { maxlength: 4, inputmode: 'numeric', placeholder: 'e.g. 1234' }),
         fld('uan', 'UAN' + (d.need_uan ? ' (had PF before) *' : ' (if any)'), { maxlength: 12, inputmode: 'numeric', placeholder: '12 digits' }), fld('mobile', 'Mobile *'),
         fld('perm_address', 'Permanent address (with PIN) *'), fld('curr_address', 'Current address (with PIN; printed under the name) *'), fld('emergency', 'Emergency contact (name, relation, phone – not the employee\'s own)'),
         fld('lwd_prev', 'Last working day with previous employer'), fld('relation', 'S/O, D/O, W/O line (optional)'), fld('pan', 'PAN (optional – Agreement only)', { maxlength: 10 }),
@@ -389,35 +468,44 @@ function govSendDialog(o, pf, done) {
     return h('div', {}, h('b', {}, ({ PARTICULARS: 'Employee particulars', TIME_SPLIT: 'Working-time split', SIGNATORY: 'Signatory', SAL_OPTIONS: 'PF and TDS', SAL_APPROVE: 'Salary approval', JOINING_DATE_MISSING: 'Date of joining', COMP_MISSING: 'Agreed compensation', GENDER: 'Gender', WORK_STATE: 'State of work', CHARTER_APPROVAL: 'Position Charter', TERMS: 'Standard terms', REPORTING_TO: 'Reporting authority' })[d.key] || d.key.replace(/_/g, ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase())), box);
   };
   const reason = h('input', { placeholder: 'Reason for sending again (required)' });
-  const body = h('div', {},
-    h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'badge ' + (pf.audit.score === pf.audit.max ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, 'Checklist ' + pf.audit.score + '/' + pf.audit.max),
-      h('b', {}, pf.status === 'READY' ? 'Ready to send.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.')),
-    pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi)] : null,
-    (pf.todo || []).length ? [h('h3', {}, 'Also needed – fixed outside this form (' + pf.todo.length + ')'), h('div', {}, pf.todo.map(t => h('div', { class: 'row', style: 'gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eef1f6' },
-      h('span', { class: 'grow small' }, t.text), h('button', { class: 'sm', onclick: () => { const m = document.querySelector('.modal-bg'); if (m) m.remove(); govJump(o, t.key, done); } }, t.action + ' →'))))] : null,
-    (pf.review || []).length ? h('details', { open: !pf.decisions.length || null }, h('summary', {}, h('b', {}, 'Check before sending – change anything that is wrong')), (pf.review || []).map(decisionUi)) : null,
-    h('label', { class: 'f' }, 'Basis of these decisions'), ev,
-    !pf.decisions.length && pf.missing.length ? [h('h3', {}, 'Still blocking – click to fix'), h('ul', { class: 'small', style: 'color:#b3261e' },
-      pf.audit.checks.filter(c => !c.ok).map(c => h('li', { class: 'gov-link', role: 'button', onclick: () => { const m = document.querySelector('.modal-bg'); if (m) m.remove(); govJump(o, c.key, done); } }, c.label.split(':')[0] + (c.note ? ' – ' + c.note : '') + '  → fix')),
-      pf.missing.filter(x => !pf.audit.checks.some(c => !c.ok && x.indexOf(c.label.split(':')[0]) === 0) && !/is a draft/.test(x)).map(x => h('li', {}, x)))] : null,
-    h('h3', {}, 'Email'), kvTable([['To', pf.recipient || '—'], ['Copy', pf.cc.join(', ')], ['Attached', pf.attached.join(' · ')], ['Never emailed', pf.excluded.join(' · ')]]),
+  const cx = !!pf.crux, rm = () => { const m = document.querySelector('.modal-bg'); if (m) m.remove(); };
+  const head = h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'badge ' + (pf.audit.score === pf.audit.max ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, (cx ? 'Checks ' : 'Checklist ') + pf.audit.score + '/' + pf.audit.max),
+    h('b', {}, pf.status === 'READY' ? 'Ready to send.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.'));
+  const decs = pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi)] : null;
+  const todo = (pf.todo || []).length ? [h('h3', {}, 'Also needed – fixed outside this form (' + pf.todo.length + ')'), h('div', {}, pf.todo.map(t => h('div', { class: 'row', style: 'gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eef1f6' },
+    h('span', { class: 'grow small' }, t.text), h('button', { class: 'sm', onclick: () => { rm(); govJump(o, t.key, done); } }, t.action + ' →'))))] : null;
+  const review = (pf.review || []).length ? h('details', { open: (!pf.decisions.length && !cx) || null }, h('summary', {}, h('b', {}, cx ? 'Change PF/TDS, who signs or the employee details' : 'Check before sending – change anything that is wrong')), (pf.review || []).map(decisionUi)) : null;
+  const basis = [h('label', { class: 'f' }, 'Basis of these decisions'), ev];
+  const blocking = !pf.decisions.length && pf.missing.length ? [h('h3', {}, 'Still blocking – click to fix'), h('ul', { class: 'small', style: 'color:#b3261e' },
+    pf.audit.checks.filter(c => !c.ok).map(c => h('li', { class: 'gov-link', role: 'button', onclick: () => { rm(); govJump(o, c.key, done); } }, c.label.split(':')[0] + (c.note ? ' – ' + c.note : '') + '  → fix')),
+    pf.missing.filter(x => !pf.audit.checks.some(c => !c.ok && x.indexOf(c.label.split(':')[0]) === 0) && !/is a draft/.test(x)).map(x => h('li', {}, x)))] : null;
+  const role = cx && pf.role ? [h('h3', {}, 'Role from CRUX Policy'), h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'grow' }, h('b', {}, pf.role.title), h('span', { class: 'small muted' }, ' · ' + pf.role.role_id + (pf.role.department ? ' · ' + pf.role.department : ''))),
+    h('button', { class: 'sm', onclick: () => { rm(); cruxRoleDlg(o, done); } }, 'Change'))] : null;
+  const prints = cx && pf.fields ? h('details', { open: pf.status === 'READY' || null }, h('summary', {}, h('b', {}, 'What CRUX Policy will print in the pack')),
+    kvTable(pf.fields.map(f => [f.label, f.value === '' || f.value === null || f.value === undefined ? '—' : typeof f.value === 'number' && /₹/.test(f.label) ? inr(f.value) : String(f.value)])),
+    h('div', { class: 'small muted', style: 'margin-top:4px' }, 'From the joining details, the standard terms and the approved salary structure. Anything wrong is corrected here or in the salary structure, never in CRUX Policy.')) : null;
+  const mail = [h('h3', {}, 'Email'), kvTable([['To', pf.recipient || '—'], ['Copy', pf.cc.join(', ')], [cx ? 'Carries' : 'Attached', pf.attached.join(' · ')]].concat(pf.excluded.length ? [['Never emailed', pf.excluded.join(' · ')]] : [])),
     h('div', { class: 'alert ' + (pf.from_ok ? 'ok' : 'bad') + ' small', style: 'margin-top:8px' }, pf.from_ok ? 'From: ' + pf.sender + ' (' + pf.sent_via + ')' : 'Cannot send yet – ' + pf.from_note),
-    pf.status === 'ALREADY_SENT' ? reason : null, (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null);
+    pf.status === 'ALREADY_SENT' ? reason : null];
+  const notes = (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null;
+  // CRUX Policy: what will be sent comes first; the boxes to change details fold away once everything is answered
+  const body = cx ? h('div', {}, head, decs, todo, decs ? basis : null, blocking, role, prints, mail, review, review && !decs ? basis : null, notes)
+    : h('div', {}, head, decs, todo, review, basis, blocking, mail, notes);
   const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
   if (pf.need_build && !pf.decisions.length) buttons.push({ label: pf.audit.score === pf.audit.max ? 'Generate the final joining kit' : 'Generate a draft to check', cls: 'primary', fn: (x, c) => act(x.target, async () => {
     await call('gov.build', { id: o.onb_id, audience: 'EMPLOYEE' }); c(); govSendDialog(o, await call('gov.preflight', { id: o.onb_id }), done); }, 'Joining kit generated') });
-  if (pf.decisions.length || (pf.review || []).length) buttons.push({ label: pf.decisions.length ? 'Apply decisions and regenerate' : 'Apply changes and regenerate', cls: pf.decisions.length ? 'primary' : '', fn: (x, c) => act(x.target, async () => {
+  if (pf.decisions.length || (pf.review || []).length) buttons.push({ label: cx ? (pf.decisions.length ? 'Save the answers' : 'Save changes') : pf.decisions.length ? 'Apply decisions and regenerate' : 'Apply changes and regenerate', cls: pf.decisions.length ? 'primary' : '', fn: (x, c) => act(x.target, async () => {
     const decisions = Object.keys(ans).filter(k => ans[k] && typeof ans[k] === 'object' && ans[k].key).map(k => ans[k]);
     const next = await call('gov.finalise', { id: o.onb_id, decisions: decisions, pf_applicable: ans.pf, tds_deduct: ans.tds, approve_salary: !!ans.approve, evidence: ev.value.trim() });
-    c(); govSendDialog(o, next, done); }, 'Decisions recorded – documents regenerated') });
+    c(); govSendDialog(o, next, done); }, cx ? 'Saved' : 'Decisions recorded – documents regenerated') });
   if (pf.status === 'READY' || pf.status === 'ALREADY_SENT') buttons.push({ label: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send now', cls: 'primary', fn: (x, c) => act(x.target, async () => {
-    if (dirty.size) throw new Error('You changed something above – click "Apply changes and regenerate" first, then send.');
+    if (dirty.size) throw new Error('You changed something above – click "' + (cx ? 'Save changes' : 'Apply changes and regenerate') + '" first, then send.');
     if (pf.status === 'ALREADY_SENT' && !reason.value.trim()) throw new Error('Give the reason for sending again.');
     const pv = await call('gov.mailPreview', { id: o.onb_id });
-    mailPreview(pv, { title: 'Joining kit e-mail to ' + pf.employee + ' – check before sending', editTo: false, sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail',
+    mailPreview(pv, { title: (cx ? 'Joining pack e-mail to ' : 'Joining kit e-mail to ') + pf.employee + ' – check before sending', editTo: false, sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail',
       open: x => x.doc_id ? call('gov.download', { doc_id: x.doc_id }) : Promise.reject(new Error('The company policy is attached from the policy library.')),
       send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, cc_exact: v.cc }); toast('Sent to ' + pf.recipient); c(); done(); } }); }, 'Preview ready') });
-  modal('Issue onboarding documents – ' + pf.employee, body, buttons);
+  modal((cx ? 'Joining pack (CRUX Policy) – ' : 'Issue onboarding documents – ') + pf.employee, body, buttons);
 }
 function govSalVersions(list, done) {
   if (!list.length) return h('div', { class: 'muted' }, 'No salary structure yet – use the Salary calculator tab and save it to this employee.');
@@ -666,7 +754,7 @@ function candFeedbackDlg(c, rd, d, draw) {
 /* The hire page: the trail on top works as tabs – one step's work on screen at a time, the next step always named with a button.
    Every section is still built (one server call), so links between sections keep working; "Show all steps" lays them out in one column. */
 const JR_NEXT = { REQUEST: 'Open the request', APPROVALS: 'See the approvals', RECRUITMENT: 'Candidates and interviews', START: 'Start onboarding', DETAILS: 'Fill in joining details',
-  ROLE: 'Set role and KPIs', KIT: 'Check and generate the kit', SENT: 'E-mail the joining kit', ONBOARDING: 'Open the checklist' };
+  ROLE: 'Set role and KPIs', KIT: 'Check and generate the kit', SENT: 'E-mail the joining kit', SIGNED: 'Check the signing status', ONBOARDING: 'Open the checklist' };
 VIEWS.journey = async p => {
   // one call for the whole page; shown at once if it was loaded before (or prefetched), refreshed quietly in the background
   const jr = await readCall('journey.get', jrArgs(p));
@@ -693,18 +781,19 @@ VIEWS.journey = async p => {
   const canStart = jr.req && ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED', 'FILLED'].indexOf(jr.req.status) >= 0;
   const startOnb = () => onbStartModal({ kind: 'EMPLOYEE', req_id: jr.req.req_id, subject_name: jr.req.candidate || '', employment_type: jr.req.employment_type });
   const jrChip = st => {
-    if (!find(st.where)) return scroll(['DETAILS', 'ROLE', 'KIT', 'SENT', 'ONBOARDING'].indexOf(st.key) >= 0 ? 'jr-later' : 'jr-req');
+    if (!find(st.where)) return scroll(['DETAILS', 'ROLE', 'KIT', 'SENT', 'SIGNED', 'ONBOARDING'].indexOf(st.key) >= 0 ? 'jr-later' : 'jr-req');
     if (st.where === 'jr-req' && reqDone) { const d = find('jr-req-det'); if (d) d.open = true; return scroll('jr-req'); }
     if (jr.onb && st.status !== 'DONE' && st.key === 'DETAILS') { scroll('jr-gov'); return govSendFlow({ target: null }, govO(), jrRefresh); }
     if (jr.onb && st.status !== 'DONE' && st.key === 'ROLE') { scroll('jr-gov'); return govJump(govO(), 'ROLE', jrRefresh); }
     if (jr.onb && st.key === 'SENT' && st.status !== 'DONE') return scroll('gov-sec-docs');
+    if (jr.onb && st.key === 'SIGNED') return scroll('gov-sec-docs');
     return scroll(st.where === 'gov-sec-roles' ? 'gov-sec-docs' : st.where);
   };
   const title = jr.onb ? jr.onb.subject_name + ' – ' + jr.onb.designation : jr.req.designation;
   const cur = jr.steps.find(x => x.key === jr.current), allDone = jr.steps.every(x => x.status === 'DONE');
   // approved but HR has not started: the next thing is HR's own check (verify, assign a recruiter) – in the request section
   const hrStart = !!(jr.req && jr.req.status === 'APPROVED' && !jr.onb && jr.data && jr.data.req && jr.data.req.can && jr.data.req.can.hr);
-  const govHere = !!(cur && jr.onb && jr.onb.payroll !== 'BA' && ['DETAILS', 'ROLE', 'KIT', 'SENT'].indexOf(cur.key) >= 0);
+  const govHere = !!(cur && jr.onb && jr.onb.payroll !== 'BA' && ['DETAILS', 'ROLE', 'KIT', 'SENT', 'SIGNED'].indexOf(cur.key) >= 0);
   const allBtn = h('button', { class: 'sm ghost', title: 'Show every step on one page', onclick: () => { S.jrAll = !S.jrAll; wrap.classList.toggle('all', S.jrAll); allBtn.textContent = S.jrAll ? 'One step at a time' : 'Show all steps'; markChips(); } }, S.jrAll ? 'One step at a time' : 'Show all steps');
   const trail = h('div', { class: 'jr-steps', role: 'tablist', 'aria-label': 'Steps of this hire' }, jr.steps.map(chip));
   const next = h('div', { class: 'jr-next' }, hrStart ? [h('span', { class: 'lbl' }, 'Next'), h('div', { class: 'grow' }, h('b', {}, 'Start hiring'), h('span', { class: 'muted' }, ' – verify the request and assign a recruiter')),
@@ -739,7 +828,7 @@ VIEWS.journey = async p => {
     add('jr-later', '5–9 · Joining details, role, kit and checklist', h('div', { class: 'jr-gap' }, h('b', {}, 'These steps open when onboarding starts'),
       canStart ? h('div', {}, 'Select a candidate in step 3, then press "Start onboarding" – joining details, role, the joining kit and the checklist then appear here.') : h('div', {}, 'First the request needs its approvals (step 2).')));
   } else if (jr.onb.payroll !== 'BA') {
-    add('jr-gov', '5–8 · Joining details, role, salary and the joining kit', nGov);
+    add('jr-gov', jr.steps.some(x => x.key === 'SIGNED') ? '5–8 · Joining details, role and the joining pack (CRUX Policy)' : '5–8 · Joining details, role, salary and the joining kit', nGov);
   }
   if (nOnb) add('jr-onb', '9 · Onboarding checklist', nOnb);
   // which section opens first: the one asked for, else the current step's, else the last one reached

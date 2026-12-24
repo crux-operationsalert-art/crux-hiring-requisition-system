@@ -110,7 +110,8 @@ var SCHEMA = {
     'updated_at', 'completed_at', 'notes', 'payroll', 'monthly_recovery', 'claim_ref', 'rec_id', 'payroll_by', 'payroll_at',
     'hiring_source', 'requesting_authority', 'override_reason', 'instruction_ref', 'reporting_to', 'reporting_to_email', 'official_email',
     'personal_email', 'gender', 'work_state', 'joining_date', 'joining_date_status', 'joining_date_evidence', 'comp_basis', 'comp_amount',
-    'comp_status', 'pf_prior_member', 'employee_code', 'discrepancies', 'stage_recruitment', 'stage_docs_issued', 'stage_onboarding', 'stage_records', 'terms', 'issue_email', 'particulars', 'signatory'],
+    'comp_status', 'pf_prior_member', 'employee_code', 'discrepancies', 'stage_recruitment', 'stage_docs_issued', 'stage_onboarding', 'stage_records', 'terms', 'issue_email', 'particulars', 'signatory',
+    'crux_role_id', 'crux_pack'],
   // ---- HR governance (v3) ----
   Position_Charters: ['charter_id', 'root_id', 'designation', 'department', 'level', 'version', 'status', 'effective_date', 'content', 'open_points',
     'sources', 'created_by', 'created_at', 'updated_at', 'approved_by', 'approved_at', 'superseded_by', 'history'],
@@ -174,6 +175,7 @@ var DEFAULT_SETTINGS = [
   ['HR_EMAIL', 'hr@cruxindia.co.in', 'HR / Talent Acquisition mailbox (confirmed by management 27-Nov-2026)'],
   ['HR_EMAIL_CONFIRMED', 'TRUE', 'TRUE once HR_EMAIL is confirmed. Email stays off while FALSE.'],
   ['EMAIL_ENABLED', 'TRUE', 'Master switch for outbound email (needs HR_EMAIL_CONFIRMED=TRUE)'],
+  ['JOINING_KIT_SOURCE', 'HR_TOOL', 'Where new joining packs come from: CRUX_POLICY (the CRUX Policy link must be set up) or HR_TOOL (the HR tool\'s own kit). Set in Admin › Settings › CRUX Policy link.'],
   ['CRUX_POLICY_API_URL', '', 'Address of the CRUX Policy API (set in Admin › Settings › CRUX Policy link). The key is kept in Script properties, never here.'],
   ['ADMIN_EMAILS', 'operations.alert@cruxindia.co.in', 'Comma-separated. Bootstrap admins.'],
   ['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in', 'Comma-separated Finance approver emails (required for company hiring)'],

@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_ };';
+  '\nglobalThis.__x = { govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_, cruxFields_, cruxMode_, cruxDaily_, cruxPack_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -525,6 +525,83 @@ S.cruxDown = true; const cx4 = call(hr, 'crux.test'); S.cruxDown = false;
 S.cruxRolesFail = true; const cx5 = call(hr, 'crux.test'); S.cruxRolesFail = false;
 ok('X8. CRUX Policy unreachable, or its roles list failing, is reported in plain words and the saved roles are kept', /could not be reached/.test(cx4.test.note) && /roles list could not be read/.test(cx5.test.note) && rows('Policy_Roles').length === 3);
 ok('X9. The address can also be set in the settings list, with the same https check', /must start with https/.test(err(admin, 'admin.settingSave', { key: 'CRUX_POLICY_API_URL', value: 'ftp://x' })));
+
+/* ---- Joining pack from CRUX Policy: role from CRUX Policy, one e-mail with the personal link, signing tracked ---- */
+const cxSrc0 = call(hr, 'crux.status').source; set('JOINING_KIT_SOURCE', 'CRUX_POLICY');
+ok('Y0. New packs come from the HR tool until Admin switches to CRUX Policy in the link card', cxSrc0 === 'HR_TOOL' && call(hr, 'crux.status').source === 'CRUX_POLICY');
+ok('Y1. Hires who already received the HR-tool kit stay on it (their readiness is the 12-check kit audit)', call(hr, 'gov.preflight', { id: B.onb_id }).crux !== true && call(hr, 'gov.employee', { id: A.onb_id }).readiness.audit.max === 12);
+const cxE = call(hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Branch opening', employee: { name: 'Test Crux Hire', designation: 'Branch Manager', department: 'Operations',
+  location: 'Pune, Maharashtra', personal_email: 'crux.hire.personal@example.com', joining_date: '2027-01-05', comp_basis: 'CTC', comp_amount: 420000, state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
+const CX = cxE.record.onb_id, pfc0 = call(hr, 'gov.preflight', { id: CX });
+ok('Y2. A new hire uses CRUX Policy: 7 checks (no letter-text checks), the role found by its title, what is missing turned into questions', pfc0.crux === true && pfc0.audit.max === 7 && pfc0.status === 'BLOCKED' &&
+  pfc0.audit.checks.find(c => c.key === 'ROLE').ok && pfc0.role.role_id === 'PC-024' && pfc0.decisions.some(d => d.key === 'PARTICULARS') && pfc0.decisions.some(d => d.key === 'SAL_APPROVE') &&
+  !pfc0.decisions.some(d => ['STATE_LEAVE', 'TIME_SPLIT', 'ASG_VALIDATE', 'CHARTER_APPROVAL'].indexOf(d.key) >= 0) && !rows('Doc_Packages').some(p => p.onb_id === CX), JSON.stringify(pfc0.audit.checks.filter(c => !c.ok)));
+const rl = call(hr, 'crux.role', { id: CX });
+ok('Y3. Step 6 shows the CRUX Policy role with its KRAs and KPIs (read-only) and the documents signed at joining', rl.current.role_id === 'PC-024' && rl.current.how === 'title' && rl.detail.kras.length === 2 &&
+  rl.detail.kpis.length === 3 && rl.detail.joining.sign_docs.length === 4 && rl.options.length === 3 && /permission|restricted/.test(err(bm, 'crux.role', { id: CX })));
+const pfc1 = call(hr, 'gov.finalise', { id: CX, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876543210', curr_address: 'Flat 2, Lane 5, Kothrud, Pune 411038' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+ok('Y4. Answering the form makes it ready; no HR-tool kit is generated; CRUX Policy is not called before Send', pfc1.status === 'READY' && pfc1.audit.score === 7 && !rows('HR_Documents').some(d => d.onb_id === CX) &&
+  !(S.cruxCalls || []).some(c => c.path === '/onboarding'), JSON.stringify([pfc1.status, pfc1.missing]));
+const fx = X.cruxFields_(X.onbRow_(CX)), salX = JSON.parse(rows('Salary_Structures').filter(s => s.onb_id === CX).pop().result), basicM = Math.round(salX.earnings.find(e => /^Basic/.test(e.head)).monthly);
+ok('Y5. The pack fields come from the record: monthly pay heads add up to gross, CTC is the approved annual CTC, dates written out, the Company representative named',
+  fx.basic === basicM && fx.basic + fx.hra + fx.other === fx.gross && fx.gross === Math.round(salX.gross_monthly) && fx.ctc === salX.reconciliation.ctc_annual && fx.join_date === '05 January 2027' &&
+  /411038/.test(fx.emp_addr) && /Pune/.test(fx.location) && !!fx.co_rep && !!fx.co_rep_role && fx.work_days === 'Monday to Saturday' && fx.office_start === '10:00 AM' && fx.lunch === '30 minutes' &&
+  pfc1.fields.some(f => f.key === 'ctc' && f.value === fx.ctc), JSON.stringify(fx));
+const pvX = call(hr, 'gov.mailPreview', { id: CX });
+ok('Y6. The preview: from hr@, no attachments, the button to the pack, and a note that the link is made when HR sends', pvX.attachments.length === 0 && /Open my joining pack/.test(pvX.html) && /created when HR sends/.test(pvX.body) &&
+  /when you click Send/.test(pvX.note) && pvX.to === 'crux.hire.personal@example.com' && /zm\.test@cruxindia\.co\.in/.test(pvX.cc.join(',')));
+const mX0 = (S.relay || []).length;
+call(hr, 'gov.send', { id: CX });
+const posts = (S.cruxCalls || []).filter(c => c.path === '/onboarding'), mX = (S.relay || []).slice(mX0).pop(), oX = X.onbRow_(CX), cpX = X.cruxPack_(oX), pkgX = rows('Doc_Packages').filter(p => p.onb_id === CX);
+ok('Y7. Send: CRUX Policy makes the pack once (role PC-024, the fields shown), the e-mail goes from hr@ with the personal link; recorded on the hire and as a sent package',
+  posts.length === 1 && posts[0].body.designation === 'PC-024' && posts[0].body.contact === 'crux.hire.personal@example.com' && posts[0].body.fields.ctc === fx.ctc &&
+  !!mX && mX.body.to === 'crux.hire.personal@example.com' && mX.body.html.indexOf('https://crux-policy.test/sign/OB-') >= 0 && !mX.body.attachments.length &&
+  cpX.id && cpX.sent_at && cpX.status === 'sent' && pkgX.length === 1 && pkgX[0].email_status === 'SENT' && JSON.parse(pkgX[0].readiness).source === 'CRUX_POLICY' &&
+  rows('Activity_Log').some(l => l.action === 'CRUX_PACK_SENT' && l.entity_id === CX), JSON.stringify(posts.map(p => p.body.designation)));
+const onbX = call(hr, 'onb.get', { id: CX }), itX = k => (onbX.items || []).find(i => i.key === k) || {};
+const jX = call(hr, 'journey.get', { onb: CX });
+ok('Y8. The checklist ticks "Appointment letter issued" by itself; the hire page shows Role from CRUX Policy → Pack e-mailed → Signed (no "kit checked" step)',
+  itX('APPT_ISSUED').status === 'DONE' && /CRUX Policy/.test(itX('APPT_ISSUED').detail) && itX('SIGNED_ACCEPTANCE').status !== 'DONE' &&
+  jX.steps.map(s => s.key).join(',') === 'REQUEST,APPROVALS,RECRUITMENT,START,DETAILS,ROLE,SENT,SIGNED,ONBOARDING' && jX.steps.find(s => s.key === 'SENT').status === 'DONE' && jX.steps.find(s => s.key === 'SIGNED').status === 'CURRENT',
+  JSON.stringify(jX.steps.map(s => s.key + ':' + s.status)));
+ok('Y9. Sending again needs a reason; with a reason and unchanged details the same link is re-sent (no second pack)', /already sent/.test(err(hr, 'gov.send', { id: CX })) &&
+  (() => { const n0 = (S.relay || []).length; call(hr, 'gov.send', { id: CX, resend_reason: 'Employee could not find the e-mail' }); const m = (S.relay || []).slice(n0).pop();
+    return (S.cruxCalls || []).filter(c => c.path === '/onboarding').length === 1 && !!m && m.body.html.indexOf(cpX.sign_url) >= 0 && !/replaces the link/.test(m.body.plain); })());
+call(hr, 'gov.finalise', { id: CX, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { curr_address: 'Flat 9, Lane 1, Aundh, Pune 411007' } }] });
+const n1 = (S.relay || []).length; call(hr, 'gov.send', { id: CX, resend_reason: 'Address corrected' });
+const m2 = (S.relay || []).slice(n1).pop(), cp2 = X.cruxPack_(X.onbRow_(CX)), posts2 = (S.cruxCalls || []).filter(c => c.path === '/onboarding');
+ok('Y10. Details changed after sending: a new pack and link are made, the e-mail says it replaces the earlier link, the earlier pack is kept on record',
+  posts2.length === 2 && /411007/.test(posts2[1].body.fields.emp_addr) && cp2.id !== cpX.id && cp2.version === 2 && cp2.previous.length === 1 && cp2.previous[0].id === cpX.id &&
+  /replaces the link we sent earlier/.test(m2.body.plain) && /^Updated: /.test(m2.body.subject));
+S.cruxOnb[cp2.id].status = 'opened'; S.cruxOnb[cp2.id].opened_at = '2027-01-03T10:00:00Z';
+const st1 = call(hr, 'crux.packStatus', { id: CX });
+S.cruxOnb[cp2.id].status = 'signed'; S.cruxOnb[cp2.id].signed_at = '2027-01-04T11:00:00Z'; S.cruxOnb[cp2.id].training_passed = true;
+const st2 = call(hr, 'crux.packStatus', { id: CX }), st3 = call(hr, 'crux.packStatus', { id: CX }), onbX2 = call(hr, 'onb.get', { id: CX }), it2 = k => (onbX2.items || []).find(i => i.key === k) || {};
+const gX = call(hr, 'gov.employee', { id: CX }), jX2 = call(hr, 'journey.get', { onb: CX });
+ok('Y11. Signing status: opened, then signed (saved only when it changes); the checklist ticks the signed acceptance and the policy acknowledgement; the record stage and the hire page show it',
+  st1.changed && st1.status === 'opened' && st2.changed && st2.status === 'signed' && st2.training_passed === true && st3.changed === false &&
+  it2('SIGNED_ACCEPTANCE').status === 'DONE' && it2('POLICY_ACK_RECEIVED').status === 'DONE' && gX.stages.find(s => s.key === 'ACCEPTED').status === 'DONE' &&
+  jX2.steps.find(s => s.key === 'SIGNED').status === 'DONE' && gX.crux.pack.status === 'signed' && rows('Activity_Log').filter(l => l.action === 'CRUX_PACK_STATUS' && l.entity_id === CX).length === 2);
+ok('Y12. After the pack went out the role changes only with a reason; an unknown role is refused; requesters cannot touch it', /Give the reason/.test(err(hr, 'crux.roleSet', { id: CX, role_id: 'PC-031' })) &&
+  /not in the CRUX Policy list/.test(err(hr, 'crux.roleSet', { id: CX, role_id: 'PC-999' })) && /permission|restricted/.test(err(bm, 'crux.roleSet', { id: CX, role_id: 'PC-024' })) && /permission|restricted/.test(err(bm, 'crux.packStatus', { id: CX })));
+const cxF = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'New post', employee: { name: 'Test Crux Analyst', designation: 'MIS Analyst', department: 'Operations', location: 'Mumbai', personal_email: 'crux.analyst@example.com', joining_date: '2027-01-10', comp_basis: 'CTC', comp_amount: 300000, state: 'MH', gender: 'F' } });
+const CF = cxF.record.onb_id, rlF = call(hr, 'crux.role', { id: CF }), pfF = call(hr, 'gov.preflight', { id: CF });
+const rlF2 = call(hr, 'crux.roleSet', { id: CF, role_id: 'PC-040' }), pfF2 = call(hr, 'gov.preflight', { id: CF });
+ok('Y13. A designation CRUX Policy does not have: no role is assumed, the check says to choose one; HR chooses it and the check passes', !rlF.current && pfF.audit.checks.find(c => c.key === 'ROLE').ok === false &&
+  /choose one/.test(pfF.audit.checks.find(c => c.key === 'ROLE').note) && pfF.todo.some(t => t.key === 'ROLE') && rlF2.current.role_id === 'PC-040' && rlF2.current.how === 'chosen' && pfF2.audit.checks.find(c => c.key === 'ROLE').ok);
+set('JOINING_KIT_SOURCE', 'HR_TOOL');
+const pfH = call(hr, 'gov.preflight', { id: CF }), pfHX = call(hr, 'gov.preflight', { id: CX });
+set('JOINING_KIT_SOURCE', 'CRUX_POLICY');
+ok('Y14. Admin can switch new kits back to the HR tool (fallback); a hire whose CRUX Policy pack already went out stays on CRUX Policy', pfH.crux !== true && pfH.audit.max === 12 && pfHX.crux === true &&
+  /Use CRUX_POLICY or HR_TOOL/.test(err(admin, 'admin.settingSave', { key: 'JOINING_KIT_SOURCE', value: 'BOTH' })));
+const hl = call(hr, 'hiring.list'), rowF = hl.rows.find(r => r.people.some(p => p.onb_id === CF)), pF = rowF.people.find(p => p.onb_id === CF);
+ok('Y15. The Hiring list says what is next for a CRUX Policy hire', pF.bucket === 'DETAILS' && /CRUX Policy pack/.test(pF.next), JSON.stringify(pF));
+const leak2 = JSON.stringify([S.relay, S.mails, rows('Onboarding'), rows('Activity_Log'), rows('Doc_Packages'), rows('Email_Log')]);
+ok('Y16. The API key is never in an e-mail, a record or a log', leak2.indexOf(S.props.CRUX_API_KEY) < 0);
+S.cruxOnb[cp2.id].status = 'signed';
+const pX = rows('Onboarding').find(o => o.onb_id === CX); X.withLock_(() => X.writeRow_('Onboarding', pX, { crux_pack: JSON.stringify(Object.assign(JSON.parse(pX.crux_pack), { status: 'sent' })) })); X.finish_();
+const daily = X.cruxDaily_();
+ok('Y17. The daily job refreshes the roles list and the status of open packs', /roles 3/.test(daily) && /Test Crux Hire: signed/.test(daily) && X.cruxPack_(X.onbRow_(CX)).status === 'signed', daily);
 }
 
 console.log(results.join('\n'));

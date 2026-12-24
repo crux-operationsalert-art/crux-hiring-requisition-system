@@ -76,6 +76,12 @@ function onbCompute_(onb, docsByOnb) {
       return it;
     }
     if (s.exception && s.exception.status === 'APPROVED') { it.status = 'EXCEPTION'; it.detail = 'Exception approved: ' + s.exception.reason; return it; }
+    if (['APPT_ISSUED', 'SIGNED_ACCEPTANCE', 'POLICY_ACK_RECEIVED'].indexOf(def.key) >= 0 && s.status !== 'DONE' && onb.crux_pack) {   // the joining pack from CRUX Policy
+      const cp = cruxPack_(onb), pol = (cp.items || []).some(x => /polic|code of conduct/i.test((x.type || '') + ' ' + (x.title || '')));
+      if (def.key === 'APPT_ISSUED' && cp.sent_at) { it.status = 'DONE'; it.detail = 'Joining pack link e-mailed ' + d_(cp.sent_at) + ' (CRUX Policy)'; return it; }
+      if (def.key === 'SIGNED_ACCEPTANCE' && cp.status === 'signed') { it.status = 'DONE'; it.detail = 'Signed in CRUX Policy' + (cp.signed_at ? ' on ' + d_(cp.signed_at) : ''); return it; }
+      if (def.key === 'POLICY_ACK_RECEIVED' && cp.status === 'signed' && pol) { it.status = 'DONE'; it.detail = 'Policies signed in CRUX Policy' + (cp.signed_at ? ' on ' + d_(cp.signed_at) : ''); return it; }
+    }
     if ((def.key === 'APPT_ISSUED' || def.key === 'SIGNED_ACCEPTANCE') && s.status !== 'DONE') {
       const ap = (docsByOnb || readAll_('HR_Documents')).filter(x => x.onb_id === onb.onb_id && x.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num_(b.version) - num_(a.version));
       const iss = ap.find(x => x.issued_at), acc = ap.find(x => x.accepted_at);

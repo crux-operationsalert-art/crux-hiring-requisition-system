@@ -90,10 +90,11 @@ function govStages_(o, pk) {
   const issued = docs.filter(d => d.issued_at), accepted = docs.filter(d => d.accepted_at);
   const sentPk = readAll_('Doc_Packages').filter(p => p.onb_id === o.onb_id && p.audience === 'EMPLOYEE' && p.email_status === 'SENT').sort((a, b) => num_(b.version) - num_(a.version))[0];
   pk = sentPk || pk;
+  const cp = cruxPack_(o), acc = cp.sent_at ? { key: 'ACCEPTED', label: 'Employee acceptance recorded', status: cp.status === 'signed' ? 'DONE' : cp.status === 'opened' ? 'PARTIAL' : 'PENDING', note: cp.status === 'signed' ? 'Signed in CRUX Policy' : CRUX_ST_LABEL_[cp.status] || '' } : null;
   return [
     { key: 'RECRUITMENT', label: 'Recruitment closed', status: o.stage_recruitment === 'CLOSED' ? 'DONE' : 'PENDING' },
     { key: 'DOCS_ISSUED', label: 'Onboarding documents issued', status: pk && pk.email_status === 'SENT' ? 'DONE' : issued.length ? 'PARTIAL' : 'PENDING', note: pk && pk.sent_at ? 'Sent ' + d_(pk.sent_at) : '' },
-    { key: 'ACCEPTED', label: 'Employee acceptance recorded', status: issued.length && accepted.length === issued.length ? 'DONE' : accepted.length ? 'PARTIAL' : 'PENDING', note: accepted.length + '/' + issued.length },
+    acc || { key: 'ACCEPTED', label: 'Employee acceptance recorded', status: issued.length && accepted.length === issued.length ? 'DONE' : accepted.length ? 'PARTIAL' : 'PENDING', note: accepted.length + '/' + issued.length },
     { key: 'ONBOARDING', label: 'Onboarding completed', status: ['COMPLETED', 'COMPLETED_WITH_EXCEPTIONS'].indexOf(o.status) >= 0 ? 'DONE' : num_(o.percent) ? 'PARTIAL' : 'PENDING', note: num_(o.percent) + '%' },
     { key: 'RECORDS', label: 'Statutory & HR records completed', status: o.stage_records === 'DONE' ? 'DONE' : 'PENDING' }
   ];
@@ -133,7 +134,8 @@ function govEmployee_(ctx, onbId) {
     requisition: req ? { req_id: req.req_id, status: req.status, request_type: req.request_type, closure_outcome: req.closure_outcome, override: (J_(req.special_instructions, {}) || {}).md_override || null } : null,
     approvals: req ? readAll_('Approvals').filter(x => x.req_id === req.req_id).map(x => ({ stage: x.stage, decision: x.decision, by: x.approver_name, comments: x.comments, at: x.at })) : [],
     assignments: asgFor_(onbId), salary: sal ? salView_(sal) : null, salary_versions: readAll_('Salary_Structures').filter(s => s.onb_id === onbId).map(salView_),
-    documents: docs, packages: pkgs, stages: govStages_(o, pk), audit: audit, readiness: govReadiness_(o) };
+    documents: docs, packages: pkgs, stages: govStages_(o, pk), audit: audit, readiness: govReadiness_(o),
+    crux: cruxMode_(o) ? { pack: cruxPackView_(o), role: cruxRoleFor_(o) } : null };
 }
 
 /** Resolve or update a discrepancy/field with evidence (audited). key: JOINING_DATE | COMP_BASIS | PERSONAL_EMAIL | REPORTING_TO | GENDER | PF_PRIOR | TERMS | <any discrepancy key> */
@@ -175,27 +177,29 @@ function govResolve_(ctx, onbId, a) {
   });
 }
 
-/** What blocks final issue, per document. */
+/** One blocking discrepancy as a question in the joining-details form (shared by the HR-tool kit and the CRUX Policy pack). */
+function govDecisionFor_(o, d) {
+  const x = { key: d.key, text: d.text, type: 'text' };
+  if (d.key === 'JOINING_DATE_CONFLICT') { x.type = 'date'; x.options = J_(o.joining_date_evidence, []).map(e => ({ value: e.date, label: longDate_(e.date), note: e.source })); }
+  else if (d.key === 'COMP_BASIS_CONFLICT') { x.type = 'basis'; x.options = readAll_('Salary_Structures').filter(s => s.onb_id === o.onb_id).map(s => { const r = J_(s.result, {}), rc = r.reconciliation || {};
+    return { value: s.basis, label: '₹' + Number(s.amount).toLocaleString('en-IN') + ' is ' + (s.basis === 'GROSS' ? 'annual gross' : 'annual CTC'), note: 'CTC ' + money_(rc.ctc_annual) + ' · gross ' + money_(r.gross_annual) + ' · take-home ' + money_(rc.take_home_monthly) + '/month' }; })
+    .filter((v, i, a) => a.findIndex(z => z.value === v.value) === i); }
+  else if (d.key === 'PERSONAL_EMAIL_MISSING') { x.type = 'email'; x.options = o.official_email ? [{ value: o.official_email, label: 'Use the official email ' + o.official_email + ' (employee has joined)' }] : []; }
+  else if (d.key === 'REPORTING_TO') x.type = 'person';
+  else if (d.key === 'JOINING_DATE_MISSING') x.type = 'date_input';
+  else if (d.key === 'COMP_MISSING') x.type = 'comp';
+  else if (d.key === 'GENDER') { x.type = 'choice'; x.options = [{ value: 'F', label: 'Female' }, { value: 'M', label: 'Male' }]; }
+  else if (d.key === 'WORK_STATE') { x.type = 'choice'; x.options = GOV_STATES_.map(s => ({ value: s[0], label: s[1] })); }
+  else if (d.key === 'TERMS') { x.type = 'confirm'; x.terms = govTerms_(o); }
+  return x;
+}
 /** What blocks final issue, and the decisions HR still has to take (shown in the send dialog). */
 function govReadiness_(o) {
+  if (cruxMode_(o)) return cruxReadiness_(o);   // the joining pack comes from CRUX Policy: its own, shorter list of checks
   const audit = govAudit_(o), fails = audit.checks.filter(c => !c.ok).map(c => c.label.split(':')[0] + (c.note ? ' – ' + c.note : ''));
   const recipient = o.issue_email || o.personal_email || '';
   const sal = salCurrent_(o.onb_id), inp = sal ? J_(sal.inputs, {}) : {};
-  const decisions = govDisc_(o).filter(d => !d.resolved && d.blocking).map(d => {
-    const x = { key: d.key, text: d.text, type: 'text' };
-    if (d.key === 'JOINING_DATE_CONFLICT') { x.type = 'date'; x.options = J_(o.joining_date_evidence, []).map(e => ({ value: e.date, label: longDate_(e.date), note: e.source })); }
-    else if (d.key === 'COMP_BASIS_CONFLICT') { x.type = 'basis'; x.options = readAll_('Salary_Structures').filter(s => s.onb_id === o.onb_id).map(s => { const r = J_(s.result, {}), rc = r.reconciliation || {};
-      return { value: s.basis, label: '₹' + Number(s.amount).toLocaleString('en-IN') + ' is ' + (s.basis === 'GROSS' ? 'annual gross' : 'annual CTC'), note: 'CTC ' + money_(rc.ctc_annual) + ' · gross ' + money_(r.gross_annual) + ' · take-home ' + money_(rc.take_home_monthly) + '/month' }; })
-      .filter((v, i, a) => a.findIndex(z => z.value === v.value) === i); }
-    else if (d.key === 'PERSONAL_EMAIL_MISSING') { x.type = 'email'; x.options = o.official_email ? [{ value: o.official_email, label: 'Use the official email ' + o.official_email + ' (employee has joined)' }] : []; }
-    else if (d.key === 'REPORTING_TO') x.type = 'person';
-    else if (d.key === 'JOINING_DATE_MISSING') x.type = 'date_input';
-    else if (d.key === 'COMP_MISSING') x.type = 'comp';
-    else if (d.key === 'GENDER') { x.type = 'choice'; x.options = [{ value: 'F', label: 'Female' }, { value: 'M', label: 'Male' }]; }
-    else if (d.key === 'WORK_STATE') { x.type = 'choice'; x.options = GOV_STATES_.map(s => ({ value: s[0], label: s[1] })); }
-    else if (d.key === 'TERMS') { x.type = 'confirm'; x.terms = govTerms_(o); }
-    return x;
-  });
+  const decisions = govDisc_(o).filter(d => !d.resolved && d.blocking).map(d => govDecisionFor_(o, d));
   govCharterDecisions_(o).forEach(d => decisions.push(d));
   const salOpt = sal ? { key: 'SAL_OPTIONS', type: 'sal_options', text: 'Provident Fund and TDS for this employee.', pf: str_(inp.pf_applicable).toUpperCase() || ((J_(sal.result, {}).pf || {}).applies ? 'YES' : 'NO'),
     tds: str_(inp.tds_deduct).toUpperCase() || 'YES', pf_mandatory: !(J_(sal.result, {}).pf || {}).above_ceiling } : null;
@@ -263,7 +267,7 @@ function govFinalise_(ctx, onbId, a) {
   }
   // A PF/TDS choice made here must reach the letter: the new structure replaces an approved one at once (same pay, new option), otherwise it is approved only when HR ticks approval.
   if (sal && sal.status !== 'APPROVED' && (a.approve_salary || wasApproved)) salApprove_(ctx, sal.sal_id, str_(a.approval_note, 300) || (wasApproved ? 'PF/TDS choice changed in the issue dialog by ' + ctx.user.name + '; replaces the approved structure' : 'Approved in the issue dialog by ' + ctx.user.name));
-  govBuild_(ctx, onbId, 'EMPLOYEE');   // the internal HR file is built when the kit is sent (it is never e-mailed)
+  if (!cruxMode_(onbRow_(onbId))) govBuild_(ctx, onbId, 'EMPLOYEE');   // the internal HR file is built when the kit is sent (it is never e-mailed); a CRUX Policy pack is made at send
   return govPreflight_(ctx, onbId);
 }
 /* ---------------- Document generation ---------------- */
@@ -376,6 +380,7 @@ function relayCaps_() {
 /** What will happen if HR clicks Send – shown before sending, including any decisions still to take. */
 function govPreflight_(ctx, onbId) {
   govReq_(ctx);
+  if (cruxMode_(onbRow_(onbId))) return cruxPreflight_(ctx, onbId);   // the pack comes from CRUX Policy
   withLock_(() => govRelinkCharters_(ctx, onbId));
   const o = onbRow_(onbId), pk = govLatestPkg_(onbId, 'EMPLOYEE'), rd = govReadiness_(o), route = hrRoute_(), pol = govCompanyPolicy_();
   const doc = pk ? J_(pk.doc_ids, []).map(id => findById_('HR_Documents', id)).filter(Boolean)[0] : null;
@@ -406,6 +411,7 @@ function govMailParts_(o, pk) {
 /** Exactly what "Send" will e-mail – shown to HR before sending. Nothing is sent. */
 function govMailPreview_(ctx, onbId) {
   govReq_(ctx);
+  if (cruxMode_(onbRow_(onbId))) return cruxMailPreview_(ctx, onbId);
   const pf = govPreflight_(ctx, onbId); if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; '));
   const o = onbRow_(onbId), pk = govLatestPkg_(onbId, 'EMPLOYEE'), mp = govMailParts_(o, pk);
   return { from: hrAddr_(), route_ok: pf.from_ok, route_note: pf.from_ok ? '' : pf.from_note, to: pf.recipient, cc: pf.cc, bcc: [], reply_to: emails_(setting_('HR_EMAIL'))[0] || hrAddr_(), subject: mp.mail.subject, body: mp.mail.plain, html: mp.mail.html,
@@ -413,6 +419,7 @@ function govMailPreview_(ctx, onbId) {
 }
 function govSend_(ctx, onbId, a) {
   govReq_(ctx); a = a || {};
+  if (cruxMode_(onbRow_(onbId))) return cruxSend_(ctx, onbId, a);
   const pf = govPreflight_(ctx, onbId);
   if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; '));
   if (pf.status === 'ALREADY_SENT' && !a.resend_reason) throw new Error('Package v' + pf.package.version + ' was already sent on ' + d_(pf.package.sent_at) + '. Give a reason to send it again.');
@@ -619,21 +626,28 @@ function journeyGet_(ctx, a) {
   if (!onb && onbs.length === 1) onb = onbs[0];
   const md = onb && onb.hiring_source === 'MD_DIRECT', st = req ? req.status : '';
   const approved = md || RECRUITMENT_STATUSES.indexOf(st) >= 0, recruited = md || ['OFFER_RELEASED', 'FILLED'].indexOf(st) >= 0 || !!onb;
-  const audit = onb && onb.payroll !== 'BA' ? govAudit_(onb) : null, ok = k => audit && audit.checks.some(c => c.key === k && c.ok), note = ks => { if (!audit) return ''; const n = audit.checks.filter(c => ks.indexOf(c.key) >= 0 && !c.ok).map(c => c.note || c.label).join('; ').split(/;\s*|,\s*/).filter(x => x && !/^[A-Z_]{4,}$/.test(x.trim())); return n.length ? n.length + ' to fill in – click here' : ''; };
-  const pk = onb ? govLatestPkg_(onb.onb_id, 'EMPLOYEE') : null, sent = pk && pk.email_status === 'SENT', onbDone = onb && /^COMPLETED/.test(onb.status);
+  const cm = !!onb && onb.payroll !== 'BA' && cruxMode_(onb), cp = cm ? cruxPack_(onb) : {};
+  const audit = onb && onb.payroll !== 'BA' ? (cm ? cruxChecks_(onb) : govAudit_(onb)) : null, ok = k => audit && audit.checks.some(c => c.key === k && c.ok), note = ks => { if (!audit) return ''; const n = audit.checks.filter(c => ks.indexOf(c.key) >= 0 && !c.ok).map(c => c.note || c.label).join('; ').split(/;\s*|,\s*/).filter(x => x && !/^[A-Z_]{4,}$/.test(x.trim())); return n.length ? n.length + ' to fill in – click here' : ''; };
+  const pk = onb ? govLatestPkg_(onb.onb_id, 'EMPLOYEE') : null, sent = cm ? !!cp.sent_at : pk && pk.email_status === 'SENT', onbDone = onb && /^COMPLETED/.test(onb.status);
   const S = (key, label, done, cur, nt, where) => ({ key: key, label: label, status: done ? 'DONE' : cur ? 'CURRENT' : 'PENDING', note: done ? '' : nt || '', where: where });
-  const detailsOk = audit && ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'TERMS', 'OPEN'].every(ok), roleOk = audit && ok('ROLE') && ok('KPI');
+  const detailsOk = audit && (cm ? ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'SIGNATORY', 'OPEN'] : ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'TERMS', 'OPEN']).every(ok), roleOk = audit && ok('ROLE') && (cm || ok('KPI'));
   const steps = [
     S('REQUEST', 'Request', md || (req && st !== 'DRAFT'), !req && !md, md ? 'MD-directed direct requirement' : '', 'jr-req'),
     S('APPROVALS', md ? 'Approvals (MD-directed)' : 'Approvals', approved, req && !approved, req && !approved ? 'With ' + (pendingNice_(req.pending_with) || 'the approver') : '', 'jr-req'),
     S('RECRUITMENT', 'Candidates', recruited, approved && !recruited, approved && !recruited ? (req && candSummary_(req.req_id)) || 'Add candidates' : '', 'jr-cand'),
     S('START', 'Selected', !!onb, recruited && !onb, recruited && !onb ? 'Start onboarding for the chosen candidate' : '', 'jr-start'),
-    S('DETAILS', 'Joining details', detailsOk, onb && !detailsOk, note(['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'TERMS', 'OPEN']), 'gov-sec-docs'),
+    S('DETAILS', 'Joining details', detailsOk, onb && !detailsOk, note(cm ? ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'SIGNATORY', 'OPEN'] : ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'TERMS', 'OPEN']), 'gov-sec-docs')
+  ].concat(cm ? [   // CRUX Policy makes the pack: role from CRUX Policy, the link e-mailed, signed online
+    S('ROLE', 'Role from CRUX Policy', roleOk, onb && !roleOk, roleOk ? '' : (audit.checks.find(c => c.key === 'ROLE') || {}).note || '', 'crux-role'),
+    S('SENT', 'Pack e-mailed', sent, onb && !sent && detailsOk && roleOk, '', 'gov-sec-docs'),
+    S('SIGNED', 'Signed in CRUX Policy', cp.status === 'signed', sent && cp.status !== 'signed', sent && cp.status !== 'signed' ? CRUX_ST_LABEL_[cp.status] || '' : '', 'gov-sec-docs')
+  ] : [
     S('ROLE', 'Role and KPIs', roleOk, onb && !roleOk, note(['ROLE', 'KPI']), 'gov-sec-roles'),
     S('KIT', 'Kit checked' + (audit ? ' ' + audit.score + '/' + audit.max : ''), audit && audit.score === audit.max && pk && pk.status === 'FINAL', onb && detailsOk && roleOk, audit && audit.score === audit.max ? 'Generate the final kit' : note(['IDENTITY', 'POLICY', 'TEXT', 'CONSISTENCY']), 'gov-sec-docs'),
-    S('SENT', 'Kit e-mailed', sent, onb && !sent && audit && audit.score === audit.max, '', 'gov-sec-docs'),
+    S('SENT', 'Kit e-mailed', sent, onb && !sent && audit && audit.score === audit.max, '', 'gov-sec-docs')
+  ]).concat([
     S('ONBOARDING', 'Checklist', onbDone, sent && !onbDone, onb ? (onb.percent || 0) + '% done' : '', 'jr-onb')
-  ];
+  ]);
   return { req: req ? { req_id: req.req_id, status: st, designation: req.designation, location: req.location, track: req.track, candidate: req.candidate_name || '', employment_type: req.employment_type, positions: num_(req.positions), left: Math.max(0, num_(req.positions) - onbs.length) } : null,
     onb: onb ? { onb_id: onb.onb_id, subject_name: onb.subject_name, designation: onb.designation, location: onb.location, kind: onb.kind, payroll: onb.payroll, status: onb.status, percent: num_(onb.percent), md: md } : null,
     others: onbs.filter(o => !onb || o.onb_id !== onb.onb_id).map(o => ({ onb_id: o.onb_id, subject_name: o.subject_name })), steps: steps, current: (steps.find(x => x.status === 'CURRENT') || {}).key || '',
@@ -655,9 +669,10 @@ function hiringList_(ctx) {
   const pk = {}; readAll_('Doc_Packages').filter(p => p.audience === 'EMPLOYEE').forEach(p => { if (!pk[p.onb_id] || num_(p.version) > num_(pk[p.onb_id].version)) pk[p.onb_id] = p; });
   const person = o => {
     const p = pk[o.onb_id], blocking = govDisc_(o).filter(d => !d.resolved && d.blocking).length, ba = o.payroll === 'BA';
-    const sent = p && p.email_status === 'SENT', done = /^COMPLETED/.test(o.status);
-    const b = done ? 'DONE' : ba ? 'CHECKLIST' : sent ? 'CHECKLIST' : p && p.status === 'FINAL' ? 'SEND' : 'DETAILS';
+    const sent = p && p.email_status === 'SENT', done = /^COMPLETED/.test(o.status), cm = !ba && !done && !sent && cruxMode_(o), cr = cm ? cruxChecks_(o) : null, crOk = cr && cr.score === cr.max;
+    const b = done ? 'DONE' : ba ? 'CHECKLIST' : sent ? 'CHECKLIST' : cm ? (crOk ? 'SEND' : 'DETAILS') : p && p.status === 'FINAL' ? 'SEND' : 'DETAILS';
     const next = done ? 'Onboarding complete' : ba ? 'Tick off the onboarding checklist (' + num_(o.percent) + '%)' : sent ? 'Tick off the onboarding checklist (' + num_(o.percent) + '%)' :
+      cm ? (crOk ? 'E-mail the joining pack link (CRUX Policy)' : (blocking ? blocking + ' item(s) to decide, then ' : 'Complete the joining details and role, then ') + 'e-mail the CRUX Policy pack') :
       p && p.status === 'FINAL' ? 'Send the joining kit' : blocking ? blocking + ' item(s) to decide, then generate the kit' : 'Complete role design and particulars, then generate the kit';
     return { onb_id: o.onb_id, name: o.subject_name, bucket: b, next: next, blocking: blocking, percent: num_(o.percent), joining: o.joining_date || '', md: o.hiring_source === 'MD_DIRECT' };
   };

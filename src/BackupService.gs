@@ -46,6 +46,7 @@ function dailyJobs_() {
     try { out.backup = backupNow_(null, 'DAILY'); } catch (e) { console.error(e); }
     try { out.archived = archiveClosed_(); } catch (e) { console.error(e); }
     try { out.synced = withLock_(() => reqSyncAll_(null)); } catch (e) { console.error('req sync', e); }
+    try { out.crux = cruxDaily_(); } catch (e) { console.error('crux policy', e); }
   }
   audit_(null, 'DAILY_JOBS', 'System', '', '', '', '', JSON.stringify(out));
   return out;

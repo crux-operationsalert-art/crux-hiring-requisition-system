@@ -142,6 +142,21 @@ function cruxMock_(url, opt) {
   if (!keyOk) return J(401, { error: 'invalid api key' });
   if (path === '/ping') return J(200, { roles_built: '2026-12-24T04:30:00Z', roles_hash: 'h-2412', documents_updated: '2026-12-20T10:00:00Z' });
   if (path === '/roles') return state.cruxRolesFail ? J(500, { error: 'roles not built' }) : J(200, { roles: state.cruxRoles || CRUX_ROLES_ });
+  const rm = path.match(/^\/roles\/([^/?]+)$/);
+  if (rm) { const r = (state.cruxRoles || CRUX_ROLES_).find(x => x.id === decodeURIComponent(rm[1])); if (!r) return J(404, { error: 'no such role' });
+    return J(200, { id: r.id, title: r.title, department: r.department, department_name: r.department_name, reports_to: r.reports_to, purpose: 'Runs the ' + r.title + ' work to the Company standard.',
+      responsibilities: ['Plan the day', 'Report daily'], kras: [{ n: 1, title: 'Business and TAT', desc: 'Cases closed within TAT', kpis: [1, 2] }, { n: 2, title: 'Quality', desc: 'Reports without rework', kpis: [3] }],
+      kpis: [{ n: 1, text: 'Cases closed vs received' }, { n: 2, text: 'Cases within TAT %' }, { n: 3, text: 'Reports returned for rework %' }], processes: [], docs: {},
+      joining: { sign_docs: ['Appointment letter', 'Confidentiality undertaking', 'Conflict-of-interest declaration', r.title + ' SOP'], instruments: [], training: ['Induction module'], courses: [] }, book: r.book }); }
+  if (path === '/onboarding' && method === 'POST') { if (state.cruxPostFail) return J(500, { error: 'pack builder down' });
+    const b = JSON.parse(opt.payload); state.cruxOnbN = (state.cruxOnbN || 0) + 1; const id = 'OB-' + state.cruxOnbN;
+    (state.cruxOnb = state.cruxOnb || {})[id] = { status: 'sent', body: b };
+    return J(200, { id: id, sign_url: 'https://crux-policy.test/sign/' + id + '-tok', pack: 'PK-' + b.designation, pack_title: 'Joining pack – ' + b.designation, training: true,
+      items: [{ type: 'appointment_letter', id: 'D-1', title: 'Appointment letter', version: '3' }, { type: 'policy', id: 'D-2', title: 'Code of conduct', version: '2' }, { type: 'undertaking', id: 'D-3', title: 'Confidentiality undertaking', version: '1' }],
+      status_url: 'https://crux-policy.test/api/onboarding/' + id }); }
+  const om = path.match(/^\/onboarding\/([^/?]+)$/);
+  if (om) { const x = (state.cruxOnb || {})[decodeURIComponent(om[1])]; if (!x) return J(404, { error: 'no such onboarding' });
+    return J(200, { id: om[1], status: x.status, opened_at: x.opened_at || null, signed_at: x.signed_at || null, training_passed: !!x.training_passed }); }
   return J(404, { error: 'not found' });
 }
 const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
