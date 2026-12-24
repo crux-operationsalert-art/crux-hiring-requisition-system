@@ -110,12 +110,12 @@ function cruxLegacySent_(onbId) {
 }
 /**
  * New joiners get their pack from CRUX Policy (HR's decision, 25-Dec-2026): every Company employee (not one paid by a BA)
- * whose HR-tool joining kit was not already e-mailed – those hires keep the kit they received.
+ * whose HR-tool joining kit was not already e-mailed – those hires keep the kit they received, unless HR sends them a CRUX
+ * Policy pack instead. Without the CRUX Policy link nothing can be sent (the form says so).
  */
 function cruxMode_(o) {
   if (!o || o.kind !== ONB_KIND.EMPLOYEE || o.payroll === 'BA') return false;
-  if (cruxPack_(o).sent_at) return true;
-  if (!cruxReady_()) return false;
+  const pk = cruxPack_(o); if (pk.sent_at || pk.opt_in) return true;   // opt_in: HR chose a CRUX Policy pack for a hire whose HR-tool kit had gone
   return !cruxLegacySent_(o.onb_id);
 }
 
@@ -208,7 +208,7 @@ function cruxDocName_(x) { return typeof x === 'string' ? x : x ? String(x.title
 function cruxRoleGet_(ctx, a) {
   govReq_(ctx);
   const o = onbRow_(a.id), cur = cruxRoleFor_(o), sug = cur ? null : cruxRoleMatch_(o.designation), pk = cruxPack_(o);
-  const out = { mode: cruxMode_(o), designation: o.designation, current: cur, suggestion: sug, detail: null, error: '', sent: !!pk.sent_at,
+  const out = { mode: cruxMode_(o), ready: cruxReady_(), designation: o.designation, current: cur, suggestion: sug, detail: null, error: '', sent: !!pk.sent_at,
     options: cruxRoles_().map(r => ({ role_id: r.role_id, title: r.title, department: r.department_name || r.department })).sort((x, y) => String(x.title).localeCompare(String(y.title))) };
   if (pk.sent_at && pk.role && (!cur || pk.role.id === cur.role_id)) { out.detail = pk.role; out.snapshot_at = pk.sent_at; }
   else if (cur && !cur.missing) { try { out.detail = cruxRoleView_(cruxRoleDetail_(cur.role_id)); } catch (e) { out.error = String(e.message || e); } }
@@ -241,8 +241,10 @@ function cruxBook_(ctx, a) {
   return { url: String(b.url), file: str_(b.file, 200), pages: num_(b.pages), mb: Math.round(num_(b.bytes) / 104857.6) / 10, minutes: Math.round((num_(b.expires_in) || 600) / 60) };
 }
 
-/** Open issues on the record that matter for a CRUX Policy pack. A missing HR-tool Position Charter does not: the role, KRAs and KPIs come from CRUX Policy. */
-var CRUX_SKIP_DISC_ = ['CHARTER_MISSING'];
+/** Open issues on the record that still matter. Questions that belonged to the HR tool's own joining kit (retired 25-Dec-2026) no longer count:
+ *  the role, KRAs and KPIs come from CRUX Policy (no Position Charter), the probation and notice terms from its HR-042 (no TERMS question), and the
+ *  state-leave and time-split questions went with the kit's letters. They stay on the record as they were – only the counts and the forms leave them out. */
+var CRUX_SKIP_DISC_ = ['CHARTER_MISSING', 'CHARTER_APPROVAL', 'TERMS', 'STATE_LEAVE', 'TIME_SPLIT', 'ASG_VALIDATE'];
 function cruxDisc_(o) { return govDisc_(o).filter(d => CRUX_SKIP_DISC_.indexOf(d.key) < 0); }
 /* ---------------- Readiness: what the pack needs (the same shape as the HR-tool kit's readiness, so the joining-details form works unchanged) ---------------- */
 function cruxChecks_(o) {
@@ -254,9 +256,10 @@ function cruxChecks_(o) {
   const posM = [!govPlace_(o) && 'place of work', !(o.joining_date && o.joining_date_status === 'CONFIRMED') && 'confirmed date of joining'].filter(Boolean);
   const compP = !r ? ['no salary structure'] : [sal.status !== 'APPROVED' && 'structure v' + sal.version + ' not approved', o.comp_status === 'CONFLICT' && 'compensation basis not confirmed',
     !(rc.check_ctc && rc.check_net && rc.check_components) && 'structure does not reconcile', Math.abs(Math.round(num_(r.gross_monthly) * 12) - Math.round(num_(r.gross_annual))) > 1 && 'monthly × 12 ≠ annual'].filter(Boolean);
-  const sug = role ? null : cruxRoleMatch_(o.designation);
+  const sug = role ? null : cruxRoleMatch_(o.designation), ready = cruxReady_();
   const C = [
-    ['ROLE', 'Role in CRUX Policy (its KRAs and KPIs go into the pack)', !!(role && !role.missing), !role ? (sug ? 'confirm the suggested role ' + sug.title : 'no CRUX Policy role matches "' + o.designation + '" – choose one') : 'role ' + role.role_id + ' is no longer in CRUX Policy – choose again'],
+    ['ROLE', 'Role in CRUX Policy (its KRAs and KPIs go into the pack)', !!(role && !role.missing), !ready ? 'the CRUX Policy link is not set up yet (Admin › Settings › CRUX Policy link)' :
+      !role ? (sug ? 'confirm the suggested role ' + sug.title : 'no CRUX Policy role matches "' + o.designation + '" – choose one') : 'role ' + role.role_id + ' is no longer in CRUX Policy – choose again'],
     ['PARTICULARS', 'Employee details for the pack (personal e-mail, mobile, current address with PIN)', !partM.length, partM.join('; ')],
     ['POSITION', 'Place of work and confirmed date of joining', !posM.length, posM.join('; ')],
     ['COMP', 'Salary approved and reconciled', !compP.length, compP.join('; ')],
@@ -288,7 +291,7 @@ function cruxReadiness_(o) {
   if (!recipient && !decisions.some(d => d.key === 'PERSONAL_EMAIL_MISSING' || d.key === 'ISSUE_TO')) decisions.push({ key: 'ISSUE_TO', type: 'email', text: 'E-mail address to send the pack link to.', options: o.official_email ? [{ value: o.official_email, label: 'Official email ' + o.official_email }] : [] });
   const review = [salOpt && decisions.indexOf(salOpt) < 0 ? salOpt : null, decisions.indexOf(sigD) < 0 ? sigD : null, decisions.indexOf(partD) < 0 ? partD : null].filter(Boolean);
   const todo = [];
-  if (fail('ROLE')) todo.push({ key: 'ROLE', text: 'Role in CRUX Policy – ' + note('ROLE'), action: 'Choose the role' });
+  if (fail('ROLE')) todo.push({ key: 'ROLE', text: 'Role in CRUX Policy – ' + note('ROLE'), action: cruxReady_() ? 'Choose the role' : '' });
   if (/place of work/.test(note('POSITION'))) todo.push({ key: 'POSITION', text: 'Place of work is not on the record', action: 'Open the record' });
   const fails = audit.checks.filter(c => !c.ok).map(c => c.label.split(' (')[0] + (c.note ? ' – ' + c.note : ''));
   return { crux: true, audit: audit, per_document: { CRUX_PACK: fails }, ready: fails.length ? [] : ['CRUX_PACK'], not_ready: fails.length ? ['CRUX_PACK'] : [],
@@ -389,7 +392,8 @@ function cruxPreflight_(ctx, onbId) {
   const o = onbRow_(onbId), rd = cruxReadiness_(o), route = hrRoute_(), pk = cruxPack_(o), role = cruxRoleFor_(o);
   const rq = o.req_id ? findById_('Requests', o.req_id) : null;
   const cc = docCc_(rd.recipient, [setting_('ONB_ISSUE_CC'), bool_(setting_('ONB_ISSUE_CC_REPORTING', 'TRUE')) ? o.reporting_to_email : '', rq && rq.requester_email, rq && rq.dept_head_email, rq && rq.recruiter_email].filter(Boolean).join(','));
-  const missing = [].concat(rd.send_blockers, !route.ok ? [route.note] : [], !cruxReady_() ? ['The CRUX Policy link is not set up (Admin › Settings › CRUX Policy link)'] : []);
+  const linkSaid = rd.audit.checks.some(c => c.key === 'ROLE' && !c.ok && /link is not set up/.test(c.note));   // the role check already says so
+  const missing = [].concat(rd.send_blockers, !route.ok ? [route.note] : [], !cruxReady_() && !linkSaid ? ['The CRUX Policy link is not set up (Admin › Settings › CRUX Policy link)'] : []);
   let terms = null, lv = null; if (cruxReady_()) try { terms = cruxTerms_(); lv = cruxLevelFor_(o, terms); } catch (e) { missing.push('Standard terms from CRUX Policy – ' + String(e.message || e).slice(0, 300)); }
   let fields = null; if (lv && rd.audit.score === rd.audit.max) try { fields = cruxFields_(o); } catch (e) { missing.push(String(e.message || e).slice(0, 300)); }
   return { crux: true, employee: o.subject_name, recipient: rd.recipient, cc: cc.filter((v, i, a) => v && a.indexOf(v) === i), sender: route.ok ? route.from : '', sent_via: route.via, from_ok: route.ok, from_note: route.note || '',

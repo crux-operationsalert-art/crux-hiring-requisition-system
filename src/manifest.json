@@ -80,19 +80,14 @@
     "file": "NudgeService.gs"
   },
   {
-    "name": "GovSeeds",
-    "type": "SERVER_JS",
-    "file": "GovSeeds.gs"
-  },
-  {
     "name": "GovDocs",
     "type": "SERVER_JS",
     "file": "GovDocs.gs"
   },
   {
-    "name": "GovKit",
+    "name": "HireCommon",
     "type": "SERVER_JS",
-    "file": "GovKit.gs"
+    "file": "HireCommon.gs"
   },
   {
     "name": "Banner",
@@ -125,19 +120,9 @@
     "file": "DigestService.gs"
   },
   {
-    "name": "RoleDesign",
-    "type": "SERVER_JS",
-    "file": "RoleDesign.gs"
-  },
-  {
     "name": "StatutoryService",
     "type": "SERVER_JS",
     "file": "StatutoryService.gs"
-  },
-  {
-    "name": "CharterService",
-    "type": "SERVER_JS",
-    "file": "CharterService.gs"
   },
   {
     "name": "GovernanceService",

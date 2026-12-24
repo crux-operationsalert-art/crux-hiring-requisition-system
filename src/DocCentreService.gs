@@ -37,7 +37,7 @@ function tplCurrent_(docType) { return tplRows_(docType).find(t => bool_(t.is_cu
 function tplView_(t) { const o = {}; SCHEMA.Doc_Templates.forEach(k => o[k] = t[k]); o.fields = String(t.fields || '').split(',').filter(Boolean); o.label = docType_(t.doc_type).label; return o; }
 function tplList_(ctx, library) {
   requireDocHr_(ctx);
-  return DOC_TYPES.filter(d => !library || d[1] === library).map(d => { const t = tplCurrent_(d[0]); return t ? tplView_(t) : { doc_type: d[0], library: d[1], label: d[2], status: 'MISSING' }; });
+  return DOC_TYPES.filter(d => (!library || d[1] === library) && docTypeLive_(d[0])).map(d => { const t = tplCurrent_(d[0]); return t ? tplView_(t) : { doc_type: d[0], library: d[1], label: d[2], status: 'MISSING' }; });
 }
 function tplHistory_(ctx, docType) { requireDocHr_(ctx); return tplRows_(docType).map(tplView_); }
 /** Admin edits a template → new version, status PROPOSED (needs approval before it can be used for issue). */
@@ -108,7 +108,7 @@ function seedDocLibrary_() {
     created_by: 'setup', created_at: now_(), notes: 'Starter wording proposed by the system – review with HR/legal, replace with Crux approved wording, then approve.' }));
   if (addC.length) appendMany_('Doc_Clauses', addC);
   const haveT = {}; readAll_('Doc_Templates').forEach(t => haveT[t.doc_type] = 1);
-  const addT = DOC_TYPES.filter(d => !haveT[d[0]] && TEMPLATE_SEED[d[0]]).map(d => ({ tpl_id: 'TPL-' + d[0] + '-v1', version: 1, library: d[1], doc_type: d[0], name: d[2],
+  const addT = DOC_TYPES.filter(d => !haveT[d[0]] && TEMPLATE_SEED[d[0]] && docTypeLive_(d[0])).map(d => ({ tpl_id: 'TPL-' + d[0] + '-v1', version: 1, library: d[1], doc_type: d[0], name: d[2],
     body: TEMPLATE_SEED[d[0]][0], fields: TEMPLATE_SEED[d[0]][1], signatories: '', ai_sections: d[4], status: 'PROPOSED', is_current: 'TRUE', created_by: 'setup', created_at: now_(),
     notes: 'Starter format proposed by the system – Admin to review against Crux approved formats and approve.' }));
   if (addT.length) appendMany_('Doc_Templates', addT);
@@ -142,7 +142,7 @@ function docLibraryAudit_() {
     nc++;
   });
   DOC_TYPES.forEach(d => {
-    const seed = TEMPLATE_SEED[d[0]]; if (!seed) return;
+    const seed = TEMPLATE_SEED[d[0]]; if (!seed || !docTypeLive_(d[0])) return;
     const cur = tplCurrent_(d[0]);
     if (cur && !sys(cur)) return;
     if (!cur || String(cur.body) !== seed[0] || String(cur.fields) !== seed[1]) {
@@ -325,7 +325,9 @@ function jdMarkup_(jd) {
 
 function docCreate_(ctx, a) {
   requireDocHr_(ctx);
-  const dt = docType_(a.doc_type), tpl = tplCurrent_(dt.key);
+  const dt = docType_(a.doc_type);
+  if (!docTypeLive_(dt.key)) throw new Error(dt.label + ' is no longer made here – new joiners get their appointment letter, KRAs and KPIs and the policies from CRUX Policy.');
+  const tpl = tplCurrent_(dt.key);
   if (!tpl) throw new Error('No template for ' + dt.label + '. Ask Admin to add one.');
   const req = a.req_id ? findById_('Requests', a.req_id) : null;
   if (a.req_id && !req) throw new Error('Requisition not found.');
@@ -649,6 +651,7 @@ function docRevise_(ctx, id, reason) {
   return withLock_(() => {
     const d = docRow_(id);
     if (d.superseded_by) throw new Error('A newer version already exists: ' + d.superseded_by + '.');
+    if (!docTypeLive_(d.doc_type)) throw new Error(docType_(d.doc_type).label + ' is no longer made here – the copy issued stays on record; a new one comes from CRUX Policy.');
     if ([DOC_ST.DRAFT, DOC_ST.VOIDED, DOC_ST.SUPERSEDED].indexOf(d.status) >= 0) throw new Error('Edit the draft directly – revisions are for submitted or issued documents.');
     const tpl = tplCurrent_(d.doc_type) || findById_('Doc_Templates', d.tpl_id), all = readAll_('HR_Documents').filter(x => x.root_id === d.root_id);
     const ver = Math.max.apply(null, all.map(x => num_(x.version))) + 1, nid = d.root_id + '-V' + ver;

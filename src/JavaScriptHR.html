@@ -422,7 +422,7 @@ async function onbStartModal(pre) {
       body.insertBefore(h('div', { class: 'alert ' + (left ? 'info' : 'bad') }, rSel.req_id + ': ' + (rSel.positions || 1) + ' position(s) · already onboarding: ' + (done.map(o => o.subject_name).join(', ') || 'none') + ' · remaining: ' + left + '.',
         picks.length ? h('div', { style: 'margin-top:6px' }, 'Selected on the requisition: ', picks.map(n => h('button', { class: 'sm', style: 'margin:2px', onclick: () => { m.subject_name = n; draw(); } }, n))) : null), body.children[1] || null);
     }
-    body.appendChild(h('div', { class: 'help' }, m.kind === 'EMPLOYEE' ? 'After Start, the hire\'s page takes you step by step: joining details, role and KPIs, salary, the joining kit and its e-mail, then a short tick-only checklist.' : 'The checklist covers BA details, commercial terms, agreement, scope, SLA, undertakings, KYC, SOP acknowledgement, verification and Admin final approval.'));
+    body.appendChild(h('div', { class: 'help' }, m.kind === 'EMPLOYEE' ? 'After Start, the hire\'s page takes you step by step: joining details, the role from CRUX Policy, salary, the joining pack e-mailed with the employee\'s link to sign online, then a short tick-only checklist.' : 'The checklist covers BA details, commercial terms, agreement, scope, SLA, undertakings, KYC, SOP acknowledgement, verification and Admin final approval.'));
   };
   draw();
   modal('Start onboarding', body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start', cls: 'primary', fn: (e, c) => act(e.target, () => call('onb.create', m), 'Onboarding started').then(o => { c(); m.kind === 'EMPLOYEE' && staff() ? go('journey', { onb: o.onb_id }) : go('onbDetail', { id: o.onb_id }); }) }]);

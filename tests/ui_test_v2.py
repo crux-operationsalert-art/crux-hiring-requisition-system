@@ -65,7 +65,7 @@ with sync_playwright() as p:
     shot(page, '06_new_document', full=False)
     page.locator('.modal button', has_text='Cancel').click()
 
-    # Draft editor (appointment letter)
+    # Draft editor (a draft offer letter)
     open_as(page, 'hr', 'doc', {'id': DEMO['appt']})
     t = text(page)
     ok('Draft editor shows fields grouped, submit panel and approver list', 'terms' in t.lower() and 'Submit for approval' in t and 'BUSINESS ASSOCIATE' not in t.upper() and 'Operations Head' in page.inner_html('#main'))
@@ -77,7 +77,7 @@ with sync_playwright() as p:
     shot(page, '08_doc_preview', full=False)
     page.locator('.modal button', has_text='Close').click()
 
-    # KRA with AI section (submitted) – approver view
+    # Roles and responsibilities with an AI section (submitted) – approver view
     open_as(page, 'appr')
     t = page.inner_text('body')
     ok('Approver sees "Documents to approve" with a count and a to-do item', 'Documents to approve' in t and 'waiting for your approval' in t)
@@ -99,7 +99,7 @@ with sync_playwright() as p:
     shot(page, '12_onboarding_list')
     open_as(page, 'hr', 'onbDetail', {'id': DEMO['onb']})
     t = text(page)
-    ok('Employee onboarding checklist with owners, pending list and document pack', 'Checklist' in t and 'Pending' in t and 'Appointment Letter' in t and 'HR verification' in t)
+    ok('Employee onboarding checklist with owners, pending list and document pack', 'Checklist' in t and 'Pending' in t and 'Offer Letter' in t and 'HR verification' in t)
     shot(page, '13_onboarding_detail')
     open_as(page, 'hr', 'onbDetail', {'id': DEMO['bon']})
     ok('BA onboarding checklist separate (KYC, agreement, final approval)', 'KYC' in text(page) and 'Partner Agreement' in text(page) and 'Final approval' in text(page))

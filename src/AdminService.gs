@@ -369,7 +369,7 @@ const DATA_FIXES_ = [
   { id: '2026-12-09-h', note: 'PF/TDS choices made in the issue dialog were saved as a draft structure and did not reach the letter: those drafts now replace the approved structure (same pay, new option)',
     run: ctx => govApplyPendingOptions_(ctx) },
   { id: '2026-12-10-i', note: 'JD Library: the two reference JDs supplied by HR (HR Talent Acquisition Intern, HR Operations Intern) with their one-page layout', run: ctx => jdSeedReference_(ctx) },
-  { id: '2026-12-10-j', note: 'Every employee onboarding record joins the governed flow (role assignment and charter, standard terms, decisions for missing details)', run: ctx => govInitAll_(ctx) },
+  { id: '2026-12-10-j', note: 'Every employee onboarding record joined the governed flow (retired 25-Dec-2026 with the HR-tool joining kit)', run: () => 'retired' },
   { id: '2026-12-10-k', note: 'One-page PDFs of the reference JDs saved to 02_Job_Description_Library', run: ctx => jdSaveReferencePdfs_(ctx) },
   { id: '2026-12-10-l', note: 'JD PDF engine comparison samples (HTML converter vs Google Docs import)', run: ctx => jdEngineSamples_(ctx) },
   { id: '2026-12-10-m', note: 'Reference JD PDFs regenerated in the final layout (old copies and engine samples removed)', run: ctx => jdRefreshReferencePdfs_(ctx) },
@@ -408,13 +408,6 @@ function kitSpecMigrate_(ctx) {
     audit_(ctx, 'SETTING_CHANGED', 'Settings', 'DOC_SIGNATORY_NAME', '', 'signatory', old, 'Virendra Pal, Managing Director', 'Master Specification v1.0 §2: authorised signatory');
     out.push('signatory set (was ' + old + ')');
   }
-  readAll_('Position_Charters').filter(c => [CHARTER_ST.DRAFT, CHARTER_ST.IN_REVIEW].indexOf(c.status) >= 0 && !(J_(c.content, {}).design)).forEach(c => {
-    const kp = (J_(c.content, {}).annexures || []).filter(x => x.kpis).reduce((a, x) => a.concat(x.kpis), []);
-    if (!kp.length || kp.every(k => /on-time, accurate delivery/.test(k.kpi))) { try { designDraft_(ctx, c.charter_id, false); out.push('role design drafted: ' + c.designation); } catch (e) { out.push(c.designation + ' failed: ' + e.message); } }
-  });
-  let n = 0;
-  readAll_('Onboarding').filter(o => /\(proposed\)/.test(o.terms || '')).forEach(o => { writeRow_('Onboarding', o, { terms: JSON.stringify(GOV_STANDARD_TERMS_) }); n++; });
-  out.push(n + ' record(s) moved to the spec terms (HR still confirms them)');
   return out.join('; ');
 }
 function govApplyPendingOptions_(ctx) {

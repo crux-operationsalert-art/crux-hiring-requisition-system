@@ -238,8 +238,8 @@ function loginView() {
   const c = CO();
   render(h('div', { class: 'auth' },
     h('div', { class: 'brand' }, h('div', {}, h('img', { src: c.logo_white_url, alt: c.name }),
-      h('h2', {}, 'Every hire, from request to joining – and every exit – in one place.'), h('p', {}, 'Raise a requirement in minutes. Approvals, interviews, the joining kit and staff letters follow, with one e-mail a day listing what needs you.'),
-      h('div', { class: 'feat' }, [['check', 'Your reporting manager and Finance approve in one click'], ['brief', 'Candidates, interviews and the joining kit on one page per hire'], ['users', 'Staff letters and exits, step by step'], ['shield', 'Google sign-in, no separate password']].map(f => h('div', {}, icon(f[0]), f[1])))),
+      h('h2', {}, 'Every hire, from request to joining – and every exit – in one place.'), h('p', {}, 'Raise a requirement in minutes. Approvals, interviews, the joining pack and staff letters follow, with one e-mail a day listing what needs you.'),
+      h('div', { class: 'feat' }, [['check', 'Your reporting manager and Finance approve in one click'], ['brief', 'Candidates, interviews and the joining pack on one page per hire'], ['users', 'Staff letters and exits, step by step'], ['shield', 'Google sign-in, no separate password']].map(f => h('div', {}, icon(f[0]), f[1])))),
       h('div', { class: 'small', style: 'color:#b9ceff' }, c.name + ' · ' + c.tagline + ' · ' + c.ho)),
     h('div', { class: 'panel' }, h('div', { class: 'box' }, h('img', { src: c.logo_url, alt: c.name }), h('h1', { style: 'margin-top:18px' }, 'Welcome'),
       h('div', { class: 'muted' }, BOOT.page === 'und' ? 'Sign in with the Google account at which you received the undertaking email.' : 'Sign in to Crux HR – hiring, joining and exits'),
@@ -1357,7 +1357,7 @@ ADMIN.approvers = async () => {
       h('button', { class: 'sm primary', style: 'margin-top:8px', onclick: e => act(e.target, () => call('admin.invite', inv), 'Invite sent') }, 'Send invite')));
 };
 ADMIN.rates = async () => {
-  const all = await call('rate.list', { history: false }), today = new Date().toISOString().slice(0, 10), M = S.L.MULT || {};
+  const all = await call('rate.list', { history: false }), today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10), M = S.L.MULT || {}; // India date, as on the server
   const pos = all.filter(r => !r.ba_code && (Number(r.sal_max) || r.category === 'Position')), legacy = all.filter(r => pos.indexOf(r) < 0);
   const save = (r, e) => act(e.target, () => call('rate.save', { rate: Object.assign({}, r, { effective_from: today, change_note: r.change_note && r.rate_id ? 'Updated in rate card' : (r.change_note || 'Added in rate card') }) }), 'Saved – new version from today').then(() => { delete S.L.RATES; quiet(refreshMe()); go(S.view, S.params); });
   const num$ = (r, k, ph) => h('input', { type: 'number', value: r[k], placeholder: ph || '', style: 'max-width:120px', oninput: e => r[k] = e.target.value });

@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), http = require('http');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_ };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client'; require('./cov')(X);
@@ -50,7 +50,7 @@ if (process.argv.indexOf('--v2') > 0) {
   call(T.hr, 'hr.update', { id: r.req_id, patch: { recruiter_email: 'hr@cruxindia.co.in', status: 'SOURCING', hr_checks: { complete: true, dept_verified: true, finance_verified: true } } });
   call(T.hr, 'hr.update', { id: r.req_id, patch: { status: 'INTERVIEWS' } }); call(T.hr, 'hr.update', { id: r.req_id, patch: { status: 'OFFER_RELEASED', offer_date: TODAY, candidate_name: 'Sample Candidate A' } });
   const onb = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: r.req_id, subject_email: 'candidate.a@example.com' });
-  call(T.hr, 'doc.pack', { onb_id: onb.onb_id, doc_types: ['JD', 'KRA_KPI', 'OFFER_LETTER', 'APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'POLICY_ACK', 'CODE_OF_CONDUCT_ACK'] });
+  call(T.hr, 'doc.pack', { onb_id: onb.onb_id, doc_types: ['JD', 'ROLES_RESP', 'OFFER_LETTER'] });
   fresh(); const docs = X.readAll_ ? null : null;
   const list = call(T.hr, 'doc.list', { filters: { onb_id: onb.onb_id } }), byType = t => { const x = list.find(d => d.doc_type === t); if (!x) console.log('MISSING', t, list.map(d => d.doc_type).join(',')); return x ? x.doc_id : ''; };
   const terms = { 'emp.address': 'Flat 4, Baner Road, Pune 411045', 'terms.gross_monthly': 22000, 'terms.ctc_annual': 290000, 'terms.joining_date': day(15), 'terms.offer_valid_till': day(7), 'terms.probation_months': 6, 'terms.notice_days': 30,
@@ -59,9 +59,8 @@ if (process.argv.indexOf('--v2') > 0) {
   call(T.hr, 'doc.submit', { id: jd, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: jd, decision: 'APPROVE' }); call(T.hr, 'doc.issue', { id: jd }); call(T.hr, 'doc.hrms', { id: jd, date: TODAY, hrms_ref: 'HRMS-JD-201' }); call(T.hr, 'doc.verify', { id: jd, confirm: true });
   const of = byType('OFFER_LETTER'); call(T.hr, 'doc.save', { id: of, p: { fields: terms } }); call(T.hr, 'doc.submit', { id: of, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: of, decision: 'APPROVE', comments: 'Approved as per budget' }); call(T.hr, 'doc.issue', { id: of });
   call(T.hr, 'doc.sign', { id: of, s: { party: 'COMPANY', name: 'Authorised Signatory', date: TODAY, place: 'Thane' } });
-  const kra = byType('KRA_KPI'); call(T.hr, 'doc.save', { id: kra, p: { fields: Object.assign({}, terms, { 'ai.kra_kpi': '| KRA | KPI (measurable) | Target / measure | Weightage % |\n| Case processing | Cases closed within TAT | 95% within 48 working hours | 40 |\n| Quality | Audit error rate | Below 2% | 30 |\n| Reporting | Daily MIS submitted on time | 100% of working days | 20 |\n| Learning | Process training completed | 2 modules per quarter | 10 |' }) } });
+  const kra = byType('ROLES_RESP'); call(T.hr, 'doc.save', { id: kra, p: { fields: { 'emp.address': terms['emp.address'], 'role.reporting_to': 'Branch Manager, Pune', 'ai.responsibilities': '## Responsibilities\n- Process assigned verification cases within TAT\n- Update case status in the system the same day\n- Flag discrepancies to the team leader\n- Submit the daily MIS on time' } } });
   call(T.hr, 'doc.submit', { id: kra, reviewer: 'approver@cruxindia.co.in' });
-  call(T.hr, 'doc.save', { id: byType('APPOINTMENT_LETTER'), p: { fields: terms } }); call(T.hr, 'doc.save', { id: byType('COMP_ANNEXURE'), p: { fields: terms } });
   call(T.hr, 'onb.tick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', note: 'Accepted by email ' + TODAY });
   const tokenOf = id => S.mails.filter(x => x.subject.indexOf('[' + id + '] BA undertaking required') === 0).pop().body.match(/t=([a-f0-9]{64})/)[1];
   const FEE = process.argv.indexOf('--fee') > 0; let b1 = '';
@@ -90,6 +89,7 @@ if (process.argv.indexOf('--v2') > 0) {
   const ocx = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate E', payroll: 'CRUX', monthly_recovery: 24800, claim_ref: 'CLM-NGP-01' });
   const oba = call(T.hr, 'onb.create', { kind: 'EMPLOYEE', req_id: pq.req_id, subject_name: 'Sample Candidate F', payroll: 'BA' });
   const bon = call(T.hr, 'onb.create', { kind: 'BA', req_id: b1 || pq.req_id });
+  const draftOffer = call(T.hr, 'doc.create', { doc_type: 'OFFER_LETTER', onb_id: ocx.onb_id }); call(T.hr, 'doc.save', { id: draftOffer.doc_id, p: { fields: terms } });
   call(T.hr, 'onb.tick', { id: bon.onb_id, key: 'BA_KYC', note: 'PAN, GST certificate and cancelled cheque seen' });
   const fee = call(T.hr, 'doc.create', { doc_type: 'BA_COMMERCIAL_ANNEXURE', onb_id: bon.onb_id }); call(T.hr, 'doc.save', { id: fee.doc_id, p: { fields: { 'ba.code': 'BA-NGP', 'ba.commencement_date': day(1) } } });
   call(T.hr, 'doc.submit', { id: fee.doc_id, reviewer: 'approver@cruxindia.co.in' }); call(T.appr, 'doc.decide', { id: fee.doc_id, decision: 'APPROVE' }); call(T.hr, 'doc.issue', { id: fee.doc_id });
@@ -97,7 +97,15 @@ if (process.argv.indexOf('--v2') > 0) {
   call(T.hr, 'doc.save', { id: agr.doc_id, p: { fields: { 'ba.territory': 'Nagpur and Wardha districts', 'ba.commencement_date': day(1), 'ba.term_months': 12,
     'ai.scope': '## Services\n- Residence and office verification visits in the territory\n- Document collection and pickup\n- Tele-verification support during peak volumes\n\n## Deliverables\n- Verification reports in the Crux format within TAT\n- Daily MIS of cases handled\n\n## Out of scope\n- Any decision on loan approval' } } });
   if (process.argv.indexOf('--dup') > 0) { X.withLock_(() => X.append_('Users', { user_id: '', email: 'Branch.Pune@cruxindia.co.in', name: 'Pune duplicate', roles: 'REQUESTER', status: 'ACTIVE', created_at: new Date().toISOString() })); X.finish_(); }
-  global.__DEMO = { reqba: pq.req_id, onbcx: ocx.onb_id, onbba: oba.onb_id, onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: byType('APPOINTMENT_LETTER'), comp: byType('COMP_ANNEXURE'), agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
+  global.__DEMO = { reqba: pq.req_id, onbcx: ocx.onb_id, onbba: oba.onb_id, onb: onb.onb_id, bon: bon.onb_id, offer: of, kra: kra, appt: draftOffer.doc_id, agr: agr.doc_id, fee: fee.doc_id, req: r.req_id };
+}
+/* ---- --gov: a hire whose HR-tool joining kit was e-mailed before 25-Dec-2026 (the kit itself is gone; its sent package stays on record) ---- */
+if (process.argv.indexOf('--gov') > 0) {
+  const lg = call(T.hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Joined before the switch', employee: { name: 'Test Legacy Kit', designation: 'Branch Manager', department: 'Operations',
+    location: 'Nagpur, Maharashtra', personal_email: 'legacy.kit@example.com', joining_date: '2026-12-01', comp_basis: 'CTC', comp_amount: 360000, state: 'MH', gender: 'F' } });
+  X.withLock_(() => X.append_('Doc_Packages', { pkg_id: 'PKG-LEGACY1', onb_id: lg.record.onb_id, audience: 'EMPLOYEE', version: 2, doc_ids: '[]', status: 'ISSUED', readiness: JSON.stringify({ score: 12, max: 12 }),
+    email_to: 'legacy.kit@example.com', email_status: 'SENT', email_from: 'hr@cruxindia.co.in', sent_at: '2026-12-02T10:00:00.000Z', created_at: '2026-12-02T09:00:00.000Z' })); X.finish_();
+  global.__DEMO = Object.assign(global.__DEMO || {}, { legacy: lg.record.onb_id });
 }
 /* ---- optional CRUX Policy demo (node tests/ui_server.js 8768 --gov --crux): the link on the mock CRUX Policy, a Branch Manager ready to send ---- */
 if (process.argv.indexOf('--crux') > 0) {

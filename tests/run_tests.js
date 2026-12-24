@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
-const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
   '\nglobalThis.__x = { api, setup, runDailyJobs, runHourlyJobs, readAll_, DB_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, addHours_, inWorkHours_, rateSuggest_, gates_ };';
 const quietConsole = { log: () => { }, error: () => { }, warn: () => { } };
@@ -32,7 +32,7 @@ const set = (adm, k, v) => call(adm, 'admin.settingSave', { key: k, value: v });
 // ---------- setup ----------
 S.props.GIS_CLIENT_ID = CID; S.props.DATA_FIXES_DONE = '2026-12-05-a,2026-12-05-b,2026-12-05-c,2026-12-09-e,2026-12-09-f,2026-12-09-g';
 const log = X.setup();
-ok('setup() creates folders, spreadsheet, 31 tabs (14 + 6 v2.0 + 7 governance v3 + 2 People + Candidates + CRUX Policy roles)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 31, Object.keys(Object.values(S.ss)[0].sheets).join(','));
+ok('setup() creates folders, spreadsheet, 27 tabs (14 + 6 v2.0 + 3 governance + 2 People + Candidates + CRUX Policy roles; no charter, assignment, policy-library or metrics tabs)', Object.keys(S.ss).length === 1 && Object.keys(Object.values(S.ss)[0].sheets).length === 27 && !['Position_Charters', 'Role_Assignments', 'Policy_Library', 'Business_Metrics'].some(t => t in Object.values(S.ss)[0].sheets), Object.keys(Object.values(S.ss)[0].sheets).join(','));
 ok('setup() seeds confirmed HR mailbox hr@cruxindia.co.in and Finance BA notices on', X.settings_().HR_EMAIL === 'hr@cruxindia.co.in' && X.settings_().FINANCE_NOTIFY_BA_INFO === 'TRUE');
 ok('setup() creates Conversation, Stage_Log, BA_Receivables tabs and TAT matrix', ['Conversation', 'Stage_Log', 'BA_Receivables'].every(t => Object.values(S.ss)[0].sheets[t]) && rows('Lookup_Master').filter(l => l.category === 'TAT').length >= 10);
 S.activeUser = ''; ok('setup() refuses to run for a web user', /script owner/.test((() => { try { X.setup(); } catch (e) { return e.message; } })())); S.activeUser = undefined;

@@ -4,9 +4,9 @@ const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { API_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_ };';
+  '\nglobalThis.__x = { API_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -50,9 +50,9 @@ const crude = /TypeError|ReferenceError|is not a function|Cannot read|undefined 
 const out = { reqOk: [], crude: [], richOk: [] };
 const first = (t, k) => (rows(t)[0] || {})[k] || 'X';
 const rich = { id: first('Requests', 'req_id'), req_id: first('Requests', 'req_id'), onb_id: first('Onboarding', 'onb_id'), onbId: first('Onboarding', 'onb_id'), cand_id: first('Candidates', 'cand_id'),
-  jd_id: first('JD_Library', 'jd_id'), charter_id: first('Position_Charters', 'charter_id'), doc_id: first('HR_Documents', 'doc_id'), pkg_id: first('Doc_Packages', 'pkg_id'), key: 'staff', email: 'someone@cruxindia.co.in',
-  text: 'x', reason: 'x', note: 'x', comments: 'x', decision: 'APPROVED', status: 'APPROVED', name: 'x', value: 'x', data: {}, profile: {}, t: 'x', c: { clause_key: 'X', text: 'x' }, rows: [{ scope: 'X', metric: 'm', value: 1 }],
-  employee: { name: 'X', designation: 'Y' }, input: {}, design: {}, a: {}, file: { name: 'a.pdf', mime: 'application/pdf', base64: 'JVBERi0x' } };
+  jd_id: first('JD_Library', 'jd_id'), doc_id: first('HR_Documents', 'doc_id'), pkg_id: first('Doc_Packages', 'pkg_id'), key: 'staff', email: 'someone@cruxindia.co.in',
+  text: 'x', reason: 'x', note: 'x', comments: 'x', decision: 'APPROVED', status: 'APPROVED', name: 'x', value: 'x', data: {}, profile: {}, t: 'x', c: { clause_key: 'X', text: 'x' },
+  employee: { name: 'X', designation: 'Y' }, input: {}, a: {}, file: { name: 'a.pdf', mime: 'application/pdf', base64: 'JVBERi0x' } };
 
 const SKIP = ['auth.signOut'];
 ['requester', 'hr', 'admin'].forEach(role => {

@@ -1,12 +1,12 @@
-/* v3 HR governance acceptance tests: MD-directed hires (synthetic cases), statutory salary engine, Position Charter Library,
-   assignments, document packages with versions, readiness, one-click issue, downloads, access control.  Usage: node tests/run_tests_v3.js */
+/* v3 HR acceptance tests: MD-directed hires (synthetic cases), the statutory salary engine, People (staff letters and exits),
+   candidates, the digest, the CRUX Policy link and joining pack, HR-tool kits already e-mailed (on record), access control.  Usage: node tests/run_tests_v3.js */
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
-  'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
+  'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_, cruxFields_, cruxMode_, cruxDaily_, cruxPack_ };';
+  '\nglobalThis.__x = { cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -59,171 +59,12 @@ ok('G2. Branch Manager: joining date confirmed; Karnataka rules; ₹6,12,000 CTC
   A.joining_date === '2026-12-05' && A.work_state === 'KA' && sA.length === 2 && sA.every(s => s.status === 'DRAFT') && rA.reconciliation.ctc_annual === 612000 && rA.reconciliation.check_ctc && rA.reconciliation.check_net &&
   rA.pf.base_monthly === 25000 && !rA.employer.some(e => /Gratuity/.test(e.head)) && rA.gratuity_outside_ctc > 0);
 const dB = JSON.parse(B.discrepancies), sB = rows('Salary_Structures').filter(s => s.onb_id === B.onb_id).map(s => JSON.parse(s.result));
-ok('G3. AVP case: joining-date conflict with evidence; gross-vs-CTC conflict with both scenarios; recipient missing; EA added without changing the designation',
+ok('G3. AVP case: joining-date conflict with evidence; gross-vs-CTC conflict with both scenarios; recipient missing; the old terms question stays on the record but is not asked (CRUX Policy HR-042 gives the terms)',
   B.joining_date_status === 'CONFLICT' && JSON.parse(B.joining_date_evidence).map(x => x.date).join() === '2026-11-11,2026-11-12' && B.comp_status === 'CONFLICT' && sB.length === 4 && ['GROSS', 'CTC'].every(b => sB.some(r => r.basis === b)) && JSON.parse(B.discrepancies).find(d => d.key === 'COMP_BASIS_CONFLICT').options.some(o => /employer PF added/.test(o)) &&
   ['JOINING_DATE_CONFLICT', 'COMP_BASIS_CONFLICT', 'PERSONAL_EMAIL_MISSING'].every(k => dB.some(d => d.key === k && d.blocking && !d.resolved)) &&
-  rows('Role_Assignments').filter(a => a.onb_id === B.onb_id).map(a => a.asg_type).sort().join() === 'ADDITIONAL,PRIMARY');
+  dB.some(d => d.key === 'TERMS') && !call(hr, 'gov.employee', { id: B.onb_id }).record.discrepancies.some(d => /CHARTER|TERMS/.test(d.key)), dB.map(d => d.key).join(',') + ' sal:' + sB.length);
 ok('G3b. Nothing invented: no reporting authority for the BM, no personal email for the AVP; branch-role question left open for HR', A.reporting_to === '' && B.personal_email === '' &&
   JSON.parse(A.discrepancies).some(d => d.key === 'BRANCH_ROLE' && !d.resolved) && JSON.parse(A.discrepancies).some(d => d.key === 'REPORTING_TO' && !d.resolved));
-
-/* ---------- G4: approvals instructed on 09-Dec-2026 ---------- */
-const lib = call(hr, 'charter.list'), bmC = lib.find(c => c.designation === 'Branch Manager'), avpC = lib.find(c => /AVP/.test(c.designation)), eaC = lib.find(c => /Executive Assistant/.test(c.designation));
-const bmFull = call(hr, 'charter.get', { id: bmC.charter_id });
-ok('G4. All three charters are complete (23/23 sections), open points resolved with recorded reasons, and approved; the confirmed ₹10,000 authority is carried with its source',
-  lib.length === 3 && lib.every(c => c.status === 'APPROVED' && c.sections_drafted === 23) && bmFull.open_points.every(o => o.resolved && o.resolution) &&
-  /₹10,000/.test(JSON.stringify(bmFull.content)) && /instruction of the National Head/.test(JSON.stringify(bmFull.history)));
-ok('G4b. Terms confirmed from the Company Policy; assignments validated; non-contract points closed with their source', [A, B].map(o => X.onbRow_(o.onb_id)).every(o => JSON.parse(o.terms).confirmed_by &&
-  rows('Role_Assignments').filter(a => a.onb_id === o.onb_id).every(a => a.status === 'APPROVED')) && JSON.parse(X.onbRow_(A.onb_id).discrepancies).find(d => d.key === 'DOA_LIMIT').resolved);
-ok('G4c. Company identity and Company Policy set: CIN on the letterhead; policy registered with its 18 sections', X.settings_().COMPANY_CIN === 'U74999MH2015PTC271164' &&
-  rows('Policy_Library').some(p => p.status === 'APPROVED' && p.version === 'June 2026' && /Grievance/.test(p.covers)));
-const tplOk = rows('Doc_Templates').filter(t => t.status === 'APPROVED').length, clOk = rows('Doc_Clauses').filter(c => c.status === 'APPROVED').length;
-ok('G4d. Pending Document Centre templates and clauses audited; those passing every check approved and recorded', tplOk > 0 && clOk > 0 && rows('Activity_Log').filter(l => l.action === 'LIBRARY_AUDIT_APPROVED').length === tplOk + clOk &&
-  rows('Activity_Log').some(l => l.action === 'DATA_FIX' && /templates/.test(l.details)) && rows('Activity_Log').some(l => l.action === 'DATA_FIX' && /recalculated/.test(l.details)));
-const bmV2 = call(hr, 'charter.save', { id: bmC.charter_id, sections: [{ no: '16', body: 'Approved branch budget; MIS access; HR and Finance support; travel within the zone.' }], note: 'test' });
-ok('G4e. Charter gates still apply: editing creates v2; approval needs an effective date; HR alone cannot approve', bmV2.version === 2 && /effective date/.test(err(admin, 'charter.approve', { id: bmV2.charter_id })) &&
-  /Only Admin or a document approver/.test(err(hr, 'charter.approve', { id: bmV2.charter_id, effective_date: '2026-12-10' })));
-call(admin, 'charter.approve', { id: bmV2.charter_id, effective_date: '2026-12-10' });
-ok('G4f. Approving v2 supersedes v1 (history kept)', rows('Position_Charters').filter(c => c.root_id === bmC.root_id).map(c => c.status).sort().join() === 'APPROVED,SUPERSEDED');
-
-/* ---------- G5: one consolidated document; 10-point audit ---------- */
-const pf1 = call(hr, 'gov.preflight', { id: B.onb_id }), dk = pf1.decisions.map(d => d.key);
-ok('G5. Before decisions: send blocked; the dialog lists the decisions with their options (2 dates, 2 bases, official email, PF/TDS, salary approval); audit below 10',
-  pf1.status === 'BLOCKED' && pf1.audit.score < 10 && ['JOINING_DATE_CONFLICT', 'COMP_BASIS_CONFLICT', 'PERSONAL_EMAIL_MISSING', 'SAL_OPTIONS', 'SAL_APPROVE'].every(k => dk.indexOf(k) >= 0) &&
-  pf1.decisions.find(d => d.key === 'JOINING_DATE_CONFLICT').options.length === 2 && pf1.decisions.find(d => d.key === 'COMP_BASIS_CONFLICT').options.length === 2 &&
-  pf1.decisions.find(d => d.key === 'PERSONAL_EMAIL_MISSING').options[0].value === 'avp.test@cruxindia.co.in');
-const b1 = call(hr, 'gov.build', { id: B.onb_id, audience: 'EMPLOYEE' }), d1 = rows('HR_Documents').find(d => d.doc_id === b1.documents[0].doc_id);
-if (process.env.DBG) console.log('B1', /U74999MH2015PTC271164/.test(d1.body), (m1 => ['Annexure A', 'Annexure B', 'Annexure C', 'Annexure D', 'Annexure E', 'Annexure F'].map(x => m1.indexOf(x) >= 0).join() + /Category of skill/.test(m1) + /Maternity benefit/.test(m1))(X.govAppointmentMarkup_(X.onbRow_(B.onb_id), false, 1, {})), b1.documents.map(d => d.key).join(), d1.status, /DRAFT – NOT FOR ISSUE/.test(d1.body), /Category of skill/.test(d1.body), /<img src="https:\/\/crux-operationsalert-art/.test(d1.body));
-ok('G5b. Joining kit (spec v1.0): Appointment Letter with Annexures A–F, SOP, Confidentiality Agreement (T4: EA to the MD) and Asset Issue Form on the letterhead (PDF and Word), DRAFT while open, with OSH particulars and maternity benefit (woman employee)',
-  b1.documents.map(d => d.key).join() === 'APPOINTMENT_PACK,SOP,CNDA,ASSET_FORM' && d1.doc_type === 'APPOINTMENT_PACK' && d1.status === 'DRAFT' && !!d1.pdf_file_id && !!d1.docx_file_id && /DRAFT – NOT FOR ISSUE/.test(d1.body) &&
-  (m1 => ['Annexure A', 'Annexure B', 'Annexure C', 'Annexure D', 'Annexure E', 'Annexure F'].every(x => m1.indexOf(x) >= 0) && /Category of skill/.test(m1) && /Maternity benefit/.test(m1))(X.govAppointmentMarkup_(X.onbRow_(B.onb_id), false, 1, {})) &&
-  /U74999MH2015PTC271164/.test(X.govAppointmentMarkup_(X.onbRow_(B.onb_id), false, 1, {})) && /<img src="https:\/\/crux-operationsalert-art/.test(d1.body));
-const zipNames = (() => { const z = S.drive[rows('Doc_Packages').find(p => p.pkg_id === b1.package.pkg_id).zip_file_id]; return Buffer.from(z.bytes.map(x => x & 0xff)).toString('latin1'); })();
-ok('G5c. The package ZIP holds the PDF, the editable Word file and the Company Policy', /Appointment_Letter_v1_DRAFT\.pdf/.test(zipNames) && /Appointment_Letter_v1_DRAFT\.docx/.test(zipNames) && /SOP_AVP.*_v1_DRAFT\.pdf/.test(zipNames) && /Confidentiality_Agreement_Executive_Assistant/.test(zipNames) && /Crux_Asset_Issue_Form/.test(zipNames) && /Crux_Company_Policy_and_Code_of_Conduct/.test(zipNames));
-const i1 = call(hr, 'gov.build', { id: B.onb_id, audience: 'INTERNAL' }), di = rows('HR_Documents').find(d => d.doc_id === i1.documents[0].doc_id);
-ok('G5d. ONE internal HR file: override record, both salary scenarios with sources, decisions register and the 10-point audit – never for email', i1.package.email_status === 'NOT_FOR_EMAIL' &&
-  /Virendra Pal/.test(di.body) && /Structure v1 – GROSS/.test(di.body) && /Structure v2 – CTC/.test(di.body) && /5109/.test(di.body) && /JOINING_DATE_CONFLICT/.test(di.body) && /Document audit/.test(di.body));
-
-/* ---------- G6: decide in the dialog, approve, send ---------- */
-ok('G6a. Access: a value entered without evidence is recorded as "Entered by <user> in the app"; Finance can preview salaries but not open records; branch users neither', /Entered by/.test(JSON.stringify(call(hr, 'gov.resolve', { id: B.onb_id, key: 'GENDER', value: 'F' }))) &&
-  !!call(fin, 'sal.preview', { input: { basis: 'GROSS', amount: 600000, state: 'KA' } }).reconciliation && /restricted to HR/.test(err(fin, 'gov.employee', { id: B.onb_id })) && /restricted to HR/.test(err(bm, 'gov.employee', { id: B.onb_id })));
-const pf2 = call(hr, 'gov.finalise', { id: B.onb_id, evidence: 'TEST decision', decisions: [{ key: 'JOINING_DATE_CONFLICT', value: '2026-11-12' }, { key: 'COMP_BASIS_CONFLICT', value: 'GROSS', amount: 1100000 },
-  { key: 'PERSONAL_EMAIL_MISSING', value: 'avp.test@cruxindia.co.in' }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
-const cNoSplit = X.govScorecard_(X.onbRow_(B.onb_id));
-ok('G6a1. Before the working-time split is set, the draft scorecard still has several KPIs with real weights (provisional 70/30), never one merged KPI with no weight',
-  cNoSplit.items.length >= 3 && cNoSplit.items.every(i => i.w >= 9.95 && isFinite(i.w)) && Math.abs(cNoSplit.items.reduce((t, i) => t + i.w, 0) - 100) < 0.01, cNoSplit.items.map(i => i.name + ' ' + i.w).join(' | '));
-const pfAsk = pf2.status;
-const pf2b = call(hr, 'gov.finalise', { id: B.onb_id, evidence: 'TEST decision', decisions: [{ key: 'PARTICULARS', value: { dob: '1991-04-15', aadhaar_last4: '4321', uan_na: true, mobile: '+91 90000 00000', curr_address: 'Flat 1, Test Society, Naupada, Thane 400602', perm_address: 'house 2, test nagar, howrah-711302', emergency: 'Test Relative (Brother) 90000 11111' } }, { key: 'TIME_SPLIT', value: 70 }] });
-const d2 = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num(b.version) - num(a.version))[0], salB = rows('Salary_Structures').filter(s => s.onb_id === B.onb_id && s.status === 'APPROVED');
-ok('G6b0. Missing employee particulars and the working-time split are asked for in the dialog (not left "to be completed"); a full Aadhaar number is refused',
-  pfAsk === 'BLOCKED' && pf2.decisions.some(d => d.key === 'PARTICULARS' && d.type === 'particulars') && pf2.decisions.some(d => d.key === 'TIME_SPLIT' && d.type === 'split') &&
-  /last four digits/.test(err(hr, 'gov.resolve', { id: B.onb_id, key: 'PARTICULARS', value: { aadhaar_last4: '123456789012' }, evidence: 'test' })));
-ok('G6b. One click in the dialog applies all decisions, creates and approves the salary version with PF/TDS = Yes, regenerates; spec checklist 12/12; FINAL; READY to send',
-  pf2b.status === 'READY' && pf2b.audit.score === pf2b.audit.max && pf2b.audit.max === 12 && pf2.audit.score < 12 && d2.status === 'FINAL' && num(d2.version) === 1 && salB.length === 1 && JSON.parse(salB[0].inputs).pf_applicable === 'YES' &&
-  !/\[PENDING/.test(d2.body) && /12 November 2026/.test(d2.body) && /Ms\./.test(d2.body) && /Provident Fund applicable \| Yes|<td>Provident Fund applicable<\/td><td>Yes/.test(d2.body.replace(/\s+/g, ' ')) && pf2b.recipient === 'avp.test@cruxindia.co.in');
-const oB = X.onbRow_(B.onb_id), sgB = X.govSigs_(oB, true), bTxt = (X.govAppointmentMarkup_(oB, true, 1, {}) + ' ' + ['COMPANY', 'EMPLOYEE', 'COUNTER'].map(k => (sgB[k].head || '') + ' ' + sgB[k].lines.join(' ')).join(' ')).replace(/\*\*/g, '').replace(/\s+/g, ' ');
-if (process.env.DBG) require('fs').writeFileSync('/tmp/bTxt.txt', bTxt);
-ok('G6b2. Letter reads for the employee: signed by the authorised signatory without Name/Place tags; particulars printed (addresses cleaned, State from the PIN); one scorecard with weights split 70/30 totalling 100; no internal charter jargon',
-  /For Crux Risk Management Pvt Ltd/.test(bTxt) && /Test Signatory Head – HR \(test\)/.test(bTxt) && !/Name:|Place:/.test(bTxt) && /15 April 1991/.test(bTxt) && /XXXX XXXX 4321/.test(bTxt) && /House 2, Test Nagar, Howrah, West Bengal 711302/.test(bTxt) &&
-  /Performance scorecard/.test(bTxt) && /Total \| \| \| 100%/.test(bTxt) && /70%/.test(bTxt) && !/Position Charter|PC-[0-9A-F]{6}|Indicative measures|AI analysis|to be completed/i.test(bTxt) && !/meal\/rest interval, with a lunch break/.test(bTxt) &&
-  (bTxt.match(/I have read, understood and accept/g) || []).length === 0 && /Signed at /.test(bTxt));
-ok('G6b3. HR instructions of 10 Dec: no asset table in Annexure E but clear asset-return terms; exclusive jurisdiction Thane and/or Mumbai; acceptance covers Policies, SOPs and Code of Conduct; KRAs/KPIs stated as the standard expectations of the designation, updated by the reporting manager',
-  !/Company asset \/ access issued/.test(bTxt) && /condition in which it was issued/.test(bTxt) && /exit clearance/.test(bTxt) && (bTxt.match(/Thane and\/or Mumbai/g) || []).length >= 3 &&
-  /Company Policy &amp; Code of Conduct|Company Policy & Code of Conduct/.test(bTxt) && /standard expectations from the designation of AVP/.test(bTxt) && /updated by your reporting manager in writing or by e-mail/.test(bTxt) && !/acknowledg/i.test(bTxt) &&
-  /100 calendar days from the date of joining, that is, up to and including 19 February 2027/.test(bTxt) && !/seventh day/.test(bTxt) &&
-  rows('Doc_Clauses').some(c => /^GOVERNING_LAW/.test(c.clause_key) && c.is_current === 'TRUE' && c.status === 'APPROVED' && /Thane and\/or Mumbai/.test(c.text)));
-S.relayFail = true; S.aliases = []; const failMsg = err(hr, 'gov.send', { id: B.onb_id }); S.relayFail = false; delete S.aliases;
-ok('G6c. A Gmail failure marks nothing as issued; retry is safe', /retry safely/.test(failMsg) && rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.issued_at).length === 0);
-const kpv = call(hr, 'gov.mailPreview', { id: B.onb_id }), before = (S.relay || []).length;
-ok('G6p. Joining-kit preview: nothing sent; from hr@, to the employee, CC, subject, body, every attachment named', (S.relay || []).length === before && kpv.from === 'hr@cruxindia.co.in' && kpv.to && kpv.cc.length > 0 && kpv.subject && /Dear/.test(kpv.body) && kpv.attachments.length >= 3 && kpv.attachments.every(a => /\.pdf$/.test(a.name)));
-call(hr, 'gov.send', { id: B.onb_id });
-const sent = (S.relay || []).slice(before).find(r => r.body.attachments && r.body.attachments.length);
-ok('G6d. Welcome email: one email from the HR mailbox with the joining kit PDFs (letter, SOP, Agreement, Asset Issue Form) and the Company Policy; joining details and next steps; no internal file; issued and logged',
-  !!sent && sent.body.to === 'avp.test@cruxindia.co.in' && sent.body.attachments.length === 5 && /Appointment_Letter_v1\.pdf/.test(sent.body.attachments[0].name) && /^SOP_/.test(sent.body.attachments[1].name) && /^Confidentiality_Agreement_/.test(sent.body.attachments[2].name) && /Asset_Issue_Form/.test(sent.body.attachments[3].name) && /Company_Policy_and_Code_of_Conduct/.test(sent.body.attachments[4].name) && /stamp paper/.test(sent.body.html) &&
-  /Welcome to/.test(sent.body.subject) && /What to do next/.test(sent.body.html) && /Reporting authority/.test(sent.body.html) && !/Internal/.test(JSON.stringify(sent.body.attachments)) &&
-  rows('HR_Documents').find(d => d.doc_id === d2.doc_id).status === 'ISSUED' && rows('Onboarding').find(o => o.onb_id === B.onb_id).stage_docs_issued === 'ISSUED');
-const onbB = call(hr, 'onb.get', { id: B.onb_id });
-ok('G6g. Onboarding and Document Centre open without errors with the new appointment letter; "Appointment letter issued" ticks itself; Document Centre list does not show governance documents',
-  onbB.items.find(i => i.key === 'APPT_ISSUED').status === 'DONE' && err(hr, 'onb.list', {}) === '' && err(hr, 'doc.list', {}) === '' && !JSON.stringify(call(hr, 'doc.list', {})).includes('APPOINTMENT_PACK') &&
-  !onbB.items.some(i => i.type === 'upload' || i.type === 'doc'));
-ok('G6e. Clicking send again is refused without a reason (no duplicate email)', /already sent/.test(err(hr, 'gov.send', { id: B.onb_id })) && (S.relay || []).filter(r => r.body.attachments && r.body.attachments.length).length === 1);
-
-/* ---------- G7: permanent audit trail ---------- */
-call(hr, 'gov.resolve', { id: B.onb_id, key: 'REPORTING_TO', value: 'Mr. Virendra Pal, Managing Director', email: 'virendra.pal@cruxindia.co.in', evidence: 'Re-confirmed (test)' });
-const reb = call(hr, 'gov.build', { id: B.onb_id, audience: 'EMPLOYEE' }), vers = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').sort((a, b) => num(a.version) - num(b.version));
-ok('G7. An issued document is never overwritten: rebuild creates v2 linked to v1, which keeps its issue and effective dates', vers.length === 2 && !!vers[0].issued_at && vers[0].superseded_by === vers[1].doc_id && reb.documents[0].version === 2 && vers[0].effective_date === '2026-11-12');
-call(hr, 'gov.accept', { doc_id: vers[0].doc_id, method: 'EMAIL_CONFIRMATION', ref: 'Reply "I accept" (test)', date: '2026-12-10' });
-ok('G7b. Acceptance is recorded per version with method and evidence; a version not issued cannot be accepted', rows('HR_Documents').find(d => d.doc_id === vers[0].doc_id).acceptance_method === 'EMAIL_CONFIRMATION' &&
-  /Only an issued/.test(err(hr, 'gov.accept', { doc_id: vers[1].doc_id, method: 'SIGNED_COPY', ref: 'x' })));
-
-/* ---------- G8: downloads ---------- */
-const w = call(hr, 'gov.download', { doc_id: vers[0].doc_id, format: 'DOCX' }), p = call(hr, 'gov.download', { doc_id: vers[0].doc_id }), zc = call(hr, 'gov.download', { combined_internal: true });
-ok('G8. Downloads: Word and PDF per document, package ZIP, combined ZIP; branch users refused', /\.docx$/.test(w.name) && /\.pdf$/.test(p.name) && /Combined/.test(zc.name) && zc.base64.length > 50 &&
-  /restricted to HR/.test(err(bm, 'gov.download', { doc_id: vers[0].doc_id })));
-
-/* ---------- G9: Branch Manager – remaining decisions, then send from the app account ---------- */
-const pA = call(hr, 'gov.preflight', { id: A.onb_id });
-ok('G9. Branch Manager: blocked until HR names the reporting authority and answers the branch-role question; decisions offered in the dialog; the other employee is unaffected',
-  pA.status === 'BLOCKED' && pA.decisions.some(d => d.key === 'REPORTING_TO' && d.type === 'person') && pA.decisions.some(d => d.key === 'BRANCH_ROLE') && pA.recipient === 'bm.test.personal@example.com');
-const pA2 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST decision', decisions: [{ key: 'REPORTING_TO', value: 'Test Zonal Manager, Zonal Manager – South', email: 'zm.test@cruxindia.co.in' }, { key: 'BRANCH_ROLE', value: 'Additional branch head (test)' }, { key: 'GENDER', value: 'M' }, { key: 'PARTICULARS', value: { dob: '1985-01-20', aadhaar_last4: '9876', uan: '100200300400', mobile: '9000022222', curr_address: '12 Test Layout, Bengaluru 560001', perm_address: '12 Test Layout, Bengaluru 560001' } }], pf_applicable: 'YES', tds_deduct: 'NO', approve_salary: true });
-// 17-Dec: every e-mail goes FROM hr@ and sits in hr@'s Sent folder – i.e. through the HR relay. No relay → nothing is sent.
-const relayUrl = X.settings_().MAIL_RELAY_URL, relayProp = S.props.MAIL_RELAY_URL; set('MAIL_RELAY_URL', ''); delete S.props.MAIL_RELAY_URL;
-const pA3 = call(hr, 'gov.preflight', { id: A.onb_id }), m0 = (S.mails || []).length, blockedRelay = err(hr, 'gov.send', { id: A.onb_id });
-const noneSent = (S.mails || []).length === m0 && !rows('Doc_Packages').some(x => x.onb_id === A.onb_id && x.email_status === 'SENT');
-S.props.MAIL_RELAY_URL = relayProp;   // relay connected (runs as hr@)
-const am0 = (S.appMails || []).length; call(hr, 'gov.send', { id: A.onb_id });
-const am = (S.appMails || [])[am0], pkA = rows('Doc_Packages').filter(x => x.onb_id === A.onb_id && x.audience === 'EMPLOYEE').pop();
-ok('G9b. Without the HR relay the kit is NOT sent (the dialog says why; nothing goes from operations.alert, not even as a "Send mail as"); with the relay it goes FROM hr@, the copy in hr@ Sent, 4 PDFs, default CC + reporting authority',
-  pA2.audit.score === pA2.audit.max && pA3.status === 'BLOCKED' && !pA3.from_ok && /relay/.test(pA3.from_note) && /must go from hr@cruxindia\.co\.in/.test(blockedRelay) && noneSent &&
-  !!am && am.to === 'bm.test.personal@example.com' && am.opts.from === 'hr@cruxindia.co.in' && am.opts.sentFolder === 'hr@cruxindia.co.in' && am.opts.attachments.length === 4 &&
-  /zm\.test@cruxindia\.co\.in/.test(am.opts.cc || '') && !/hr@cruxindia/.test(am.opts.cc || '') && /^hr@cruxindia\.co\.in \(HR mailbox relay\)/.test(pkA.email_from));
-set('MAIL_RELAY_URL', relayUrl);
-const app = (S.mails || []).filter(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in');
-ok('G9e. Across this whole run not one e-mail was sent from the app account operations.alert@', app.length === 0);
-const dA = { body: X.govAppointmentMarkup_(X.onbRow_(A.onb_id), true, 1, {}) };
-if (process.env.DBG) require('fs').writeFileSync('/tmp/A.md', dA.body);
-ok('G9c. TDS = No is stated in the letter; ₹10,000 authority and the branch target basis appear in Annexure B; no restrictive KRA clauses carried', /TDS\) \| No|<td>Income tax deducted at source \(TDS\)<\/td><td>No/.test(dA.body.replace(/\s+/g, ' ')) &&
-  /₹10,000/.test(dA.body) && /Live Zonewise Tracker/.test(dA.body) && !/personal risk/i.test(dA.body) && /two working days/.test(dA.body));
-const pA4 = call(hr, 'gov.finalise', { id: A.onb_id, evidence: 'TEST change', decisions: [], tds_deduct: 'YES' });
-const dA4 = { body: X.govAppointmentMarkup_(X.onbRow_(A.onb_id), true, 1, {}) }, salA = rows('Salary_Structures').filter(s => s.onb_id === A.onb_id && s.status === 'APPROVED');
-ok('G9d. Changing TDS in the dialog after the salary was approved reaches the letter at once (new approved structure, old one superseded)', salA.length === 1 && JSON.parse(salA[0].inputs).tds_deduct === 'YES' &&
-  /TDS\) \| Yes|<td>Income tax deducted at source \(TDS\)<\/td><td>Yes/.test(dA4.body.replace(/\s+/g, ' ')) && pA4.audit.score === pA4.audit.max && (pA4.review || []).some(r => r.key === 'SAL_OPTIONS' && r.tds === 'YES'));
-
-const apA = rows('Salary_Structures').find(x => x.onb_id === A.onb_id && x.status === 'APPROVED'), drA = Object.assign({}, apA, { sal_id: 'SAL-TESTH', version: num(apA.version) + 1, status: 'DRAFT', approved_by: '', approved_at: '', created_by: 'hr.test@cruxindia.co.in',
-  inputs: JSON.stringify(Object.assign(JSON.parse(apA.inputs), { tds_deduct: 'NO' })) }); delete drA._row;
-const fixH = X.withLock_(() => { X.append_('Salary_Structures', drA); return X.govApplyPendingOptions_({ email: 'system', user: { name: 'System' } }); }); X.finish_();
-ok('G9e. Data fix: a PF/TDS choice left in a draft structure by the old dialog replaces the approved structure once', /1 structure/.test(fixH) && rows('Salary_Structures').find(x => x.sal_id === 'SAL-TESTH').status === 'APPROVED' &&
-  rows('Salary_Structures').find(x => x.sal_id === apA.sal_id).status === 'SUPERSEDED' && /0 structure/.test(X.withLock_(() => X.govApplyPendingOptions_({ email: 'system', user: { name: 'System' } }))));
-
-
-/* ---------- G10: joining kit to the Master Specification v1.0 ---------- */
-const be = X.designFromFamily_({ designation: 'Back Office Executive', department: 'Back Office', level: 'Executive' });
-ok('G10a. Any designation gets a complete role design from its family: Back Office Executive → operations executive family, tier T1, "Skilled", 5 KRAs, one KPI per KRA with measurable parts, weights total 100, each ≥10%, no invented targets',
-  X.roleFamily_('Back Office Executive') === 'OPS_EXEC' && be.access_tier === 'T1' && be.category_of_skill === 'Skilled' && be.kras.length === 5 && be.kpis.length === 5 &&
-  be.kpis.reduce((t, k) => t + k.weight, 0) === 100 && be.kpis.every(k => k.weight >= 10 && Math.abs(k.parts.reduce((t, p) => t + p.share, 0) - 100) < 0.01 && k.parts.every(p => /÷|target: zero|\(lower is better\)/.test(p.formula) && !p.target)) &&
-  X.designProblems_(be).length === 0 && be.dos.length >= 10 && be.donts.length >= 10 && be.donts.some(d => /gift/i.test(d[0] + d[1])) && be.donts.some(d => /destabilis/i.test(d[0])));
-ok('G10b. Families and tiers: EA → T4; AVP → T3; Operations Manager → T2 "Highly skilled"; Field Executive → field family; Branch Manager → branch family',
-  X.designFromFamily_({ designation: 'Executive Assistant to the Managing Director' }).access_tier === 'T4' && X.designFromFamily_({ designation: 'AVP – Corporate Communications & Strategy' }).access_tier === 'T3' &&
-  (d => d.access_tier === 'T2' && d.category_of_skill === 'Highly skilled (managerial / professional)')(X.designFromFamily_({ designation: 'Operations Manager' })) &&
-  X.roleFamily_('Field Executive') === 'FIELD' && X.roleFamily_('Branch Manager') === 'BRANCH');
-ok('G10c. Placeholder KPIs ("on-time, accurate delivery" from a JD) block approval; drafting markers are refused',
-  X.designProblems_({ purpose: 'x', kras: [1, 2, 3].map(i => ({ label: 'R' + i })), kpis: [1, 2, 3, 4, 5].map(i => ({ name: 'Responsibility ' + i + ' – on-time, accurate delivery', weight: 20, source: 'Work tracker', frequency: 'Monthly', parts: [{ formula: 'Deliverables completed on time and without rework ÷ deliverables due × 100', share: 100 }] })), access_tier: 'T1', category_of_skill: 'Skilled', dos: [1], donts: [1], procedures: [1] }).some(p => /placeholder/.test(p)) &&
-  X.designProblems_(Object.assign({}, be, { purpose: '[PENDING: purpose]' })).some(p => /drafting markers/.test(p)));
-ok('G10d. Particulars are cleaned and checked: State added from the PIN code; mistyped e-mail domains (gmal.com) are caught',
-  X.kitAddress_('Vadgaon BK Pune-411041') === 'Vadgaon BK Pune, Maharashtra 411041' && /mistyped/.test(X.kitEmailProblem_('someone@gmal.com')) && X.kitEmailProblem_('someone@gmail.com') === '');
-const oA = X.onbRow_(A.onb_id), oBB = X.onbRow_(B.onb_id), kB = X.govKit_(oBB, {}), kA = X.govKit_(oA, {});
-const txt = [X.govAppointmentMarkup_(oBB, true, 1, {}), X.govSopMarkup_(oBB, true, 1, {}), X.govCndaMarkup_(oBB, true, 1, {}), X.govAssetFormMarkup_(oBB, true, 1, {}), X.govAppointmentMarkup_(oA, true, 1, {}), X.govSopMarkup_(oA, true, 1, {})];
-ok('G10e. Kit by tier: AVP with EA responsibility is T4 (letter, SOP, Agreement, Asset Issue Form); Branch Manager T2 gets no Agreement; one reference ID per employee across documents',
-  kB.tier === 'T4' && X.govAudit_(oBB).kit.join() === 'APPOINTMENT_PACK,SOP,CNDA,ASSET_FORM' && kA.tier === 'T2' && X.govAudit_(oA).kit.join() === 'APPOINTMENT_PACK,SOP,ASSET_FORM' &&
-  kB.ref.APPT.split('/')[4] === kB.ref.SOP.split('/')[4] && kB.ref.SOP.split('/')[4] === kB.ref.CNDA.split('/')[4] && /^CRUX\/HR\/CNDA\/2026\/[0-9A-F]{8}\/v1$/.test(kB.ref.CNDA));
-ok('G10f. Every document carries the jurisdiction text, no "acknowledg…" and no placeholders; SOP and Agreement say they form part of the letter and a violation is a violation of the letter; Agreement keeps clauses 1–23 and the mandatory EA sign-off',
-  txt.every(t => /Thane and\/or Mumbai, Maharashtra, only/.test(t) && !/acknowledg|\[PENDING|TBD/i.test(t)) && [txt[1], txt[2], txt[5]].every(t => /forms part of the (Employee's )?appointment letter/.test(t) && /violation of the appointment letter/.test(t)) &&
-  Array.from({ length: 23 }, (v, i) => '## ' + (i + 1) + '. ').every(h => txt[2].indexOf(h) >= 0) && /For and on behalf of Virendra Pal, Managing Director/.test(txt[2]) && !/Schedule 3/.test(txt[2].split('# Schedule 2')[1] || '') &&
-  /\| # \| Asset \|/.test(txt[3]) && !/Asset Issue Form/.test(txt[4].split('# Annexure E')[1].split('## Part 2')[0]));
-ok('G10g. File names follow spec §4', X.kitFileName_({ subject_name: 'Test Avp Lead', designation: 'AVP – Corporate Communications & Strategy' }, 'SOP', 1, true) === 'SOP_AVP_-_Corporate_Communications_and_Strategy_Test_Avp_Lead_v1' &&
-  X.kitFileName_({ subject_name: 'Test Avp Lead' }, 'APPOINTMENT_PACK', 2, true) === 'Test_Avp_Lead_Appointment_Letter_v2');
-const bn = call(hr, 'banner.draft', { id: B.onb_id }), bs = call(hr, 'banner.save', { id: B.onb_id, png: Buffer.from('\x89PNG test').toString('base64') });
-ok('G10h. Welcome banner: draft has name, designation, EA intro, three responsibilities, effective date and initials; the PNG drawn in the browser is saved to the Welcome folder (no Slides API)',
-  bn.name === 'Test Avp Lead' && /Executive Assistant/.test(bn.intro) && bn.cards.length === 3 && /^Effective /.test(bn.effective) && bn.initials === 'TA' && /^Welcome_Test_Avp_Lead_.*\.png$/.test(bs.name) && S.drive[bs.file_id]);
 
 /* ---------- P: People – staff register, letters, exits ---------- */
 fresh(); X.withLock_(() => { [['PUNE:PUN-1002', 'PUN-1002', 'Test Ravina', 'Pune', 'BOE', 'WORKING', 'F'], ['PUNE:PUN-1004', 'PUN-1004', 'Test Akanksha', 'Pune', 'BOE', 'WORKING', 'F'], ['PUNE:PUN-1009', 'PUN-1009', 'Test Abs', 'Pune', 'BOE', 'WORKING', 'M'], ['PUNE:PUN-1010', 'PUN-1010', 'Test Term', 'Pune', 'Team Leader', 'WORKING', 'M']]
@@ -258,7 +99,6 @@ const tmm = X.staffLetterMarkup_('TERMINATION', rows('Staff').find(x => x.staff_
 ok('P6. Termination needs the show-cause date, the recorded finding and the notice-pay decision; the letter cites the show-cause notice, states the finding, no notice pay for proved serious misconduct, F&F in two working days',
   /reason for termination/.test(tmErr) && /show-cause notice dated 01 December 2026/.test(tmm) && /found that the employee submitted two field reports/.test(tmm) && /without notice or salary in lieu of notice/.test(tmm) && /Code on Wages, 2019/.test(tmm) && !/governed by the laws of India/.test(tmm) &&
   tm.cases[0].checklist.some(x => x.key === 'SHOWCAUSE') && tm.cases[0].checklist.some(x => x.key === 'RELIEVING' && /on request/.test(x.label)));
-ok('P7. A joiner whose kit was e-mailed is on the staff register automatically (working, linked to the onboarding)', rows('Staff').some(s => s.onb_id === B.onb_id && s.status === 'WORKING' && s.name === 'Test Avp Lead'));
 S.aiNext = { name: 'RESHMA KHAN', dob: '2001-06-08', gender: 'F', aadhaar: '1234 5678 9012', pan: 'abcde1234f', relation: 'D/O Salim Khan', address: 'Flat 2, Kothrud, Pune', pin: '411038', mobile: '+91 98200 11223', email: 'x', doc_type: 'Aadhaar' };
 const ocr = call(hr, 'gov.ocr', { onb_id: B.onb_id, file: { name: 'a.jpg', mimeType: 'image/jpeg', base64: Buffer.from('jpegdata').toString('base64') } });
 const aiPart = JSON.parse(S.aiCalls[S.aiCalls.length - 1].opt.payload).contents[0].parts;
@@ -299,16 +139,6 @@ ok('P11. Welcome announcement goes as its own e-mail: To = HR mailbox + the offi
   wm.length === 1 && wm[0].to.split(',').length === 2 && /test\.avp@cruxindia\.co\.in/.test(wm[0].to) && wm[0].opts.bcc.split(',').length === 3 && wm[0].opts.bcc.indexOf('hr@') < 0 &&
   wm[0].opts.inlineImages && wm[0].opts.inlineImages.welcome && /cid:welcome/.test(wm[0].opts.htmlBody) && /^Welcome Test Avp Lead/.test(wm[0].subject) && ws.bcc_count === 3 &&
   call(hr, 'banner.recipients', { id: B.onb_id }).saved_list === wl && rcp.to.length >= 1);
-// 17-Dec: nothing may stay red without a way to clear it (Bala, Chennai: "assignment not validated" + Tamil Nadu leave)
-const covOk = id => { const d = call(hr, 'gov.preflight', { id: id }), ks = d.decisions.map(x => x.key).concat((d.todo || []).map(x => x.key)).join(' ');
-  const map = { PARTICULARS: /PARTICULARS|ISSUE_TO|GENDER|PERSONAL_EMAIL/, POSITION: /POSITION|REPORTING_TO|JOINING_DATE/, COMP: /COMP|SAL_APPROVE/, PFTDS: /SAL_OPTIONS|COMP/, TERMS: /STATE_LEAVE|TERMS|JOINING_DATE/, ROLE: /ROLE|ASG_VALIDATE|CHARTER/, OPEN: /./ };
-  return d.audit.checks.filter(c => !c.ok).every(c => (map[c.key] || new RegExp(c.key)).test(ks) || ks.indexOf(c.key) >= 0); };
-const tn = rows('Onboarding').find(o => o.onb_id === A.onb_id); X.withLock_(() => X.writeRow_('Onboarding', tn, { work_state: 'TN' })); X.finish_();
-const pTN = call(hr, 'gov.preflight', { id: A.onb_id }), lq = pTN.decisions.find(d => d.key === 'STATE_LEAVE');
-ok('P12a. A Tamil Nadu joiner gets a "leave meets the Tamil Nadu minimum" question in the joining-details form showing the Crux leave terms', !!lq && /Tamil Nadu/.test(lq.text) && /days per (calendar )?year/.test(lq.leave));
-const fTN = call(hr, 'gov.finalise', { id: A.onb_id, decisions: [{ key: 'STATE_LEAVE', value: 'CONFIRMED' }] });
-ok('P12b. Answering it clears the leave item; a single-designation hire never shows "assignment not validated"; every remaining failing check has a question or a fix button',
-  !/Shops & Establishments minimum/.test((fTN.audit.checks.find(c => c.key === 'TERMS') || {}).note || '') && !fTN.audit.checks.some(c => /assignment not validated/.test(c.note || '')) && covOk(A.onb_id) && covOk(B.onb_id));
 ok('P13. Exit letters and the welcome announcement went FROM hr@; in the whole run EVERY e-mail went through the hr@ relay (so it is in hr@ Sent) and none from the app account', m1[0].opts.from === 'hr@cruxindia.co.in' && wm[0].opts.from === 'hr@cruxindia.co.in' && (S.mails || []).every(m => (m.opts || {}).from === 'hr@cruxindia.co.in' && m.relay) && !(S.mails || []).some(m => (m.opts || {}).from === 'operations.alert@cruxindia.co.in'));
 // 18-Dec: tense, checklist-aware wording, HR signature + Company stamp on every letter, other signatories saved, corrected e-mail
 const PNG1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -397,14 +227,6 @@ ok('D1b. Released, it goes exactly once even when the queue runs twice', dgm2.le
 const hh = dgm2[0] ? (dgm2[0].opts.htmlBody || dgm2[0].opts.html || dgm2[0].html || '') : '';
 ok('D2. Each task in the digest has its own button saying what to do (e.g. "Record feedback", "Start hiring")', /(Record feedback|Start hiring|Approve or return|Add candidates|See interview|Follow up) &rarr;<\/a>/.test(hh) && (hh.match(/&rarr;<\/a>/g) || []).length >= 1);
 if (process.env.DUMP_STAFF) { ['TERMINATION', 'EXIT_UNDERTAKING'].forEach(t => call(hr, 'staff.doc', { case_id: tm.cases[0].case_id, type: t })); require('fs').mkdirSync('/tmp/staffdocs', { recursive: true }); rows('Staff_Cases').forEach(c => JSON.parse(c.docs || '[]').forEach(d => require('fs').writeFileSync('/tmp/staffdocs/' + d.type + '.docx', Buffer.from(S.drive[d.docx].bytes)))); }
-if (process.env.DUMP_KIT) { fresh(); require('fs').mkdirSync('/tmp/kit', { recursive: true }); rows('HR_Documents').filter(d => ['APPOINTMENT_PACK', 'SOP', 'CNDA', 'ASSET_FORM'].indexOf(d.doc_type) >= 0 && d.docx_file_id && !d.superseded_by).forEach(d => { const f = S.drive[d.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/kit/' + f.name, Buffer.from(f.bytes)); }); }
-if (process.env.DUMP_DOCX) { fresh(); ['A','B'].forEach(k => require('fs').writeFileSync('/tmp/jd/emp_' + k + '.html', X.jdPosterHtml_(X.jdPosterForOnb_(X.onbRow_((k === 'A' ? A : B).onb_id)), 'EMPLOYEE'))); const dd = rows('HR_Documents').filter(d => d.onb_id === B.onb_id && d.doc_type === 'APPOINTMENT_PACK').pop(); const f = S.drive[dd.docx_file_id]; if (f) require('fs').writeFileSync('/tmp/out/B.docx', Buffer.from(f.bytes)); }
-const cB = X.govScorecard_(X.onbRow_(B.onb_id)), cA = X.govScorecard_(X.onbRow_(A.onb_id)), allIn = c => c.items.reduce((n, i) => n + i.comps.length, 0) === c.kpi_count;
-console.log('SCORECARD B', cB.items.map(i => i.name + ' ' + Math.round(i.w * 10) / 10 + '% (' + i.comps.length + ')').join(' | '));
-console.log('SCORECARD A', cA.items.map(i => i.name + ' ' + Math.round(i.w * 10) / 10 + '% (' + i.comps.length + ')').join(' | '));
-ok('G9f. Scorecard: 3–7 KPIs for a senior role, each at least 10%, total 100%; every original KPI kept as a measured part (merged, never dropped)',
-  cB.ok && cA.ok && cB.items.length >= 3 && cB.items.length <= 7 && cA.items.length <= 7 && allIn(cB) && allIn(cA) && cB.kpi_count === 15 && cA.kpi_count === 13 &&
-  Math.abs(cB.items.reduce((s, i) => s + i.w, 0) - 100) < 0.01 && cB.items.every(i => i.w >= 10 - 0.05));
 const refJds = rows('JD_Library').filter(j => /HR (Talent Acquisition|Operations) Intern/.test(j.title) && j.is_current === 'TRUE'), jdPdf = call(hr, 'jd.poster', { jd_id: (refJds[0] || {}).jd_id });
 ok('G9g. JD Library holds the two reference JDs (approved, with their one-page content) and gives the one-page JD as a PDF', refJds.length === 2 && refJds.every(j => j.status === 'APPROVED' && /duties/.test(j.poster)) &&
   /^JD_-_HR_.*_-_CRUX\.pdf$/.test(jdPdf.name) && jdPdf.mime === 'application/pdf' && !!jdPdf.base64);
@@ -422,19 +244,20 @@ ok('G10c. PF = No is refused where PF is mandatory (wages within the ceiling); T
 const simple = X.salaryCompute_({ basis: 'CTC', amount: 612000, state: 'KA', effective_from: '2026-12-05', pf_applicable: 'YES', tds_deduct: 'YES' });
 ok('G10g. Company practice: no EPF admin/EDLI and no Labour Welfare Fund lines; CTC = gross + employer PF (+ rounding) exactly', !simple.employer.some(e => /admin|Welfare/.test(e.head)) && !simple.deductions.some(e => /Welfare/.test(e.head)) && simple.reconciliation.ctc_annual === 612000 && simple.gross_annual + simple.employer.reduce((a, e) => a + e.annual, 0) === 612000 && simple.employer.every(e => /Employer PF|Employer ESI|Rounding/.test(e.head)));
 ok('G10d. EPFO admin and EDLI rates verified with the official source', rows('Statutory_Rules').filter(r => ['PF_ADMIN_RATE', 'EDLI_RATE'].indexOf(r.code) >= 0).every(r => r.status === 'VERIFIED' && /epfindia/.test(r.source_url)));
-S.aiFailSeq = [429, 503]; const aiBefore = (S.aiCalls || []).length; const aiRes = err(hr, 'asg.analyse', { id: B.onb_id }); const aiN = (S.aiCalls || []).length - aiBefore;
-S.aiFailSeq = [429, 429, 429]; const aiErr = err(hr, 'asg.analyse', { id: B.onb_id }); S.aiFailSeq = [];
+const aiQ = { designation: 'Branch Manager', location: 'Pune – HO' };
+S.aiFailSeq = [429, 503]; const aiBefore = (S.aiCalls || []).length; const aiRes = err(hr, 'ai.salary', aiQ); const aiN = (S.aiCalls || []).length - aiBefore;
+S.aiFailSeq = [429, 429, 429]; const aiErr = err(hr, 'ai.salary', aiQ); S.aiFailSeq = [];
 ok('G10f. Gemini retries busy/temporary errors with back-off (429, 503 → success on the 3rd try) and gives a clear message when it stays busy', aiN === 3 && !/did not respond/.test(aiRes) && /did not respond \(429\)/.test(aiErr) && S.slept > 0);
 set('AI_ENABLED', 'FALSE');
-ok('G10e. Gemini switched off → AI help says so; nothing is changed', /switched off/.test(err(hr, 'asg.analyse', { id: B.onb_id })));
+ok('G10e. Gemini switched off → AI help says so; nothing is changed', /switched off/.test(err(hr, 'ai.salary', aiQ)));
 const dash = call(hr, 'gov.dashboard');
-ok('G11. HR dashboard counts MD-directed hires, documents issued and incomplete records', dash.md_direct === 2 && dash.docs_issued === 2 && dash.recruitment_closed === 2 && dash.incomplete_records >= 1);
+ok('G11. HR dashboard counts MD-directed hires and incomplete records (no pack sent yet)', dash.md_direct === 2 && dash.docs_issued === 0 && dash.recruitment_closed === 2 && dash.incomplete_records >= 1);
 
 const dumpAt = process.argv.indexOf('--dump'); if (dumpAt > 0) { const dir = process.argv[dumpAt + 1]; fs.mkdirSync(dir, { recursive: true });
   rows('HR_Documents').filter(d => d.package_id).forEach(d => { fs.writeFileSync(path.join(dir, d.subject_name.replace(/\W+/g, '_') + '_' + d.doc_type + '_v' + d.version + '_' + d.status + '.html'), d.body);
     if (d.docx_file_id && S.drive[d.docx_file_id]) fs.writeFileSync(path.join(dir, d.subject_name.replace(/\W+/g, '_') + '_' + d.doc_type + '_v' + d.version + '.docx'), Buffer.from(S.drive[d.docx_file_id].bytes.map(x => x & 0xff))); }); }
 
-{ // ---- v6 route coverage: salary structures, statutory rules, policies, MD-directed hire, charters and role design, assignments, business data, résumé, signatories, staff import ----
+{ // ---- v6 route coverage: salary structures, statutory rules, MD-directed hire, résumé, signatories, staff import ----
 ok('S1. Salary preview with nothing entered asks for the inputs (no technical error)', /Enter the salary basis and amount/.test(err(hr, 'sal.preview', {})));
 const salV = call(hr, 'sal.save', { onb_id: B.onb_id, input: { basis: 'CTC', amount: 1500000, state: 'MH', effective_from: TODAY, pf_applicable: 'YES', tds_deduct: 'YES' } });
 const salL = call(hr, 'sal.list', { id: B.onb_id });
@@ -449,12 +272,6 @@ const rule = call(hr, 'stat.list').find(r => r.status !== 'VERIFIED');
 if (rule) { const sv = call(hr, 'stat.verify', { id: rule.rule_id, note: 'Checked on the state labour site' });
   ok('S4. HR verifies a statutory rule (who, when, note kept); requesters cannot', sv.find(r => r.rule_id === rule.rule_id).status === 'VERIFIED' && /permission/.test(err(bm, 'stat.verify', { id: rule.rule_id }))); }
 else ok('S4. Every statutory rule is already verified', true);
-const pols = call(hr, 'gov.policies');
-ok('P1. Policy library lists the company policy and its sections', pols.policies.length >= 1 && pols.sections.length > 5);
-ok('P1b. A policy is not recorded without its document and dates', /effective date are required/.test(err(hr, 'gov.policySave', { name: 'Leave Policy', version: '' })) &&
-  /Attach the approved policy/.test(err(hr, 'gov.policySave', { name: 'Leave Policy', version: '2.0', effective_date: TODAY })));
-const pols2 = call(hr, 'gov.policySave', { name: 'Leave Policy', version: '2.0', effective_date: TODAY, file: { name: 'leave.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4 leave').toString('base64') } });
-ok('P1c. HR records a new policy version with its PDF; requesters cannot', pols2.policies.some(p => p.name === 'Leave Policy' && p.version === '2.0' && !!p.file_id) && /permission/.test(err(bm, 'gov.policySave', { name: 'x' })));
 const la = call(admin, 'gov.libraryAudit', { approve: false });
 ok('P2. Admin runs the document-library audit (clauses and templates listed); HR cannot', !!la && Array.isArray(la.clauses) && /permission/.test(err(hr, 'gov.libraryAudit', {})));
 ok('M1. MD-directed hire needs the requesting authority, the reason, a name and a designation', /requesting authority/.test(err(hr, 'gov.mdDirect', { employee: { name: 'A', designation: 'B' } })) &&
@@ -465,37 +282,9 @@ const mdId = call(hr, 'gov.mdDirect', { requesting_authority: 'Managing Director
 const mdOnb = rows('Onboarding').find(o => o.subject_name === 'Test Direct Hire');
 ok('M1b. MD-directed hire: requisition closed as filled, onboarding opened, stages recorded as bypassed; the same person twice is refused', !!mdOnb && rows('Requests').find(r => r.req_id === mdOnb.req_id).status === 'FILLED' &&
   rows('Approvals').some(a => a.req_id === mdOnb.req_id && a.decision === 'BYPASSED') && /already exists/.test(err(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'x', employee: { name: 'Test Direct Hire', designation: 'Zonal Manager' } })), JSON.stringify(mdId).slice(0, 120));
-const cpdf = call(hr, 'charter.pdf', { id: bmC.charter_id });
-ok('C1. Position charter PDF is made and saved in the charter library', !!cpdf.file_id && cpdf.base64.length > 0 && /\.pdf$/.test(cpdf.name));
-ok('C2. Charter AI help is off when Admin switched AI off', /switched off/.test(err(hr, 'charter.ai', { id: bmC.charter_id })));
-const dsg = call(hr, 'design.get', { id: eaC.charter_id });
-ok('C3. Role design: KRAs, KPIs and weights for the charter, with any rule problems listed', !!dsg.design && Array.isArray(dsg.problems) && dsg.families.length > 3);
-const dd1 = call(hr, 'design.draft', { id: eaC.charter_id, ai: false });
-const dsg2 = call(hr, 'design.get', { id: dd1.charter_id });
-ok('C4. "Draft from the family" on an approved charter opens a new draft version (the approved one stays); KPI weights add up to 100', dsg2.version === dsg.version + (dsg.status === 'APPROVED' ? 1 : 0) && dsg2.stored &&
-  dsg2.status === 'DRAFT' && dsg2.design.kpis.reduce((a, k) => a + Number(k.weight || 0), 0) === 100 && (dsg.status !== 'APPROVED' || call(hr, 'design.get', { id: eaC.charter_id }).status === 'APPROVED'), JSON.stringify([dsg.status, dsg.version, dsg2.version, dsg2.problems]));
-ok('C4b. A second draft is not opened while one exists – the message says which version to edit', dsg.status !== 'APPROVED' || /A draft v\d+ already exists/.test(err(hr, 'design.draft', { id: eaC.charter_id })));
-const dsv = call(hr, 'design.save', { id: dd1.charter_id, design: Object.assign({}, dsg2.design, { version_note: 'Weights reviewed with the MD' }), note: 'Reviewed' });
-ok('C5. Saving an edited design keeps it on the draft', dsv.charter_id === dd1.charter_id && call(hr, 'design.get', { id: dd1.charter_id }).design.version_note === 'Weights reviewed with the MD');
-set('AI_ENABLED', 'TRUE');
-const chD = call(hr, 'charter.get', { id: dd1.charter_id }), sec1 = ((chD.content || chD).sections || [])[0] || {};
-S.aiNext = { sections: [{ no: String(sec1.no), body: 'Leads the branch team day to day; pending – targets to be confirmed from the zonal plan.' }], new_open_points: [{ key: 'ZONAL_TARGETS', text: 'Confirm targets with the Zonal Manager' }] };
-const chAi = call(hr, 'charter.ai', { id: dd1.charter_id, section: sec1.no });
-const chAiS = ((chAi.content || chAi).sections || []).find(x => x.no === String(sec1.no)) || {};
-ok('C6. Charter AI help drafts the chosen section, marked "[AI draft – review]", and adds open points for what it could not confirm',
-  /^\[AI draft – review\]/.test(chAiS.body || '') && JSON.stringify(chAi).indexOf('ZONAL_TARGETS') >= 0, JSON.stringify(chAiS).slice(0, 200));
-set('AI_ENABLED', 'FALSE');
-const asgL = call(hr, 'asg.save', { onb_id: B.onb_id, asg_type: 'ADDITIONAL', title: 'Training coordinator (West)', reports_to: 'Managing Director', effective_from: TODAY, note: 'Added for Q1' });
-const newAsg = asgL.find(x => x.title === 'Training coordinator (West)');
-ok('D1. HR adds an additional responsibility (draft); a second primary designation is refused', !!newAsg && newAsg.status === 'DRAFT' &&
-  /already has a primary designation/.test(err(hr, 'asg.save', { onb_id: B.onb_id, asg_type: 'PRIMARY', title: 'Another primary' })));
-ok('D2. Validation needs who validated it', /Record who validated it/.test(err(hr, 'asg.approve', { id: newAsg.asg_id })));
-const asgA = call(hr, 'asg.approve', { id: newAsg.asg_id, validated_by: 'Managing Director – e-mail of 22-Dec', time_split: '80/20' });
-ok('D2b. Validated: approved with the validator and time split recorded', asgA.find(x => x.asg_id === newAsg.asg_id).status === 'APPROVED' && asgA.find(x => x.asg_id === newAsg.asg_id).time_share.validated === '80/20');
-const bmCount = rows('Business_Metrics').length;
-call(hr, 'biz.save', { rows: [{ scope: 'branch', scope_value: 'Pune', period: '2026-11', metric: 'Cases closed', value: 1240, unit: 'cases', source: 'Daily report' }] });
-ok('B1. HR loads business data used by charters (scope upper-cased, loader recorded); requesters cannot', rows('Business_Metrics').length === bmCount + 1 && rows('Business_Metrics').slice(-1)[0].scope === 'BRANCH' &&
-  /permission/.test(err(bm, 'biz.save', { rows: [] })));
+ok('R1. Position charters, role design, assignments, business data, the policy library and the HR-tool kit are gone: their calls are unknown',
+  ['charter.list', 'charter.get', 'charter.pdf', 'charter.ai', 'design.get', 'design.draft', 'asg.save', 'asg.analyse', 'biz.save', 'gov.policies', 'gov.policySave', 'gov.build', 'gov.kitPreview']
+    .every(m => /Unknown|unknown/.test(err(hr, m, { id: 'x' }))));
 const cv = call(hr, 'cand.resume', { cand_id: pc.cand_id });
 ok('K1. Candidate résumé opens for HR; a candidate without one says so', !!cv.base64 && /No résumé/.test(err(hr, 'cand.resume', { cand_id: rc.cand_id })));
 const sgX = call(hr, 'sign.add', { name: 'Test Remove Me', designation: 'Temporary signatory', file: { base64: PNG1, mime: 'image/png' } });
@@ -506,6 +295,8 @@ ok('G1. HR removes a saved signatory (audited); requesters cannot', !JSON.string
 ok('I1. Staff import asks for the workbook when none is chosen', /Choose the staff workbook/.test(err(hr, 'staff.import', {})));
 
 /* ---- CRUX Policy link: address + key from Admin › Settings (the editor's property list is read-only past 50) ---- */
+const bn0 = call(hr, 'banner.draft', { id: B.onb_id });
+ok('W1. Welcome banner before the CRUX Policy link: name, role and intro; no KRA cards (nothing invented)', bn0.name === 'Test Avp Lead' && Array.isArray(bn0.cards) && bn0.cards.length === 0 && /joins|has joined/.test(bn0.intro));
 const cx0 = call(hr, 'crux.status');
 ok('X1. Before it is set up the link says what is missing; HR sees it, a requester cannot', cx0.url === '' && cx0.key_set === false && cx0.can_edit === false && /permission/.test(err(bm, 'crux.status')));
 ok('X2. Only Admin saves the link; a bad address or key is refused with a plain reason', /permission/.test(err(hr, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'test-crux-key-0001' })) &&
@@ -528,8 +319,34 @@ ok('X8. CRUX Policy unreachable, or its roles list failing, is reported in plain
 ok('X9. The address can also be set in the settings list, with the same https check', /must start with https/.test(err(admin, 'admin.settingSave', { key: 'CRUX_POLICY_API_URL', value: 'ftp://x' })));
 
 /* ---- Joining pack from CRUX Policy: role from CRUX Policy, one e-mail with the personal link, signing tracked ---- */
-ok('Y0. New joiners get CRUX Policy packs once the link is set up (no switch back to the HR tool\'s kit)', call(hr, 'crux.status').source === undefined && X.cruxMode_(X.onbRow_(B.onb_id)) === false);
-ok('Y1. Hires who already received the HR-tool kit stay on it (their readiness is the 12-check kit audit)', call(hr, 'gov.preflight', { id: B.onb_id }).crux !== true && call(hr, 'gov.employee', { id: A.onb_id }).readiness.audit.max === 12);
+ok('Y0. New joiners get CRUX Policy packs (no switch back to the HR tool\'s kit): the first two cases, whose kit was never e-mailed, are on CRUX Policy', call(hr, 'crux.status').source === undefined &&
+  X.cruxMode_(X.onbRow_(B.onb_id)) === true && X.cruxMode_(X.onbRow_(A.onb_id)) === true && call(hr, 'gov.preflight', { id: B.onb_id }).crux === true && call(hr, 'gov.employee', { id: B.onb_id }).legacy === null);
+// a hire whose HR-tool kit was e-mailed before 25-Dec-2026 (made directly in the sheet: the kit itself is gone)
+const lgE = call(hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Joined before the switch', employee: { name: 'Test Legacy Kit', designation: 'Branch Manager', department: 'Operations',
+  location: 'Nagpur, Maharashtra', personal_email: 'legacy.kit@example.com', joining_date: '2026-12-01', comp_basis: 'CTC', comp_amount: 360000, state: 'MH', gender: 'F' } });
+const LG = lgE.record.onb_id;
+X.append_('Doc_Packages', { pkg_id: 'PKG-LEGACY1', onb_id: LG, audience: 'EMPLOYEE', version: 2, doc_ids: '[]', status: 'ISSUED', readiness: JSON.stringify({ score: 12, max: 12 }), email_to: 'legacy.kit@example.com',
+  email_status: 'SENT', email_from: 'hr@cruxindia.co.in', sent_at: '2026-12-02T10:00:00.000Z', created_at: '2026-12-02T09:00:00.000Z' }); X.finish_();
+const lgV = call(hr, 'gov.employee', { id: LG }), lgJ = call(hr, 'journey.get', { onb: LG });
+ok('Y1. A hire whose HR-tool kit was already e-mailed keeps it on record: what went and to whom; nothing more to send or decide; the hire page says "Kit e-mailed (HR tool)"',
+  X.cruxMode_(X.onbRow_(LG)) === false && lgV.legacy && lgV.legacy.version === 2 && lgV.legacy.sent_to === 'legacy.kit@example.com' && lgV.readiness === null &&
+  /already e-mailed from the HR tool/.test(err(hr, 'gov.preflight', { id: LG })) && /Send the CRUX Policy pack instead/.test(err(hr, 'gov.finalise', { id: LG, decisions: [] })) &&
+  lgJ.steps.some(x => /Kit e-mailed \(HR tool\)/.test(x.label) && x.status === 'DONE') && !lgJ.steps.some(x => x.key === 'ROLE'), JSON.stringify(lgJ.steps.map(x => x.key + ':' + x.label + ':' + x.status)));
+X.append_('Doc_Packages', { pkg_id: 'PKG-LEGACY2', onb_id: LG, audience: 'EMPLOYEE', version: 3, doc_ids: '[]', status: 'FINAL', readiness: '{}', email_status: 'NOT_SENT', created_at: '2026-12-03T09:00:00.000Z' }); X.finish_();
+const hlLG = call(hr, 'hiring.list').rows.find(r => r.people.some(p => p.onb_id === LG)).people.find(p => p.onb_id === LG);
+ok('Y1c. A later kit version that was never e-mailed does not change that: the Hiring list still says the kit went and the checklist is next', hlLG.bucket === 'CHECKLIST' && /Tick off the onboarding checklist/.test(hlLG.next) &&
+  call(hr, 'gov.employee', { id: LG }).legacy.version === 2, JSON.stringify(hlLG));
+const dnE = call(hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Joined and onboarded outside the app', employee: { name: 'Test Done Early', designation: 'Branch Manager', department: 'Operations',
+  location: 'Pune, Maharashtra', personal_email: 'done.early@example.com', joining_date: '2026-11-02', comp_basis: 'CTC', comp_amount: 380000, state: 'MH', gender: 'M' } });
+X.writeRow_('Onboarding', X.onbRow_(dnE.record.onb_id), { status: 'COMPLETED', percent: 100 }); X.finish_();
+const jDN = call(hr, 'journey.get', { onb: dnE.record.onb_id }), hlDN = call(hr, 'hiring.list').rows.find(r => r.people.some(p => p.onb_id === dnE.record.onb_id)).people.find(p => p.onb_id === dnE.record.onb_id);
+ok('Y1d. An onboarding completed without a pack is not chased: no step waiting, the pack step says it was not needed; the Hiring list says Done',
+  !jDN.steps.some(x => x.status === 'CURRENT') && /completed without it/.test(jDN.steps.find(x => x.key === 'SENT').note) && jDN.steps.find(x => x.key === 'ONBOARDING').status === 'DONE' && hlDN.bucket === 'DONE',
+  JSON.stringify(jDN.steps.map(x => x.key + ':' + x.status)));
+ok('Y1b. "Send the CRUX Policy pack instead" needs a reason and HR; the hire then moves to CRUX Policy (audited); a second move is refused',
+  /Give the reason/.test(err(hr, 'gov.toCrux', { id: LG })) && /permission|HR/.test(err(bm, 'gov.toCrux', { id: LG, reason: 'Kit had the old notice period' })) &&
+  call(hr, 'gov.toCrux', { id: LG, reason: 'Kit had the old notice period' }).readiness.crux === true && X.cruxMode_(X.onbRow_(LG)) === true &&
+  rows('Activity_Log').some(l => l.action === 'MOVED_TO_CRUX' && l.entity_id === LG && /old notice period/.test(l.details)) && /already on CRUX Policy/.test(err(hr, 'gov.toCrux', { id: LG, reason: 'again' })));
 const cxE = call(hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Branch opening', employee: { name: 'Test Crux Hire', designation: 'Branch Manager', department: 'Operations',
   location: 'Pune, Maharashtra', personal_email: 'crux.hire.personal@example.com', joining_date: '2027-01-05', comp_basis: 'CTC', comp_amount: 420000, state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
 const CX = cxE.record.onb_id, pfc0 = call(hr, 'gov.preflight', { id: CX });
@@ -564,6 +381,7 @@ ok('Y7. Send: CRUX Policy makes the pack once (role PC-024, the fields shown), t
   JSON.parse(S.props.CRUX_TITLES || '{}')['I-HR-03'] === 'Confidentiality Undertaking (Employee)' && cpX.level === 'Team leaders, managers and Branch Managers' &&
   cpX.id && cpX.sent_at && cpX.status === 'sent' && pkgX.length === 1 && pkgX[0].email_status === 'SENT' && JSON.parse(pkgX[0].readiness).source === 'CRUX_POLICY' &&
   rows('Activity_Log').some(l => l.action === 'CRUX_PACK_SENT' && l.entity_id === CX), JSON.stringify(posts.map(p => p.body.designation)));
+ok('Y7b. A joiner whose CRUX Policy pack was e-mailed is on the staff register automatically (working, linked to the onboarding)', rows('Staff').some(x => x.onb_id === CX && x.status === 'WORKING' && x.name === 'Test Crux Hire'));
 const onbX = call(hr, 'onb.get', { id: CX }), itX = k => (onbX.items || []).find(i => i.key === k) || {};
 const jX = call(hr, 'journey.get', { onb: CX });
 ok('Y8. The checklist ticks "Appointment letter issued" by itself; the hire page shows Role from CRUX Policy → Pack e-mailed → Signed (no "kit checked" step)',
@@ -595,6 +413,8 @@ const CF = cxF.record.onb_id, rlF = call(hr, 'crux.role', { id: CF }), pfF = cal
 const rlF2 = call(hr, 'crux.roleSet', { id: CF, role_id: 'PC-028' }), pfF2 = call(hr, 'gov.preflight', { id: CF });
 ok('Y13. A designation CRUX Policy does not have: no role is assumed, the check says to choose one; HR chooses it and the check passes', !rlF.current && pfF.audit.checks.find(c => c.key === 'ROLE').ok === false &&
   /choose one/.test(pfF.audit.checks.find(c => c.key === 'ROLE').note) && pfF.todo.some(t => t.key === 'ROLE') && rlF2.current.role_id === 'PC-028' && rlF2.current.how === 'chosen' && pfF2.audit.checks.find(c => c.key === 'ROLE').ok);
+const bnX = call(hr, 'banner.draft', { id: CX });
+ok('W2. The welcome banner takes its cards from the CRUX Policy role\'s KRAs (first three, short)', bnX.cards.length === 2 && bnX.cards[0].title === 'Business and TAT' && bnX.cards[0].text === 'Cases closed within TAT.', JSON.stringify(bnX.cards));
 const pfHX = call(hr, 'gov.preflight', { id: CX });
 ok('Y14. A hire whose CRUX Policy pack went out stays on CRUX Policy; the setting to switch back is gone', pfHX.crux === true && !rows('Settings').some(r => r.key === 'JOINING_KIT_SOURCE'));
 const hl = call(hr, 'hiring.list'), rowF = hl.rows.find(r => r.people.some(p => p.onb_id === CF)), pF = rowF.people.find(p => p.onb_id === CF);
@@ -630,9 +450,13 @@ ok('Y21. If CRUX Policy\'s terms cannot be read, or probation is not in whole mo
   pfT.status === 'BLOCKED' && pfT.missing.some(m => /Standard terms from CRUX Policy – .*no "Standard requirements" table/.test(m)) && pfT2.status === 'BLOCKED' && pfT2.missing.some(m => /100 days.*whole months/.test(m)) &&
   pfT3.missing.every(m => !/Standard terms|whole months/.test(m)), JSON.stringify([pfT.missing, pfT2.missing, pfT3.missing]));
 const reads0 = S.cruxDocReads || 0; call(hr, 'crux.role', { id: CX }); call(hr, 'crux.role', { id: CX }); call(hr, 'gov.preflight', { id: CF });
-const pfC = call(hr, 'gov.preflight', { id: CF });
-ok('Y23. A hire with no HR-tool Position Charter is not held up by it on CRUX Policy (the role comes from CRUX Policy); other open issues still count',
-  pfC.audit.checks.find(c => c.key === 'OPEN').ok && !pfC.decisions.some(d => d.key === 'CHARTER_MISSING') && X.govDisc_(X.onbRow_(CF)).some(d => d.key === 'CHARTER_MISSING'), JSON.stringify(pfC.audit.checks.filter(c => !c.ok)));
+{ const oF = X.onbRow_(CF), dF = JSON.parse(oF.discrepancies || '[]').concat([{ key: 'CHARTER_MISSING', text: 'No approved Position Charter for this designation.', blocking: true },
+    { key: 'TERMS', text: 'Employment terms – HR to confirm.', blocking: true }]); X.writeRow_('Onboarding', oF, { discrepancies: JSON.stringify(dF) }); X.finish_(); }
+const pfC = call(hr, 'gov.preflight', { id: CF }), hlC = call(hr, 'hiring.list').rows.find(r => r.people.some(p => p.onb_id === CF)).people.find(p => p.onb_id === CF);
+ok('Y23. Older records with the HR-tool kit\'s questions (Position Charter, terms) are not held up by them: not asked, not counted; they stay on the record; other open issues still count',
+  pfC.audit.checks.find(c => c.key === 'OPEN').ok && !pfC.decisions.some(d => /CHARTER|TERMS/.test(d.key)) && X.govDisc_(X.onbRow_(CF)).some(d => d.key === 'CHARTER_MISSING') &&
+  !call(hr, 'gov.employee', { id: CF }).record.discrepancies.some(d => /CHARTER|TERMS/.test(d.key)) && hlC.blocking === 0 &&
+  call(hr, 'gov.employees').find(e => e.onb_id === CF).blocking === 0, JSON.stringify(pfC.audit.checks.filter(c => !c.ok)) + ' ' + hlC.blocking);
 ok('Y22. Titles and terms are cached: opening the role and the form again does not read CRUX Policy documents again', (S.cruxDocReads || 0) === reads0, String((S.cruxDocReads || 0) - reads0));
 }
 

@@ -1,7 +1,9 @@
-"""v3 HR governance UI checks + screenshots.  Usage: node tests/ui_server.js 8767 --gov &  then  python3 tests/ui_test_v3.py [shots_dir]"""
+"""v3 HR UI checks (hire page, joining-details form, CRUX Policy link not set, a hire with an HR-tool kit on record, HR setup, People, candidates) + screenshots.  Usage: node tests/ui_server.js 8767 --gov &  then  python3 tests/ui_test_v3.py [shots_dir]"""
 import sys, os
+import json, urllib.request
 from playwright.sync_api import sync_playwright
 BASE = 'http://localhost:8767'
+DEMO = json.loads(urllib.request.urlopen(BASE + '/demo').read())
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp/ui_shots_v3'
 os.makedirs(SHOTS, exist_ok=True)
 errors, results = [], []
@@ -24,7 +26,8 @@ with sync_playwright() as p:
     page.get_by_text('Test Avp Lead').first.click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/02_avp_profile.png', full_page=True)
     page.screenshot(path=f'{SHOTS}/02b_journey.png', full_page=True)
     ok('U3a. Opening an employee opens the single journey page with numbered steps', page.locator('.jr-step').count() == 9 and page.locator('#jr-gov').count() == 1)
-    ok('U3. The hire page leads with ONE next step (checks score and what is missing), the kit card and the joining details; history and salary are folded away', 'Next step' in t and 'Complete the joining details (one form)' in t and 'Checks ' in t and 'Joining kit' in t and 'Joining details' in t and page.locator('details#gov-sec-register').count() == 1 and page.locator('details#gov-sec-register[open]').count() == 0)
+    ok('U3. The hire page leads with ONE next step (checks score and what is missing), the CRUX Policy role card and the joining details; history and salary are folded away', 'Next step' in t and 'Complete the joining details (one form)' in t and 'Checks ' in t and 'Role, KRAs and KPIs' in t and 'Joining details' in t and 'Joining kit' not in t and page.locator('details#gov-sec-register').count() == 1 and page.locator('details#gov-sec-register[open]').count() == 0 and page.locator('details#gov-sec-salary[open]').count() == 0)
+    ok('U3g. Without the CRUX Policy link the role card says so plainly (no role picker, nothing invented)', 'link is not set up yet' in page.inner_text('#crux-role') and page.locator('#crux-role button', has_text='Choose the role').count() == 0)
     ok('U3b. Finished request/approval steps are folded into one line on the hire page', page.locator('details#jr-req-det').count() == 0 or page.locator('details#jr-req-det[open]').count() == 0)
     page.locator('.jr-step', has_text='Joining details').first.click(); idle(page); page.wait_for_timeout(500)
     ok('U3c. Clicking the "Joining details" step opens the one form with the decisions (no hunting on the page)', page.locator('.modal').count() > 0 and 'decisions' in page.inner_text('.modal').lower())
@@ -35,13 +38,11 @@ with sync_playwright() as p:
     open_as(page, 'hr', 'hiring'); page.locator('a', has_text='to decide').first.click(); idle(page); page.wait_for_timeout(1500)
     ok('U3f. From the Hiring list, clicking "to decide" opens the employee\'s page at its next step', 'Next step' in text(page) and 'to decide' not in text(page)[:50])
     open_as(page, 'hr', 'hiring'); page.get_by_text('Test Avp Lead').first.click(); idle(page)
-    page.get_by_role('button', name='Preview with today\'s details').click(); page.wait_for_timeout(1500)
-    ok('U4. Preview opens INSIDE the app (no pop-up window) with a tab per kit document', page.locator('.modal iframe').count() == 1 and page.locator('.modal .opt', has_text='SOP').count() == 1 and len(page.context.pages) == 1)
-    page.locator('.modal button', has_text='Close').last.click(); idle(page)
+    ok('U4. No HR-tool kit any more: no kit preview, no kit documents on the page – the pack comes from CRUX Policy', page.get_by_role('button', name="Preview with today's details").count() == 0 and 'CRUX Policy' in text(page))
     page.get_by_role('button', name='Complete the joining details (one form)').click(); idle(page)
     dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03_send_preflight_blocked.png', full_page=True)
-    ok('U5. One click opens the joining-details form with the decisions and their options; no Send button yet; internal file never emailed',
-       'decisions are needed' in dlg and 'Fill from a document' in dlg and '11 November 2026' in dlg and '12 November 2026' in dlg and 'annual gross' in dlg and 'Provident Fund' in dlg and 'never emailed' in dlg and page.locator('.modal button', has_text='Send now').count() == 0)
+    ok('U5. One click opens the joining-details form with the decisions and their options; no Send button yet',
+       'decisions are needed' in dlg and 'Fill from a document' in dlg and '11 November 2026' in dlg and '12 November 2026' in dlg and 'annual gross' in dlg and 'Provident Fund' in dlg and 'No attachments' in dlg and page.locator('.modal button', has_text='Send now').count() == 0)
     m = page.locator('.modal')
     m.locator('label', has_text='12 November 2026').locator('input').check(); m.locator('label', has_text='annual gross').locator('input').check()
     m.locator('label', has_text='Use the official email').locator('input').check()
@@ -50,21 +51,21 @@ with sync_playwright() as p:
         m.locator('div', has=page.locator('label.f', has_text=lab)).last.locator('input').fill(val)
     if m.locator('label', has_text='UAN not available').count(): m.locator('label', has_text='UAN not available').locator('input').check()
     m.locator('input[placeholder^="Basis of these decisions"]').fill('TEST decisions')
-    m.locator('button', has_text='Apply decisions and regenerate').click(); idle(page); page.wait_for_timeout(600)
-    dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03b_send_ready.png', full_page=True)
-    ok('U5b. After applying: checklist 12/12, ready, and the dialog states the mail goes FROM hr@ (no app-account option)', 'Checklist 12/12' in dlg and 'Ready to send' in dlg and 'From: hr@cruxindia.co.in' in dlg and 'App account' not in dlg and 'Send now' in page.inner_text('.modal'))
-    page.locator('.modal button', has_text='Send now').click(); idle(page); page.wait_for_timeout(800); pvt = text(page)
-    page.screenshot(path=f'{SHOTS}/05p_preview.png'); pvt = page.locator('.modal').last.inner_text()
-    ok('U5p. Send opens a preview first (nothing sent yet): From hr@, To, CC, Subject, the attachments and the message with signature; Cancel and Send buttons', 'check before sending' in pvt.lower() and 'hr@cruxindia.co.in' in pvt and 'Subject' in pvt and 'Attached' in pvt and '.pdf' in pvt and page.locator('.modal button', has_text='Cancel – do not send').count() == 1 and page.locator('.modal iframe').count() >= 1)
-    page.locator('.modal button', has_text='Send this e-mail').click(); idle(page); page.wait_for_timeout(800); t0 = text(page)
-    page.locator('summary', has_text='History').click(); page.wait_for_timeout(300); t = text(page)
-    ok('U5e. After sending, the next step says it was e-mailed and points to the checklist; the kit documents are one click away', 'e-mailed to' in t0 and 'Next: tick off the onboarding checklist' in t0 and page.locator('#gov-sec-docs + .card button', has_text='SOP').count() >= 1)
-    ok('U5c. Sent: register shows the issued joining kit (letter, SOP, Agreement, Asset Issue Form) with PDF and Word, and the internal file', 'Appointment letter' in t and 'SOP' in t and 'Confidentiality Agreement' in t and 'Asset Issue Form' in t and 'ISSUED' in t.upper() and 'Word' in t and 'Internal HR file' in t)
-    ok('U5d. Everything happened on ONE journey page: steps from request to onboarding checklist, with the kit e-mailed step done', 'Kit e-mailed' in t and page.locator('.jr-step', has_text='Checklist').count() == 1 and page.locator('.jr-step.done', has_text='Kit e-mailed').count() == 1 and page.locator('#jr-onb').count() == 1)
-    open_as(page, 'hr', 'gov', {'tab': 'charters'}); t = text(page); page.screenshot(path=f'{SHOTS}/04_charter_library.png', full_page=True)
-    ok('U6. Charter library lists Branch Manager, AVP CC&S and the EA schedule', 'Branch Manager' in t and 'AVP' in t and 'Additional responsibility schedule' in t)
-    page.get_by_text('Branch Manager').first.click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/05_bm_charter.png', full_page=True)
-    ok('U7. Branch Manager charter is approved, shows 23 sections, the resolved ₹10,000 authority and the KPI matrix', '23. ' in t and 'BM_DOA_10000' in t and '10,000' in t and 'KPI' in t and 'APPROVED' in t.upper())
+    m.locator('button', has_text='Save the answers').click(); idle(page); page.wait_for_timeout(600)
+    dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03b_after_answers.png', full_page=True)
+    ok('U5b. After saving the answers only the CRUX Policy link is left, said once; the mail would go FROM hr@ with no attachments; no Send button until the link is set up',
+       'Checks 6/7' in dlg and dlg.count('link is not set up') == 1 and 'From: hr@cruxindia.co.in' in dlg and 'No attachments' in dlg and page.locator('.modal button', has_text='Send now').count() == 0)
+    page.locator('.modal button', has_text='Close').last.click(); idle(page)
+    # a hire whose HR-tool kit was e-mailed before 25-Dec-2026: on record, with a way to send a CRUX Policy pack instead
+    lid = DEMO['legacy']; page.evaluate(f"go('journey', {{ onb: '{lid}' }})"); idle(page); page.wait_for_timeout(800)
+    ok('U6. A hire whose HR-tool kit was already e-mailed: the trail shows "Kit e-mailed (HR tool)" done and goes on to the checklist (no CRUX Policy steps)', page.locator('.jr-step.done', has_text='Kit e-mailed (HR tool)').count() == 1 and page.locator('.jr-step', has_text='Role from CRUX Policy').count() == 0)
+    page.locator('.jr-step', has_text='Kit e-mailed').first.click(); idle(page); page.wait_for_timeout(500); t = text(page); page.screenshot(path=f'{SHOTS}/04_legacy_kit.png', full_page=True)
+    ok('U6b. Its page says what went, to whom and when, keeps the kit on record, and offers "Send the CRUX Policy pack instead"', 'v2 e-mailed to legacy.kit@example.com' in t and 'kept as it was sent' in t and page.get_by_role('button', name='Send the CRUX Policy pack instead').count() == 1)
+    page.get_by_role('button', name='Send the CRUX Policy pack instead').click(); page.wait_for_timeout(400)
+    page.locator('.modal').last.locator('textarea, input').first.fill('Kit had the old notice period'); page.locator('.modal').last.locator('button', has_text='OK').click(); idle(page); page.wait_for_timeout(800)
+    ok('U6c. With a reason, the hire moves to CRUX Policy: the trail now shows the CRUX Policy steps', page.locator('.jr-step', has_text='Role from CRUX Policy').count() == 1 and page.locator('.jr-step', has_text='Kit e-mailed (HR tool)').count() == 0)
+    open_as(page, 'hr', 'gov'); t = text(page); tabs = [x.inner_text().strip() for x in page.locator('#main .tabs a').all()]
+    ok('U7. HR setup: salary, statutory rules, MD-directed hire, letter templates – no charter library, role design or policy library (they come from CRUX Policy)', 'Statutory rules' in tabs and 'Letter templates' in tabs and not any(x for x in tabs if 'harter' in x or 'olic' in x or 'esign' in x) and 'come from CRUX Policy' in t)
     open_as(page, 'hr', 'gov', {'tab': 'salary'})
     page.locator('#main input[type=number]').first.fill('612000'); page.get_by_role('button', name='Calculate').click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/06_salary.png', full_page=True)
     ok('U8. Salary calculator: ₹6,12,000 CTC (KA) reconciles with all checks ticked and shows sources', '6,12,000' in t and '✓ CTC = gross + employer' in t and 'Rules applied' in t)

@@ -301,3 +301,31 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 
 
 **Status.** Version 50 live (01:22 IST, commit e3c2916). Live check (cruxCheckLive, read-only): HR-042 read (90/15/30 · 90/15/90 · 90/30/90 days); PC-016, PC-025, PC-012 shown with all 10 documents, 3 letters and the training by name, levels guessed right; role book (539 pages) and Operations department book (506 pages) open. Unit 176 / 215 / 157, UI 58 / 42 / 33 + CRUX UI 7/7 (tests/ui_test_crux.py), sweep 0 errors, live-copy crawl of 13 users 0 errors. CRUX Policy needs list updated (15 items). JOINING_KIT_SOURCE stays HR_TOOL until D1.
+
+## v7.5 / v7.6 – 25-Dec-2026: new joiners on CRUX Policy; the HR tool's own kit, charters, policy library and joining templates removed
+**Decisions (user, 25-Dec ~01:28 IST, answering D1–D2 above).** Terms: "CRUX Policy HR-042". Switch: "Switch now". Delete: "HR-tool joining kit, Charters & role design, Policy Library, Joining templates". When: "Right after switching".
+
+**v7.5 (Version 51, live 01:32 IST).** Every Company employee gets the CRUX Policy pack; the JOINING_KIT_SOURCE setting is retired (hidden). Hires whose HR-tool kit was already e-mailed keep it on record.
+
+**v7.6 – what was removed.**
+| Part | Removed | Kept |
+|---|---|---|
+| HR-tool joining kit | Kit generation (GovKit.gs), kit preview, "build" and the old send path; the 12-check kit audit; the terms, state-leave and time-split questions | Every kit already e-mailed: what went, to whom, when, its documents and the ZIP; a "Send the CRUX Policy pack instead" button (needs a reason, audited MOVED_TO_CRUX) |
+| Charters & role design | CharterService.gs, RoleDesign.gs, GovSeeds.gs; charter, design, assignment and business-data calls; the Charters tab | Roles, KRAs and KPIs from CRUX Policy (role card, books); the welcome banner now takes its cards from the CRUX Policy role's KRAs |
+| Policy Library | The Policies tab and its calls | Policies come from CRUX Policy (read and confirmed in the pack) |
+| Joining templates | Appointment Letter, Compensation Annexure, KRA/KPI, Policy acknowledgement, Code of Conduct acknowledgement: not seeded, not listed, not created, not revised | Copies issued earlier stay on record (open, download); offer letter, JD, roles & responsibilities, probation/transfer/promotion and other staff letters, BA documents |
+| HR setup dashboard | The kit-centred tiles ("documents issued", "acceptance pending") and the employee table | The Hiring list (one next step per hire) |
+| Sheet tabs and data | Nothing | Position_Charters, Role_Assignments, Policy_Library, Business_Metrics and every row stay in the sheet; only the app stops reading them |
+
+**Findings during the work (fixed).**
+| # | Finding | Fix |
+|---|---|---|
+| G1 | Old records carry questions that belonged to the kit (TERMS on every hire, CHARTER_MISSING, state leave, time split); with the kit gone they would block CRUX packs with no way to answer. | Not asked and not counted anywhere (form, record, Hiring list, employee list); left on the record as they were. |
+| G2 | A hire whose kit v7 was e-mailed and v8 regenerated but not sent (live: one hire) showed "e-mail the CRUX Policy pack" in the Hiring list. | The list goes by what was sent, not the newest version. |
+| G3 | A hire whose onboarding was completed without any pack (live: one hire) was told to choose a role and send the pack. | Nothing waiting; the pack step says it was not needed; the page notes a pack can still be sent if they must sign the CRUX Policy documents. |
+| G4 | Without the CRUX Policy link the role check said "no role matches" and offered a role picker with an empty list; the form listed the same blocker three times. | It says the link is not set up (Admin › Settings › CRUX Policy link), once; no picker. |
+| G5 | A branch user opening HR setup directly saw the salary calculator page (the server still refused every call). | The page says it is for HR and Admin. |
+| G6 | A help text in the Start-onboarding dialog had an unescaped apostrophe – a script error that stopped that part of the page in the browser. | Fixed; every script block of every page is now syntax-checked before release. |
+| G7 | Rate card edits were dated by the browser's UTC date: just after midnight IST they failed ("cannot start before the current version"). | India date, as on the server. |
+
+**Verification.** Unit 176 / 217 / 108, UI 58 / 42 / 32 (ui_test_v3 rewritten for the CRUX flow and the kit on record) + CRUX UI 7, route sweep 0 crude errors and no write route open to a new requester, live-data copy: 13 users crawled with 0 page errors, 0 failed calls; all 6 live hires opened (2 kits on record, 4 on CRUX Policy) with 0 errors.

@@ -39,6 +39,11 @@ var DOC_TYPES = [
   ['OTHER_BA', 'BA', 'Other Business Associate document', 'COMPANY,BA', 'custom']
 ];
 
+/** Joining documents no longer made here (HR decision, 25-Dec-2026): new joiners get the appointment letter, the role's KRAs and KPIs
+ *  and the policies from CRUX Policy. Documents already made from these templates stay on record. */
+var DOC_TYPES_RETIRED_ = ['APPOINTMENT_LETTER', 'COMP_ANNEXURE', 'KRA_KPI', 'POLICY_ACK', 'CODE_OF_CONDUCT_ACK'];
+function docTypeLive_(key) { return DOC_TYPES_RETIRED_.indexOf(key) < 0; }
+
 /**
  * Field definitions: key → [label, type, group]. type: text|date|number|textarea|money|list.
  * Values come from verified records (requisition, onboarding record, BA profile) and are edited only through the

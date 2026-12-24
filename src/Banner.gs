@@ -5,18 +5,19 @@
  * Drawn in the browser on a canvas (an optional photo replaces the initials) and saved as a PNG in the employee's Welcome folder.
  */
 
-/** Editable first draft of the banner text, from the employee record and the role design. */
+/** Editable first draft of the banner text, from the employee record and the role's KRAs in CRUX Policy (three key responsibilities). */
 function bannerDraft_(ctx, onbId) {
   govReq_(ctx);
-  const o = onbRow_(onbId), k = govKit_(o, {}), first = String(o.subject_name).split(' ')[0];
-  const cards = k.d.kras.slice(0, k.xd.length ? 2 : 3).map(x => ({ title: x.label, text: x.desc })).concat(k.xd.slice(0, 1).map(x => ({ title: x.title.replace(/Executive Assistant to the Managing Director/i, 'Executive Office'), text: x.d.purpose.replace(/^to\s/i, '').replace(/^./, c => c.toUpperCase()) })));
+  const o = onbRow_(onbId), first = String(o.subject_name).split(' ')[0], doj = String(o.joining_date || '').slice(0, 10), past = !!doj && doj <= today_();
+  const legal = shortLegal_(letterhead_()), area = str_(govPart_(o).area), F = o.gender === 'F';
+  let kras = [];
+  try { const role = cruxRoleFor_(o); if (role && !role.missing && cruxReady_()) kras = cruxRoleView_(cruxRoleDetail_(role.role_id)).kras; } catch (e) { console.error('banner: CRUX role', e); }
   const cut = t => { t = String(t || '').split(/(?<=\.)\s/)[0]; return t.length > 110 ? t.slice(0, 107).replace(/\s+\S*$/, '') + '…' : t.replace(/\.?$/, '.'); };
   return {
-    name: o.subject_name, designation: k.desig + (k.area ? ' – ' + k.area : ''), lead: 'Please join us in welcoming',
-    intro: first + ' ' + (k.past ? 'has joined' : 'joins') + ' ' + k.legal.replace('Pvt Ltd', 'Pvt. Ltd.') + ' as ' + k.desig + (k.area ? ', for ' + k.area : '') + '.' +
-      (k.ea && k.princ ? ' ' + k.she.charAt(0).toUpperCase() + k.she.slice(1) + ' will also work closely with ' + (k.princ.name ? 'Mr. ' + k.princ.name + ', ' : '') + (k.princ.designation || '') + ', as ' + (k.F ? 'his' : 'the') + ' Executive Assistant.' : ''),
-    cards: cards.map(c => ({ title: c.title, text: cut(c.text) })), closing: 'Please join us in extending a warm welcome to ' + first + ' and wishing ' + (k.F ? 'her' : o.gender === 'M' ? 'him' : 'them') + ' every success at Crux.',
-    effective: k.dojL ? 'Effective ' + k.dojL : '', initials: String(o.subject_name).split(/\s+/).filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase()
+    name: o.subject_name, designation: o.designation + (area ? ' – ' + area : ''), lead: 'Please join us in welcoming',
+    intro: first + ' ' + (past ? 'has joined' : 'joins') + ' ' + legal.replace('Pvt Ltd', 'Pvt. Ltd.') + ' as ' + o.designation + (area ? ', for ' + area : '') + '.',
+    cards: kras.slice(0, 3).filter(x => x.title).map(x => ({ title: x.title, text: cut(x.desc || x.title) })), closing: 'Please join us in extending a warm welcome to ' + first + ' and wishing ' + (F ? 'her' : o.gender === 'M' ? 'him' : 'them') + ' every success at Crux.',
+    effective: doj ? 'Effective ' + longDate_(doj) : '', initials: String(o.subject_name).split(/\s+/).filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase()
   };
 }
 /** Save the banner PNG drawn in the browser (no Slides API, no extra permission) in the employee's Welcome folder. */

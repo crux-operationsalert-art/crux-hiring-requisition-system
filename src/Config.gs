@@ -113,18 +113,12 @@ var SCHEMA = {
     'comp_status', 'pf_prior_member', 'employee_code', 'discrepancies', 'stage_recruitment', 'stage_docs_issued', 'stage_onboarding', 'stage_records', 'terms', 'issue_email', 'particulars', 'signatory',
     'crux_role_id', 'crux_pack'],
   // ---- HR governance (v3) ----
-  Position_Charters: ['charter_id', 'root_id', 'designation', 'department', 'level', 'version', 'status', 'effective_date', 'content', 'open_points',
-    'sources', 'created_by', 'created_at', 'updated_at', 'approved_by', 'approved_at', 'superseded_by', 'history'],
-  Role_Assignments: ['asg_id', 'root_id', 'version', 'onb_id', 'employee_name', 'asg_type', 'title', 'charter_id', 'charter_version', 'reports_to',
-    'portfolio', 'time_share', 'time_share_status', 'effective_from', 'effective_to', 'status', 'created_by', 'created_at', 'approved_by', 'approved_at', 'history'],
   Statutory_Rules: ['rule_id', 'code', 'jurisdiction', 'label', 'value', 'effective_from', 'effective_to', 'applies_to', 'method', 'source_title',
     'source_url', 'verified_on', 'verified_by', 'status', 'notes', 'history'],
   Salary_Structures: ['sal_id', 'root_id', 'version', 'onb_id', 'employee_name', 'basis', 'amount', 'state', 'effective_from', 'inputs', 'result',
     'assumptions', 'warnings', 'status', 'created_by', 'created_at', 'approved_by', 'approved_at', 'superseded_by'],
   Doc_Packages: ['pkg_id', 'onb_id', 'audience', 'version', 'doc_ids', 'zip_file_id', 'folder_id', 'status', 'readiness', 'email_to', 'email_cc',
     'email_from', 'email_status', 'email_ref', 'email_error', 'sent_at', 'send_key', 'created_by', 'created_at', 'history'],
-  Policy_Library: ['policy_id', 'name', 'version', 'effective_date', 'file_id', 'status', 'owner', 'applies_to', 'notes', 'created_by', 'created_at', 'covers'],
-  Business_Metrics: ['metric_id', 'scope', 'scope_value', 'period', 'metric', 'value', 'unit', 'source', 'loaded_by', 'loaded_at', 'notes'],
   Charge_Control: ['cc_id', 'state', 'wef', 'reason', 'authorised_by', 'retro_authorised', 'status', 'created_by', 'created_at',
     'cancelled_by', 'cancelled_at', 'cancel_reason'],
   Staff: ['staff_id', 'emp_code', 'name', 'branch', 'designation', 'client', 'doj', 'doj_text', 'lwd', 'status', 'status_raw', 'status_locked', 'phone', 'email', 'gender', 'address',
@@ -143,8 +137,8 @@ var KEYS = { Users: 'user_id', Requests: 'req_id', Approvals: 'appr_id', Activit
   BA_Rate_Card: 'rate_id', BA_Undertakings: 'und_id', Email_Log: 'email_id', Settings: 'key', Migration_Log: 'mig_id',
   Conversation: 'msg_id', Stage_Log: 'stage_id', BA_Receivables: 'rec_id', Doc_Templates: 'tpl_id', Doc_Clauses: 'clause_key',
   HR_Documents: 'doc_id', Onboarding: 'onb_id', Charge_Control: 'cc_id', Invoice_Drafts: 'inv_id',
-  Position_Charters: 'charter_id', Role_Assignments: 'asg_id', Statutory_Rules: 'rule_id', Salary_Structures: 'sal_id', Doc_Packages: 'pkg_id',
-  Policy_Library: 'policy_id', Business_Metrics: 'metric_id', Staff: 'staff_id', Staff_Cases: 'case_id', Candidates: 'cand_id', Policy_Roles: 'role_id' };
+  Statutory_Rules: 'rule_id', Salary_Structures: 'sal_id', Doc_Packages: 'pkg_id',
+  Staff: 'staff_id', Staff_Cases: 'case_id', Candidates: 'cand_id', Policy_Roles: 'role_id' };
 
 /**
  * Requisition lifecycle – the single source of truth for allowed status changes.
@@ -184,7 +178,7 @@ var DEFAULT_SETTINGS = [
   ['LOGIN_PAGE_URL', 'https://crux-operationsalert-art.github.io/crux-hiring-requisition-system/login.html', 'Sign-in relay page (GitHub Pages). Its ALLOWED_ORIGINS must list this app\'s sandbox origin'],
   ['APP_URL', '', 'Deployed web app /exec URL (used in email links)'],
   ['EMAIL_FROM_ALIAS', 'hr@cruxindia.co.in', 'All mail is sent as this address when it is a verified Gmail "Send mail as" alias of the deploying account; otherwise it is sent by the deploying account with Reply-To set to it'],
-  ['DOC_CC', '', 'Default CC on every document e-mail (joining kit, letters, exit letters) – comma-separated e-mails. The reporting authority / requester / branch manager are added per person.'],
+  ['DOC_CC', '', 'Default CC on every document e-mail (joining pack, letters, exit letters) – comma-separated e-mails. The reporting authority / requester / branch manager are added per person.'],
   ['BRANCH_CC', '', 'Branch → manager e-mails copied on staff letters, e.g. "Pune: a@cruxindia.co.in; Chennai: b@cruxindia.co.in, c@cruxindia.co.in"'],
   ['WELCOME_BCC', '', 'Recipients (BCC) of the welcome announcement – paste the list; saved when the first announcement is sent'],
   ['MAIL_ALLOW_ALIAS', 'FALSE', 'TRUE lets mail go out as a Gmail "Send mail as" hr@ from the app account (the copy then sits in the app account\'s Sent folder). Default FALSE: only the HR relay.'],

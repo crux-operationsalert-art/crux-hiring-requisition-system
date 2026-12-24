@@ -2,7 +2,7 @@
  * HireSync.gs — the system keeps itself consistent so HR never repeats a step:
  *  - a requisition follows its onboardings (candidates named, offer made / positions filled, HR checks verified from the
  *    approval records), so no false "start hiring" tasks or TAT-breach e-mails once people are onboarding;
- *  - a new joiner enters the staff register (People) as soon as the joining kit is sent, and is marked working when onboarding completes;
+ *  - a new joiner enters the staff register (People) as soon as the joining pack is sent, and is marked working when onboarding completes;
  *  - particulars can be read from a document photo or PDF (Gemini) – the file is used once and never stored.
  */
 var REQ_PRE_FILL_ = ['APPROVED', 'SOURCING', 'SCREENING', 'INTERVIEWS', 'OFFER_RELEASED'];

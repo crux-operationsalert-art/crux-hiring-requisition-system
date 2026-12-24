@@ -60,26 +60,6 @@ function jdPosterFromJd_(jd, req) {
   return out;
 }
 
-/** Poster content for a person who has joined, from the approved Position Charter(s) and the onboarding record. */
-function jdPosterFromCharter_(o) {
-  const asg = asgFor_(o.onb_id), prim = asg.find(a => a.asg_type === 'PRIMARY'), extra = asg.filter(a => a.asg_type !== 'PRIMARY');
-  const pc = prim && prim.charter_id ? findById_('Position_Charters', prim.charter_id) : null, d = pc ? J_(pc.content, {}) : {};
-  const sec = (dd, no) => String(((dd.sections || []).find(s => s.no === no) || {}).body || '');
-  const purpose = sec(d, '7').replace(/^Purpose:\s*/i, '').trim();
-  const duties = jdLines_(sec(d, '8').replace(/\s*Indicative measures:[^\n]*/g, '')).map(jdSplitLead_);
-  const card = govScorecard_(o), t = govTerms_(o);
-  const ctxText = extra.map(a => { const c = a.charter_id ? findById_('Position_Charters', a.charter_id) : null, dd = c ? J_(c.content, {}) : {};
-    return 'In addition to your designation you are responsible as ' + a.title.replace(/\s*\(additional responsibility\)/i, '') + ': ' + sec(dd, '7').replace(/^Purpose:\s*/i, '').replace(/^to\s/i, 'to ').trim(); }).join(' ');
-  return jdPosterNorm_({
-    title: o.designation, eyebrow: [o.department, pc ? pc.level : ''].filter(Boolean).join(' · ').toUpperCase(), place_short: govPlace_(o),
-    tagline: purpose ? jdSentence_(purpose.charAt(0).toUpperCase() + purpose.slice(1), 200) : '', duties: duties,
-    context_title: extra.length ? 'Additional responsibility' : '', context_text: jdSentence_(ctxText, 330), chips: [],
-    role: [['Reports to', o.reporting_to], ['Department', o.department], ['Place of work', o.location], ['Working hours', String(t.hours || 'Monday to Saturday, 10:00 AM to 7:00 PM').split(/,? with /)[0]],
-      ['Date of joining', o.joining_date ? longDate_(o.joining_date) : ''], ['Employment', 'Regular, full-time']].filter(r => r[1]),
-    fit_title: 'How your performance is measured', fit: card.items.map(i => i.name + ' (' + Math.round(i.w * 10) / 10 + '%)')
-  });
-}
-
 /** The page. mode: 'HIRING' | 'EMPLOYEE'. */
 function jdPosterHtml_(p, mode) {
   p = jdPosterNorm_(p); const B = JD_BRAND_, lh = letterhead_(), hiring = mode !== 'EMPLOYEE', hr = jdHrEmail_();
@@ -158,19 +138,6 @@ function jdPoster_(ctx, a) {
   const p = jdPosterFromJd_(jd, req), name = jdFileName_(p.title, 'HIRING'), b = jdPosterPdf_(p, 'HIRING', name);
   return { name: name + '.pdf', mime: 'application/pdf', base64: Utilities.base64Encode(b.getBytes()) };
 }
-/** JD for an onboarding record: its requisition's JD if it has one, else built from the approved charter. */
-function jdPosterForOnb_(o) {
-  const req = o.req_id ? findById_('Requests', o.req_id) : null, snap = req ? J_(req.jd_snapshot, {}) || {} : {};
-  const lib = req && req.jd_id ? readAll_('JD_Library').find(j => j.jd_id === req.jd_id && bool_(j.is_current)) : readAll_('JD_Library').find(j => bool_(j.is_current) && j.status === 'APPROVED' && charterKey_(j.designation || j.title) === charterKey_(o.designation));
-  const fromCharter = jdPosterFromCharter_(o);
-  if (!lib && !snap.responsibilities) return fromCharter;
-  const p = jdPosterFromJd_(Object.assign({}, lib || {}, snap, { poster: lib ? lib.poster : '' }), req);
-  // employee view: role facts and KPIs always from the record
-  p.role = fromCharter.role; p.fit_title = fromCharter.fit_title; p.fit = fromCharter.fit.length ? fromCharter.fit : p.fit; p.title = o.designation;
-  if (!p.duties.length) p.duties = fromCharter.duties;
-  return p;
-}
-
 /* ---------------- the two reference JDs supplied by HR (Dec 2026) ---------------- */
 var JD_REFERENCE_ = [
   { title: 'HR Talent Acquisition Intern', department: 'Human Resources', job_family: 'Human Resources', designation: 'HR Talent Acquisition Intern', seniority: 'Intern',
@@ -252,21 +219,7 @@ function jdRefreshReferencePdfs_(ctx) {
   return 'Removed ' + n + ' old file(s). ' + jdSaveReferencePdfs_(ctx);
 }
 
-/** Data fix: every stored JD page carries the current company introduction – the reference PDFs in the library and the
- *  joining-kit JD pages not yet issued. A copy already e-mailed stays as the record of what was sent. */
-function jdRefreshIntroAll_(ctx) {
-  const ref = jdRefreshReferencePdfs_(ctx); let n = 0, kept = 0; const err = [];
-  readAll_('HR_Documents').filter(d => d.doc_type === 'JOB_DESCRIPTION' && !d.superseded_by).forEach(d => {
-    if (d.issued_at || d.status === 'ISSUED') { kept++; return; }
-    try {
-      const o = onbRow_(d.onb_id), html = jdPosterHtml_(jdPosterForOnb_(o), 'EMPLOYEE'), name = docFileNameGov_(o, 'JOB_DESCRIPTION', num_(d.version), d.status === 'FINAL');
-      let old = null, parent = null; try { old = DriveApp.getFileById(d.pdf_file_id); const it = old.getParents(); parent = it.hasNext() ? it.next() : null; } catch (e) { old = null; }
-      const id = (parent || govFolder_(o, 'Appointment & Employment')).createFile(jdHtmlToPdf_(html, name)).getId();
-      writeRow_('HR_Documents', d, { body: html.slice(0, 45000), pdf_file_id: id, updated_at: now_(), history: docHist_(d, ctx, 'REFRESHED', d.status, d.status, 'Company introduction updated') });
-      if (old) old.setTrashed(true);
-      n++;
-    } catch (e) { err.push(d.doc_id + ': ' + (e.message || e)); }
-  });
-  return ref + ' · ' + n + ' joining-kit JD page(s) refreshed' + (kept ? ', ' + kept + ' already-issued copy kept as sent' : '') + (err.length ? ' · errors: ' + err.join('; ') : '');
-}
+/** Data fix of 23-Dec-2026: the reference JD PDFs carry the current company introduction. (Joining-kit JD pages were part of the
+ *  HR-tool joining kit, removed on 25-Dec-2026; copies already e-mailed stay as the record of what was sent.) */
+function jdRefreshIntroAll_(ctx) { return jdRefreshReferencePdfs_(ctx); }
 
