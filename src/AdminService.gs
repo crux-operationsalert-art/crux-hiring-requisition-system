@@ -6,7 +6,7 @@ const EMAIL_KEYS_ = ['HR_EMAIL', 'ADMIN_EMAILS', 'FINANCE_EMAILS', 'ESCALATION_A
 const NUM_KEYS_ = ['AI_DAILY_LIMIT', 'AI_RETRIES', 'DOC_AI_DAILY_LIMIT', 'TAT_DUE_SOON_PCT', 'REMINDER_DAYS', 'ARCHIVE_AFTER_DAYS', 'BACKUP_KEEP', 'UNDERTAKING_LINK_DAYS', 'STAT_BASIC_PCT', 'STAT_PF_PCT',
   'STAT_PF_WAGE_CAP', 'STAT_ESIC_PCT', 'STAT_ESIC_LIMIT', 'STAT_GRATUITY_PCT', 'WORK_START', 'WORK_END', 'BA_FEE_PCT'];
 const HR_EDITABLE_ = ['REMINDER_DAYS', 'EMAIL_GLOBAL_CC', 'COMPANY_ADDRESS', 'COMPANY_PHONE', 'COMPANY_EMAIL', 'SIGNATURE_NAME', 'SIGNATURE_DESIGNATION', 'SIGNATURE_MOBILE'];
-const HIDDEN_KEYS_ = /^(EMAIL_TPL_|UND_TEMPLATE_)/;
+const HIDDEN_KEYS_ = /^(EMAIL_TPL_|UND_TEMPLATE_|JOINING_KIT_SOURCE$)/;   // JOINING_KIT_SOURCE: retired 25-Dec-2026 (new joiners always get CRUX Policy packs)
 
 function settingsGet_(ctx) {
   requireRole_(ctx, ['HR', 'ADMIN']);
@@ -45,8 +45,6 @@ function settingSave_(ctx, key, value) {
   if ((key === 'WORK_START' || key === 'WORK_END') && Number(value) > 24) throw new Error('Hour must be 0–24.');
   if (key === 'WORK_DAYS' && !/^[1-7](,[1-7])*$/.test(String(value).replace(/\s/g, ''))) throw new Error('Use day numbers 1–7 separated by commas (1 = Monday).');
   if (['EXP_MULT', 'QUAL_MULT', 'CITY_MULT'].indexOf(key) >= 0 && (!J_(value, null) || typeof J_(value, null) !== 'object')) throw new Error('Enter valid JSON, e.g. {"Graduate":1}.');
-  if (key === 'JOINING_KIT_SOURCE' && ['CRUX_POLICY', 'HR_TOOL'].indexOf(String(value).toUpperCase().trim()) < 0) throw new Error('Use CRUX_POLICY or HR_TOOL.');
-  if (key === 'JOINING_KIT_SOURCE') value = String(value).toUpperCase().trim();
   if (key === 'CRUX_POLICY_API_URL' && value && !/^https:\/\/[^\s"'<>]+$/i.test(value.trim())) throw new Error('The API address must start with https:// and have no spaces.');
   if (key === 'APPROVAL_ROUTE' && ['DEPT_HEAD_FIRST', 'MANAGER_FIRST'].indexOf(String(value)) < 0) throw new Error('Use DEPT_HEAD_FIRST or MANAGER_FIRST.');
   if (EMAIL_KEYS_.indexOf(key) >= 0 && value) {

@@ -175,7 +175,6 @@ var DEFAULT_SETTINGS = [
   ['HR_EMAIL', 'hr@cruxindia.co.in', 'HR / Talent Acquisition mailbox (confirmed by management 27-Nov-2026)'],
   ['HR_EMAIL_CONFIRMED', 'TRUE', 'TRUE once HR_EMAIL is confirmed. Email stays off while FALSE.'],
   ['EMAIL_ENABLED', 'TRUE', 'Master switch for outbound email (needs HR_EMAIL_CONFIRMED=TRUE)'],
-  ['JOINING_KIT_SOURCE', 'HR_TOOL', 'Where new joining packs come from: CRUX_POLICY (the CRUX Policy link must be set up) or HR_TOOL (the HR tool\'s own kit). Set in Admin › Settings › CRUX Policy link.'],
   ['CRUX_POLICY_API_URL', '', 'Address of the CRUX Policy API (set in Admin › Settings › CRUX Policy link). The key is kept in Script properties, never here.'],
   ['ADMIN_EMAILS', 'operations.alert@cruxindia.co.in', 'Comma-separated. Bootstrap admins.'],
   ['FINANCE_EMAILS', 'sneha.radhe@cruxindia.co.in', 'Comma-separated Finance approver emails (required for company hiring)'],

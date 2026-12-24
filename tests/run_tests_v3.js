@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovSeeds', 'GovDocs', 'RoleDesign', 'GovKit', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'CharterService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { cruxRoleMatch_, cruxTerms_, govDisc_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_, cruxFields_, cruxMode_, cruxDaily_, cruxPack_ };';
+  '\nglobalThis.__x = { cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, reqSyncFromOnb_, roleFamily_, designFromFamily_, kitAddress_, kitEmailProblem_, kitFileName_, govScorecard_2: govScorecard_, govAppointmentMarkup_, govSopMarkup_, govCndaMarkup_, govAssetFormMarkup_, govSigs_, govKit_, designOf_, designProblems_, govAudit_ : govAudit_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, govAudit_, onbRow_, govApplyPendingOptions_, govScorecard_, jdPosterHtml_, jdPosterForOnb_, cruxFields_, cruxMode_, cruxDaily_, cruxPack_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -528,8 +528,7 @@ ok('X8. CRUX Policy unreachable, or its roles list failing, is reported in plain
 ok('X9. The address can also be set in the settings list, with the same https check', /must start with https/.test(err(admin, 'admin.settingSave', { key: 'CRUX_POLICY_API_URL', value: 'ftp://x' })));
 
 /* ---- Joining pack from CRUX Policy: role from CRUX Policy, one e-mail with the personal link, signing tracked ---- */
-const cxSrc0 = call(hr, 'crux.status').source; set('JOINING_KIT_SOURCE', 'CRUX_POLICY');
-ok('Y0. New packs come from the HR tool until Admin switches to CRUX Policy in the link card', cxSrc0 === 'HR_TOOL' && call(hr, 'crux.status').source === 'CRUX_POLICY');
+ok('Y0. New joiners get CRUX Policy packs once the link is set up (no switch back to the HR tool\'s kit)', call(hr, 'crux.status').source === undefined && X.cruxMode_(X.onbRow_(B.onb_id)) === false);
 ok('Y1. Hires who already received the HR-tool kit stay on it (their readiness is the 12-check kit audit)', call(hr, 'gov.preflight', { id: B.onb_id }).crux !== true && call(hr, 'gov.employee', { id: A.onb_id }).readiness.audit.max === 12);
 const cxE = call(hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Branch opening', employee: { name: 'Test Crux Hire', designation: 'Branch Manager', department: 'Operations',
   location: 'Pune, Maharashtra', personal_email: 'crux.hire.personal@example.com', joining_date: '2027-01-05', comp_basis: 'CTC', comp_amount: 420000, state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
@@ -596,11 +595,8 @@ const CF = cxF.record.onb_id, rlF = call(hr, 'crux.role', { id: CF }), pfF = cal
 const rlF2 = call(hr, 'crux.roleSet', { id: CF, role_id: 'PC-028' }), pfF2 = call(hr, 'gov.preflight', { id: CF });
 ok('Y13. A designation CRUX Policy does not have: no role is assumed, the check says to choose one; HR chooses it and the check passes', !rlF.current && pfF.audit.checks.find(c => c.key === 'ROLE').ok === false &&
   /choose one/.test(pfF.audit.checks.find(c => c.key === 'ROLE').note) && pfF.todo.some(t => t.key === 'ROLE') && rlF2.current.role_id === 'PC-028' && rlF2.current.how === 'chosen' && pfF2.audit.checks.find(c => c.key === 'ROLE').ok);
-set('JOINING_KIT_SOURCE', 'HR_TOOL');
-const pfH = call(hr, 'gov.preflight', { id: CF }), pfHX = call(hr, 'gov.preflight', { id: CX });
-set('JOINING_KIT_SOURCE', 'CRUX_POLICY');
-ok('Y14. Admin can switch new kits back to the HR tool (fallback); a hire whose CRUX Policy pack already went out stays on CRUX Policy', pfH.crux !== true && pfH.audit.max === 12 && pfHX.crux === true &&
-  /Use CRUX_POLICY or HR_TOOL/.test(err(admin, 'admin.settingSave', { key: 'JOINING_KIT_SOURCE', value: 'BOTH' })));
+const pfHX = call(hr, 'gov.preflight', { id: CX });
+ok('Y14. A hire whose CRUX Policy pack went out stays on CRUX Policy; the setting to switch back is gone', pfHX.crux === true && !rows('Settings').some(r => r.key === 'JOINING_KIT_SOURCE'));
 const hl = call(hr, 'hiring.list'), rowF = hl.rows.find(r => r.people.some(p => p.onb_id === CF)), pF = rowF.people.find(p => p.onb_id === CF);
 ok('Y15. The Hiring list says what is next for a CRUX Policy hire', pF.bucket === 'DETAILS' && /CRUX Policy pack/.test(pF.next), JSON.stringify(pF));
 const leak2 = JSON.stringify([S.relay, S.mails, rows('Onboarding'), rows('Activity_Log'), rows('Doc_Packages'), rows('Email_Log')]);

@@ -101,7 +101,7 @@ if (process.argv.indexOf('--v2') > 0) {
 }
 /* ---- optional CRUX Policy demo (node tests/ui_server.js 8768 --gov --crux): the link on the mock CRUX Policy, a Branch Manager ready to send ---- */
 if (process.argv.indexOf('--crux') > 0) {
-  call(A, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'test-crux-key-0001' }); set('JOINING_KIT_SOURCE', 'CRUX_POLICY');
+  call(A, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'test-crux-key-0001' });
   const e = call(T.hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Branch opening', employee: { name: 'Test Crux Hire', designation: 'Branch Manager', department: 'Operations',
     location: 'Pune, Maharashtra', personal_email: 'crux.hire.personal@example.com', joining_date: '2027-01-05', comp_basis: 'CTC', comp_amount: 420000, state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
   call(T.hr, 'gov.finalise', { id: e.record.onb_id, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876543210', curr_address: 'Flat 2, Lane 5, Kothrud, Pune 411038' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });

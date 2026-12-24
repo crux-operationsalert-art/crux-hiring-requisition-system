@@ -11,8 +11,6 @@
  */
 var CRUX_KEY_PROP_ = 'CRUX_API_KEY', CRUX_META_PROP_ = 'CRUX_LINK';
 /** Where new joining packs come from until Admin chooses (Admin › Settings › CRUX Policy link). */
-var CRUX_SOURCE_DEFAULT_ = 'HR_TOOL';
-function cruxSource_() { return String(setting_('JOINING_KIT_SOURCE', CRUX_SOURCE_DEFAULT_)).toUpperCase() === 'CRUX_POLICY' ? 'CRUX_POLICY' : 'HR_TOOL'; }
 
 function cruxUrl_() { return String(setting_('CRUX_POLICY_API_URL') || allProps_()['CRUX_API_URL'] || '').trim().replace(/\/+$/, ''); }
 function cruxKey_() { return String(allProps_()[CRUX_KEY_PROP_] || '').trim(); }
@@ -47,7 +45,7 @@ function cruxStatus_(ctx) {
   requireRole_(ctx, ['HR', 'ADMIN']);
   const m = cruxMeta_();
   return { url: cruxUrl_(), key_set: !!cruxKey_(), key_saved_at: m.key_saved_at || '', key_saved_by: m.key_saved_by || '', test: m.test || null,
-    roles: { count: num_(m.roles_count), synced_at: m.roles_synced_at || '', hash: m.roles_hash || '' }, source: cruxSource_(), can_edit: has_(ctx, 'ADMIN') };
+    roles: { count: num_(m.roles_count), synced_at: m.roles_synced_at || '', hash: m.roles_hash || '' }, can_edit: has_(ctx, 'ADMIN') };
 }
 
 /** Admin saves the address and/or the key, then the link is tested. a: { url, key } – a blank key keeps the saved one. */
@@ -111,14 +109,13 @@ function cruxLegacySent_(onbId) {
   return readAll_('Doc_Packages').some(p => p.onb_id === onbId && p.audience === 'EMPLOYEE' && p.email_status === 'SENT' && (J_(p.readiness, {}) || {}).source !== 'CRUX_POLICY');
 }
 /**
- * The pack comes from CRUX Policy when the link is set up, Admin has not switched JOINING_KIT_SOURCE back to HR_TOOL,
- * the hire is a Company employee (not paid by a BA) and no HR-tool joining kit was already e-mailed to them
- * (those hires finish on the kit they received). A hire whose CRUX pack went out stays on CRUX Policy.
+ * New joiners get their pack from CRUX Policy (HR's decision, 25-Dec-2026): every Company employee (not one paid by a BA)
+ * whose HR-tool joining kit was not already e-mailed – those hires keep the kit they received.
  */
 function cruxMode_(o) {
   if (!o || o.kind !== ONB_KIND.EMPLOYEE || o.payroll === 'BA') return false;
   if (cruxPack_(o).sent_at) return true;
-  if (cruxSource_() !== 'CRUX_POLICY' || !cruxReady_()) return false;
+  if (!cruxReady_()) return false;
   return !cruxLegacySent_(o.onb_id);
 }
 
