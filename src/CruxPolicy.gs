@@ -615,6 +615,22 @@ function cruxSendTest() {
   console.log(out.join('\n'));
   return out.join('\n');
 }
+/** Read-only, editor: the shapes of a CRUX Policy document, of the books list and of a role (for the in-app document viewer). Logs no key. */
+function cruxProbeShapes() {
+  assertOwner_();
+  if (!cruxReady_()) return 'not connected';
+  const say = (k, v) => console.log(k + ': ' + String(v).slice(0, 1800)), tryGet = p => { try { return cruxCall_('get', p); } catch (e) { return { error: String(e.message || e).slice(0, 300) }; } };
+  const d = tryGet('/documents/HR-005');
+  say('document HR-005', cruxShape_(d)); say('meta', JSON.stringify(d.meta || {}).slice(0, 700));
+  (d.sections || []).slice(0, 3).forEach((x, i) => say('section ' + i, JSON.stringify(x).slice(0, 900)));
+  Object.keys(d).filter(k => ['sections', 'meta'].indexOf(k) < 0).forEach(k => say('field ' + k, JSON.stringify(d[k]).slice(0, 300)));
+  const h = tryGet('/documents/HR-005?format=html'); say('html', cruxShape_(h)); say('html sample', JSON.stringify(h).slice(0, 500));
+  const pc = tryGet('/documents/PC-016'); say('document PC-016', cruxShape_(pc)); say('PC-016 section 0', JSON.stringify((pc.sections || [])[0] || null).slice(0, 700));
+  const b = tryGet('/books'); say('books', cruxShape_(b));
+  const list = Array.isArray(b) ? b : (b.books || b.items || b.data || []); say('books count', list.length); say('books sample', JSON.stringify(list.slice(0, 4)).slice(0, 1200));
+  const r = tryGet('/roles/PC-016'); say('role joining', JSON.stringify(r.joining || {}).slice(0, 900)); say('role docs', JSON.stringify(r.docs || {}).slice(0, 700));
+  return 'done';
+}
 /** Read-only, editor: titles of the documents a role signs at joining, its instruments and forms, and which HR instruments exist (I-HR-01 … I-HR-30). */
 function cruxProbeDocs() {
   assertOwner_();
