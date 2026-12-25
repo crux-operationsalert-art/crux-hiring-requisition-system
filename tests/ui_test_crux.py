@@ -6,6 +6,7 @@ SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp/ui_shots_crux'
 os.makedirs(SHOTS, exist_ok=True)
 errors, results = [], []
 def ok(name, cond, info=''): results.append(('PASS ' if cond else 'FAIL ') + name + ('' if cond or not info else '  → ' + str(info)[:400]))
+def text(page): return page.inner_text('#main')
 def idle(page):
     page.wait_for_timeout(300)
     page.wait_for_function("!document.querySelector('.boot') && !Array.from(document.querySelectorAll('button')).some(b => b.disabled && b.textContent === 'Please wait…')", timeout=30000)
@@ -43,6 +44,32 @@ with sync_playwright() as p:
     ac = page.inner_text('#crux-link'); page.locator('#crux-link').screenshot(path=f'{SHOTS}/c4_admin_card.png')
     ok('C6. Admin › CRUX Policy link shows which probation and notice terms new packs carry (read from HR-042 at the last test)',
        'Probation and notice in new packs – CRUX Policy HR-042 v1.0' in ac and 'Team leaders, managers and Branch Managers: probation 90 days; notice 15 days in probation, 90 days after' in ac, ac)
+    # the CRUX Policy library inside the HR tool (25-Dec)
+    open_as(page, 'hr', 'hiring'); page.get_by_text('Test Crux Hire').first.click(); idle(page)
+    page.wait_for_function("document.querySelector('#crux-role') && !/Loading the role/.test(document.querySelector('#crux-role').innerText)", timeout=20000); page.wait_for_timeout(300)
+    page.locator('#crux-role a', has_text='Attendance, Working Hours').click(); page.wait_for_function("document.querySelector('.modal.wide') && /Purpose/.test(document.querySelector('.modal.wide').innerText)", timeout=15000)
+    rd = page.inner_text('.modal.wide'); page.locator('.modal.wide').screenshot(path=f'{SHOTS}/c5_reader.png')
+    ok('C8. A document named on the role card opens in the reader: title, category and version, sections with paragraphs, the RACI table and lists',
+       'Attendance, Working Hours, Shifts, Leave & Holiday Policy' in rd and 'L1 – Policy' in rd and 'Version 1.0 – issued for adoption' in rd and 'Purpose' in rd and 'Maintain Daily Attendance' in rd and 'Monday to Saturday' in rd and 'Figure 1' in rd, rd[:900])
+    page.locator('.modal.wide button', has_text='Close').click(); idle(page)
+    page.locator('#crux-role a', has_text='Appointment Letter').click(); page.wait_for_timeout(400); lt = page.inner_text('.modal')
+    ok('C9. A letter explains itself: made by CRUX Policy for each joiner, signed online, which details the HR tool sends', 'signed online' in lt and 'HR-042' in lt, lt[:500])
+    page.locator('.modal button', has_text='Close').click(); idle(page)
+    open_as(page, 'hr', 'gov'); page.wait_for_timeout(800); lib = text(page); page.screenshot(path=f'{SHOTS}/c6_library.png', full_page=True)
+    ok('C10. HR setup opens on the CRUX Policy library: what replaced the HR tool\'s documents, open by number, joining set by role, and the books',
+       'Made by CRUX Policy now' in lib and 'Compensation Annexure' in lib and 'I-HR-02 Appointment Letter' in lib and 'Open a CRUX Policy document' in lib and 'Joining set by role' in lib and
+       'For clients (1)' in lib and 'Department books (1)' in lib and 'Role books (1)' in lib, lib[:1500])
+    page.locator('#main select').first.select_option('PC-016'); page.wait_for_timeout(1500); lib2 = text(page)
+    ok('C11. Choosing a role shows what a joiner in it reads, confirms and signs, with the charter and the books', 'Read and confirmed at joining (4)' in lib2 and 'Position charter PC-016' in lib2 and 'Letters signed online (3)' in lib2, lib2[:1500])
+    page.locator('#main input[placeholder^="e.g. HR-005"]').fill('hr-005'); page.locator('#main button', has_text='Open').first.click()
+    page.wait_for_function("document.querySelector('.modal.wide') && /Purpose/.test(document.querySelector('.modal.wide').innerText)", timeout=15000)
+    ok('C12. Any document opens by its number', 'Attendance, Working Hours' in page.inner_text('.modal.wide')); page.locator('.modal.wide button', has_text='Close').click(); idle(page)
+    with ctx.expect_page() as pop2:
+        page.locator('.crux-lib-item', has_text='Company Policies for Clients').locator('button', has_text='Open').click()
+    pg2 = pop2.value; pg2.wait_for_timeout(1200)
+    ok('C13. A book opens in a new tab on a fresh link', 'client' in pg2.url, pg2.url); pg2.close(); idle(page)
+    open_as(page, 'hr', 'docs'); dc = text(page)
+    ok('C14. The Document Centre points to the CRUX Policy library for the joining documents', 'now come from CRUX Policy' in dc and page.locator('a', has_text='Open the CRUX Policy library').count() == 1)
     ok('C7. No script errors in the browser', not errors, errors[:5])
     b.close()
 print('\n'.join(results)); print(f"\n{sum(r.startswith('PASS') for r in results)} passed, {sum(r.startswith('FAIL') for r in results)} failed")

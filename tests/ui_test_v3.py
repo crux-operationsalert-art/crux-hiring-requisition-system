@@ -7,7 +7,7 @@ DEMO = json.loads(urllib.request.urlopen(BASE + '/demo').read())
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp/ui_shots_v3'
 os.makedirs(SHOTS, exist_ok=True)
 errors, results = [], []
-def ok(name, cond): results.append(('PASS ' if cond else 'FAIL ') + name)
+def ok(name, cond, info=''): results.append(('PASS ' if cond else 'FAIL ') + name + ('' if cond or not info else '  → ' + str(info)[:400]))
 def idle(page):
     page.wait_for_timeout(300)
     page.wait_for_function("!document.querySelector('.boot') && !Array.from(document.querySelectorAll('button')).some(b => b.disabled && b.textContent === 'Please wait…')", timeout=30000)
@@ -64,8 +64,30 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Send the CRUX Policy pack instead').click(); page.wait_for_timeout(400)
     page.locator('.modal').last.locator('textarea, input').first.fill('Kit had the old notice period'); page.locator('.modal').last.locator('button', has_text='OK').click(); idle(page); page.wait_for_timeout(800)
     ok('U6c. With a reason, the hire moves to CRUX Policy: the trail now shows the CRUX Policy steps', page.locator('.jr-step', has_text='Role from CRUX Policy').count() == 1 and page.locator('.jr-step', has_text='Kit e-mailed (HR tool)').count() == 0)
+    # one window for what is pending (25-Dec): Done / Not required, only the detail Done needs, completion last
+    open_as(page, 'hr', 'hiring'); lk = page.locator('.who', has_text='Test Branch Manager').locator('a', has_text='pending on the checklist')
+    ok('UP1. The Hiring list says how much is pending on each hire\'s checklist, counted the same way everywhere ("N pending · x of y done")', lk.count() == 1 and ' of ' in lk.inner_text() and 'done' in lk.inner_text(), lk.inner_text() if lk.count() else '')
+    lk.click(); idle(page); page.wait_for_timeout(400); m = page.locator('.modal'); dlg = m.inner_text(); page.screenshot(path=f'{SHOTS}/05_pending_window.png')
+    ok('UP2. It opens straight into one window: each open item with Done / Not required, the letter items say they tick themselves from the CRUX Policy pack, HR verification last with Done only',
+       'What is pending – Test Branch Manager' in dlg and 'Offer acceptance' in dlg and 'ticks itself when the CRUX Policy joining pack is e-mailed' in dlg and 'Done needs: HRMS employee ID / reference *' in dlg and
+       m.locator('.pend-row', has_text='HR verification').locator('button', has_text='Not required').count() == 0, dlg[:1200])
+    row = lambda name: m.locator('.pend-row', has_text=name).first
+    row('Offer acceptance').locator('button', has_text='Not required').click(); row('Offer acceptance').locator('input').fill('MD-directed – no offer')
+    row('Appointment letter issued').locator('button', has_text='Done').click(); row('Appointment letter issued').locator('input').fill('Paper letter issued')
+    m.locator('button', has_text='Save').click(); idle(page); page.wait_for_timeout(400); dlg2 = page.inner_text('.modal')
+    ok('UP3. Saving keeps the window open with only what is left, counted again', 'Offer acceptance' not in dlg2 and 'Appointment letter issued' not in dlg2 and '3 of 8 done' in dlg2 and '1 marked not required' in dlg2, dlg2[:600])
+    m.locator('a', has_text='Mark every item without a * as Done').click()
+    row('Employee onboarded in HRMS').locator('button', has_text='Done').click(); row('HR verification').locator('button', has_text='Done').click()
+    m.locator('button', has_text='Save').click(); page.wait_for_timeout(1200); toast1 = page.inner_text('#toast-root') if page.locator('#toast-root').count() else ''
+    ok('UP4. Done without the detail it needs is stopped with a plain message (nothing saved)', 'fill in: HRMS employee ID' in toast1 and page.locator('.modal').count() == 1, toast1)
+    row('Employee onboarded in HRMS').locator('input').fill('EMP-2201'); m.locator('button', has_text='Save').click(); idle(page); page.wait_for_timeout(800)
+    t = text(page); page.screenshot(path=f'{SHOTS}/05b_after_complete.png')
+    ok('UP5. With the employee ID the window closes, onboarding is complete and the Hiring list moves the hire to Done', page.locator('.modal').count() == 0 and
+       page.locator('.who', has_text='Test Branch Manager').locator('a', has_text='pending on the checklist').count() == 0 and 'Checklist complete' in page.locator('.who', has_text='Test Branch Manager').inner_text())
+    page.locator('.who', has_text='Test Branch Manager').locator('a', has_text='Test Branch Manager').click(); idle(page); page.wait_for_timeout(500)
+    ok('UP6. Its hire page no longer chases the joining pack (onboarding completed without it)', 'Nothing waiting on this hire right now' in text(page) or 'Every step is done' in text(page), page.inner_text('.jr-next'))
     open_as(page, 'hr', 'gov'); t = text(page); tabs = [x.inner_text().strip() for x in page.locator('#main .tabs a').all()]
-    ok('U7. HR setup: salary, statutory rules, MD-directed hire, letter templates – no charter library, role design or policy library (they come from CRUX Policy)', 'Statutory rules' in tabs and 'Letter templates' in tabs and not any(x for x in tabs if 'harter' in x or 'olic' in x or 'esign' in x) and 'come from CRUX Policy' in t)
+    ok('U7. HR setup opens on the CRUX Policy library; salary, statutory rules, MD-directed hire and letter templates stay – no charter library, role design or policy library tabs', tabs[0] == 'CRUX Policy library' and 'Statutory rules' in tabs and 'Letter templates' in tabs and not any(x for x in tabs if x in ('Charters', 'Policies', 'Role design', 'Policy library')) and 'come from CRUX Policy' in t and 'link is not set up yet' in t, tabs)
     open_as(page, 'hr', 'gov', {'tab': 'salary'})
     page.locator('#main input[type=number]').first.fill('612000'); page.get_by_role('button', name='Calculate').click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/06_salary.png', full_page=True)
     ok('U8. Salary calculator: ₹6,12,000 CTC (KA) reconciles with all checks ticked and shows sources', '6,12,000' in t and '✓ CTC = gross + employer' in t and 'Rules applied' in t)

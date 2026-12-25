@@ -118,7 +118,7 @@ function govEmployee_(ctx, onbId) {
     approvals: req ? readAll_('Approvals').filter(x => x.req_id === req.req_id).map(x => ({ stage: x.stage, decision: x.decision, by: x.approver_name, comments: x.comments, at: x.at })) : [],
     salary: sal ? salView_(sal) : null, salary_versions: readAll_('Salary_Structures').filter(s => s.onb_id === onbId).map(salView_),
     documents: docs, packages: pkgs, stages: govStages_(o, pk), audit: audit, readiness: govReadiness_(o),
-    crux: cruxMode_(o) ? { pack: cruxPackView_(o), role: cruxRoleFor_(o) } : null, legacy: govLegacy_(o) };
+    crux: cruxMode_(o) ? { pack: cruxPackView_(o), role: cruxRoleFor_(o), skipped: !cruxPack_(o).sent_at && onbPackSkipped_(o) } : null, legacy: govLegacy_(o) };
 }
 
 /** Resolve or update a discrepancy/field with evidence (audited). key: JOINING_DATE | COMP_BASIS | PERSONAL_EMAIL | REPORTING_TO | GENDER | PF_PRIOR | <any discrepancy key> */
@@ -337,9 +337,10 @@ function journeyGet_(ctx, a) {
   const approved = md || RECRUITMENT_STATUSES.indexOf(st) >= 0, recruited = md || ['OFFER_RELEASED', 'FILLED'].indexOf(st) >= 0 || !!onb;
   const ba = !!onb && onb.payroll === 'BA', cm = !!onb && !ba && cruxMode_(onb), cp = cm ? cruxPack_(onb) : {}, lg = onb && !ba && !cm ? govLegacy_(onb) : null;
   const audit = cm ? cruxChecks_(onb) : null, ok = k => audit && audit.checks.some(c => c.key === k && c.ok), note = ks => { if (!audit) return ''; const n = audit.checks.filter(c => ks.indexOf(c.key) >= 0 && !c.ok).map(c => c.note || c.label).join('; ').split(/;\s*|,\s*/).filter(x => x && !/^[A-Z_]{4,}$/.test(x.trim())); return n.length ? n.length + ' to fill in – click here' : ''; };
-  const sent = cm ? !!cp.sent_at : !!lg, onbDone = onb && /^COMPLETED/.test(onb.status), DK = ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'SIGNATORY', 'OPEN'];
+  const t = onb ? onbTally_(onb) : null, sent = cm ? !!cp.sent_at : !!lg, onbDone = !!t && /^COMPLETED/.test(t.status), DK = ['PARTICULARS', 'POSITION', 'COMP', 'PFTDS', 'SIGNATORY', 'OPEN'];   // counted fresh from the checklist
   const S = (key, label, done, cur, nt, where) => ({ key: key, label: label, status: done ? 'DONE' : cur ? 'CURRENT' : 'PENDING', note: done ? '' : nt || '', where: where });
-  const detailsOk = !!lg || (audit && DK.every(ok)), roleOk = !!lg || (audit && ok('ROLE')), quiet = cm && onbDone && !sent;   // onboarding completed without a pack: nothing to chase
+  const detailsOk = !!lg || (audit && DK.every(ok)), roleOk = !!lg || (audit && ok('ROLE'));
+  const skip = cm && !sent && !onbDone && onbPackSkipped_(onb), quiet = cm && !sent && (onbDone || skip);   // completed, or the letter settled on the checklist without a pack: nothing to chase
   const steps = [
     S('REQUEST', 'Request', md || (req && st !== 'DRAFT'), !req && !md, md ? 'MD-directed direct requirement' : '', 'jr-req'),
     S('APPROVALS', md ? 'Approvals (MD-directed)' : 'Approvals', approved, req && !approved, req && !approved ? 'With ' + (pendingNice_(req.pending_with) || 'the approver') : '', 'jr-req'),
@@ -351,13 +352,14 @@ function journeyGet_(ctx, a) {
   ] : [   // CRUX Policy makes the pack: role from CRUX Policy, the link e-mailed, signed online
     S('DETAILS', 'Joining details', detailsOk, onb && !detailsOk && !quiet, quiet ? '' : note(DK), 'gov-sec-docs'),
     S('ROLE', 'Role from CRUX Policy', roleOk, onb && !roleOk && !quiet, quiet || roleOk || !audit ? '' : (audit.checks.find(c => c.key === 'ROLE') || {}).note || '', 'crux-role'),
-    S('SENT', 'Pack e-mailed', sent, onb && !sent && detailsOk && roleOk && !quiet, quiet ? 'not sent – onboarding was completed without it' : '', 'gov-sec-docs'),
+    S('SENT', 'Pack e-mailed', sent, onb && !sent && detailsOk && roleOk && !quiet, quiet ? (onbDone ? 'not sent – onboarding was completed without it' : 'not needed – settled on the checklist') : '', 'gov-sec-docs'),
     S('SIGNED', 'Signed in CRUX Policy', cp.status === 'signed', sent && cp.status !== 'signed', sent && cp.status !== 'signed' ? CRUX_ST_LABEL_[cp.status] || '' : '', 'gov-sec-docs')
   ]).concat([
-    S('ONBOARDING', 'Checklist', onbDone, sent && !onbDone, onb ? (onb.percent || 0) + '% done' : '', 'jr-onb')
+    S('ONBOARDING', 'Checklist', onbDone, onb && !onbDone && (ba || sent || skip), t ? t.done + ' of ' + t.total + ' done' : '', 'jr-onb')
   ]);
   return { req: req ? { req_id: req.req_id, status: st, designation: req.designation, location: req.location, track: req.track, candidate: req.candidate_name || '', employment_type: req.employment_type, positions: num_(req.positions), left: Math.max(0, num_(req.positions) - onbs.length) } : null,
-    onb: onb ? { onb_id: onb.onb_id, subject_name: onb.subject_name, designation: onb.designation, location: onb.location, kind: onb.kind, payroll: onb.payroll, status: onb.status, percent: num_(onb.percent), md: md } : null,
+    onb: onb ? { onb_id: onb.onb_id, subject_name: onb.subject_name, designation: onb.designation, location: onb.location, kind: onb.kind, payroll: onb.payroll, status: t.status, percent: t.percent, md: md,
+      todo: t.todo, done: t.done, total: t.total } : null,
     others: onbs.filter(o => !onb || o.onb_id !== onb.onb_id).map(o => ({ onb_id: o.onb_id, subject_name: o.subject_name })), steps: steps, current: (steps.find(x => x.status === 'CURRENT') || {}).key || '',
     // everything the page shows, in this one call (the browser no longer makes 4-5 calls one after another)
     data: a.with_data ? { req: req ? fullView_(ctx, getReq_(ctx, req.req_id)) : null, gov: onb && onb.payroll !== 'BA' ? govEmployee_(ctx, onb.onb_id) : null, onb: onb ? onbGet_(ctx, onb.onb_id) : null,
@@ -376,11 +378,12 @@ function hiringList_(ctx) {
   const candSum = {}; uniq_(readAll_('Candidates').map(c => c.req_id)).forEach(id => candSum[id] = candSummary_(id));
   const person = o => {
     const blocking = cruxDisc_(o).filter(d => !d.resolved && d.blocking).length, ba = o.payroll === 'BA', cm = !ba && cruxMode_(o);
-    const sent = cm ? !!cruxPack_(o).sent_at : !ba, done = /^COMPLETED/.test(o.status), cr = cm && !done && !sent ? cruxChecks_(o) : null, crOk = cr && cr.score === cr.max;   // not on CRUX Policy = HR-tool kit already e-mailed
-    const b = done ? 'DONE' : ba || sent ? 'CHECKLIST' : crOk ? 'SEND' : 'DETAILS';
-    const next = done ? 'Onboarding complete' : ba || sent ? 'Tick off the onboarding checklist (' + num_(o.percent) + '%)' :
+    const t = onbTally_(o), done = /^COMPLETED/.test(t.status);   // counted fresh from the checklist
+    const sent = cm ? !!cruxPack_(o).sent_at : !ba, skip = cm && !sent && onbPackSkipped_(o), cr = cm && !done && !sent && !skip ? cruxChecks_(o) : null, crOk = cr && cr.score === cr.max;   // not on CRUX Policy = HR-tool kit already e-mailed
+    const b = done ? 'DONE' : ba || sent || skip ? 'CHECKLIST' : crOk ? 'SEND' : 'DETAILS';
+    const next = done ? 'Onboarding complete' : ba || sent || skip ? 'Checklist: ' + t.todo + ' to do (' + t.done + ' of ' + t.total + ' done)' :
       crOk ? 'E-mail the joining pack link (CRUX Policy)' : (blocking ? blocking + ' item(s) to decide, then ' : 'Complete the joining details and role, then ') + 'e-mail the CRUX Policy pack';
-    return { onb_id: o.onb_id, name: o.subject_name, bucket: b, next: next, blocking: blocking, percent: num_(o.percent), joining: o.joining_date || '', md: o.hiring_source === 'MD_DIRECT' };
+    return { onb_id: o.onb_id, name: o.subject_name, bucket: b, next: next, blocking: blocking, percent: t.percent, todo: t.todo, done: t.done, total: t.total, joining: o.joining_date || '', md: o.hiring_source === 'MD_DIRECT' };
   };
   const out = reqs.map(r => {
     const ps = onbs.filter(o => o.req_id === r.req_id).map(person), closed = ['CANCELLED', 'REJECTED', 'CLOSED_UNFILLED'].indexOf(r.status) >= 0;

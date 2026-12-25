@@ -232,13 +232,74 @@ function cruxRoleSet_(ctx, a) {
 /** A fresh link to a CRUX Policy book (PDF): the role book (role_id) or the department book (dept_id). CRUX Policy's links last ten minutes. */
 function cruxBook_(ctx, a) {
   govReq_(ctx); a = a || {};
-  let key = '', what = a.role_id ? 'role' : 'department';
-  if (a.role_id) key = str_(cruxRoleDetail_(str_(a.role_id, 40)).book, 80);
+  let key = '', what = a.key ? 'book' : a.role_id ? 'role' : 'department';
+  if (a.key) { key = str_(a.key, 80); if (!/^[A-Za-z0-9_.-]+$/.test(key)) throw new Error('Not a CRUX Policy book.'); }
+  else if (a.role_id) key = str_(cruxRoleDetail_(str_(a.role_id, 40)).book, 80);
   else if (a.dept_id) key = str_((cruxCall_('get', '/departments/' + encodeURIComponent(str_(a.dept_id, 40))) || {}).book, 80);
   if (!key) throw new Error('CRUX Policy has no book for this ' + what + '.');
   const b = cruxCall_('get', '/books/' + encodeURIComponent(key));
   if (!/^https:\/\//i.test(String(b.url || ''))) throw new Error('CRUX Policy did not return a link to the book.');
   return { url: String(b.url), file: str_(b.file, 200), pages: num_(b.pages), mb: Math.round(num_(b.bytes) / 104857.6) / 10, minutes: Math.round((num_(b.expires_in) || 600) / 60) };
+}
+
+/* ---------------- The CRUX Policy library inside the HR tool (read-only): any document by its number, the books, a role's joining set ---------------- */
+var CRUX_DOC_ID_RE_ = /^[A-Z]{1,6}-[0-9]{1,4}[A-Z]?$/;
+/** Plain blocks for the in-app reader, whatever block types CRUX Policy uses: p (paragraph), t (table), fig (figure caption), lists. */
+function cruxBlocks_(blocks) {
+  const out = [];
+  (Array.isArray(blocks) ? blocks : blocks ? [blocks] : []).slice(0, 400).forEach(b => {
+    if (b === null || b === undefined || b === '') return;
+    if (typeof b !== 'object') return out.push({ p: String(b).slice(0, 6000) });
+    if (typeof b.p === 'string') return out.push({ p: b.p.slice(0, 6000) });
+    if (b.t && typeof b.t === 'object') return out.push({ t: { cols: (Array.isArray(b.t.cols) ? b.t.cols : []).slice(0, 12).map(x => cruxText_(x).slice(0, 300)),
+      rows: (Array.isArray(b.t.rows) ? b.t.rows : []).slice(0, 300).map(r => (Array.isArray(r) ? r : [r]).slice(0, 12).map(x => cruxText_(x).slice(0, 2000))) } });
+    if (b.fig !== undefined) return out.push({ fig: 'Figure ' + cruxText_(b.fig).slice(0, 10) + (b.caption ? ' – ' + cruxText_(b.caption).slice(0, 300) : '') + ' (in the PDF book)' });
+    const list = ['ol', 'ul', 'b', 'list', 'items', 'bullets'].map(k => b[k]).find(v => Array.isArray(v));
+    if (list) return out.push({ ul: list.slice(0, 300).map(x => cruxText_(x).slice(0, 3000)).filter(Boolean), ol: Array.isArray(b.ol) });
+    const txt = typeof b.text === 'string' ? b.text : typeof b.note === 'string' ? b.note : cruxText_(b);
+    if (txt) out.push({ p: String(txt).slice(0, 6000) });
+  });
+  return out;
+}
+/** One CRUX Policy document for the in-app reader – always the version CRUX Policy has now (kept six hours). */
+function cruxDocRead_(ctx, a) {
+  govReq_(ctx);
+  const id = String((a || {}).id || '').trim().toUpperCase();
+  if (/^I-/.test(id)) throw new Error(id + ' is a letter: CRUX Policy fills it in for each employee, who signs it online – it has no reading copy. Its fields are in the joining-details form.');
+  if (!CRUX_DOC_ID_RE_.test(id)) throw new Error('Enter a document number such as HR-005 or GOV-006.');
+  const c = CacheService.getScriptCache(), key = 'CRUXDOCV:' + id, hit = J_(c.get(key) || '', null);
+  if (hit && hit.id) return hit;
+  let d;
+  try { d = cruxCall_('get', '/documents/' + encodeURIComponent(id)); } catch (e) { if (e.code === 404) throw new Error('CRUX Policy has no document ' + id + '.'); throw e; }
+  const m = d.meta && typeof d.meta === 'object' ? d.meta : {};
+  const out = { id: str_(d.id || id, 40), title: str_(d.title, 300), version: str_(d.version, 20), owner: str_(d.owner || m.owner, 120), updated_at: str_(d.updated_at, 40),
+    meta: { category: str_(m.category, 120), status: str_(m.status, 160), effective: str_(m.effective, 160), department: str_(m.department, 120), classification: str_(m.classification, 120), approver: str_(m.approver, 200), review: str_(m.review, 200) },
+    sections: (Array.isArray(d.sections) ? d.sections : []).slice(0, 80).map(x => ({ h: cruxText_(x && (x.h !== undefined ? x.h : x.title)).slice(0, 300), blocks: cruxBlocks_(x && (x.blocks || x.content || x.text)) })) };
+  try { const txt = JSON.stringify(out); if (txt.length < 95000) c.put(key, txt, 21600); } catch (e) { /* too large to keep – read again next time */ }
+  return out;
+}
+/** The books CRUX Policy builds (PDF): for clients, per department and per role. Kept one hour; each opens through a link valid for ten minutes. */
+function cruxBooks_(ctx) {
+  govReq_(ctx);
+  const c = CacheService.getScriptCache(), hit = J_(c.get('CRUXBOOKS') || '', null); if (hit && hit.books) return hit;
+  const b = cruxCall_('get', '/books'), list = Array.isArray(b) ? b : Array.isArray(b.books) ? b.books : [], order = ['client', 'department', 'role'];
+  const out = { at: now_(), books: list.slice(0, 400).map(x => ({ key: str_(x && x.key, 80), title: str_(x && x.title, 200), kind: str_(x && x.kind, 30), ref: str_(x && x.ref, 40),
+    pages: num_(x && x.pages), mb: Math.round(num_(x && x.bytes) / 104857.6) / 10, built: str_(x && x.built, 40) })).filter(x => x.key)
+    .sort((p, q) => (order.indexOf(p.kind) + 9) % 9 - (order.indexOf(q.kind) + 9) % 9 || p.title.localeCompare(q.title)) };
+  try { c.put('CRUXBOOKS', JSON.stringify(out), 3600); } catch (e) { /* read again next time */ }
+  return out;
+}
+/** Every CRUX Policy role (from the roles list the link keeps in the sheet), for the library's role picker. */
+function cruxRoleList_(ctx) {
+  govReq_(ctx);
+  return cruxRoles_().filter(r => r.role_id).map(r => ({ role_id: r.role_id, title: r.title, department: r.department_name || r.department })).sort((x, y) => String(x.title).localeCompare(String(y.title)));
+}
+/** One role as the library shows it: KRAs and KPIs, what is read and signed at joining, the training and the books. */
+function cruxRoleInfo_(ctx, a) {
+  govReq_(ctx);
+  const id = str_((a || {}).role_id, 40);
+  if (!cruxRoles_().some(r => r.role_id === id)) throw new Error('No such role in CRUX Policy – Admin › Settings › CRUX Policy link › Test the link refreshes the roles list.');
+  return cruxRoleView_(cruxRoleDetail_(id));
 }
 
 /** Open issues on the record that still matter. Questions that belonged to the HR tool's own joining kit (retired 25-Dec-2026) no longer count:

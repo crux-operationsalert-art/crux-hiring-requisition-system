@@ -272,6 +272,28 @@ onb = call(hr, 'onb.untick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', reason: 'C
 ok('O18. Re-opening an item automatically resets the final verification and the parent status', onb.status === 'IN_PROGRESS' && onb.items.find(i => i.key === 'HR_VERIFICATION').status === 'PENDING');
 ok('O19. Branch user sees the updated status and pending owner', call(bm, 'onb.get', { id: onb.onb_id }).pending.some(p => p.label === 'Offer acceptance' && p.owner === 'HR'));
 
+// 25-Dec: one window for what is pending – Done / Not required, only the detail Done needs; checked before anything is written; completion last
+const pf0 = call(hr, 'onb.pending', { id: onb.onb_id }), itemsBefore = rows('Onboarding').find(o => o.onb_id === onb.onb_id).items;
+ok('W1. The pending window lists only what is open (here: offer acceptance, then HR verification last) with Done / Not required, and counts fresh',
+  pf0.items.map(i => i.key).join() === 'OFFER_ACCEPTED,HR_VERIFICATION' && pf0.items[0].can_done && pf0.items[0].can_nr && !pf0.items[1].can_nr && pf0.items[1].final && pf0.done === pf0.total - 2 && pf0.total >= 8, JSON.stringify(pf0.items));
+ok('W2. The completion item comes last: saved alone it is refused with what is left, and nothing is written', /comes last – first settle: Offer acceptance/.test(err(hr, 'onb.pendingSave', { id: onb.onb_id, items: [{ key: 'HR_VERIFICATION', action: 'DONE' }] })) &&
+  rows('Onboarding').find(o => o.onb_id === onb.onb_id).items === itemsBefore && /cannot be marked not required/.test(err(hr, 'onb.pendingSave', { id: onb.onb_id, items: [{ key: 'HR_VERIFICATION', action: 'NR' }] })) &&
+  /at least one/.test(err(hr, 'onb.pendingSave', { id: onb.onb_id, items: [] })) && /Only HR/.test(err(bm, 'onb.pending', { id: onb.onb_id })) && /permission|HR/.test(err(bm, 'onb.pendingSave', { id: onb.onb_id, items: [{ key: 'OFFER_ACCEPTED', action: 'NR' }] })));
+const pf1 = call(hr, 'onb.pendingSave', { id: onb.onb_id, items: [{ key: 'HR_VERIFICATION', action: 'DONE', note: 'Checked' }, { key: 'OFFER_ACCEPTED', action: 'NR', note: 'MD-directed – no offer was made' }] });
+onb = call(hr, 'onb.get', { id: onb.onb_id });
+const offIt = onb.items.find(i => i.key === 'OFFER_ACCEPTED');
+ok('W3. Not required + completion in one save: the item is settled with who/why, it leaves the count, the onboarding completes; both audited',
+  !pf1.items.length && pf1.not_required === 1 && /^COMPLETED/.test(onb.status) && onb.percent === 100 && offIt.status === 'NA' && offIt.nr && /Not required – MD-directed – no offer was made \(hr/.test(offIt.detail) &&
+  rows('Activity_Log').some(l => l.action === 'ONB_ITEM_NOT_REQUIRED' && l.field === 'OFFER_ACCEPTED' && /no offer/.test(l.details)) && rows('Activity_Log').some(l => l.action === 'ONB_ITEM_DONE' && l.field === 'HR_VERIFICATION'), JSON.stringify(offIt));
+onb = call(hr, 'onb.untick', { id: onb.onb_id, key: 'OFFER_ACCEPTED', reason: 'Offer letter found after all' });
+ok('W4. A "not required" item can be re-opened (with a reason): it counts again and the completion resets', onb.status === 'IN_PROGRESS' && onb.items.find(i => i.key === 'OFFER_ACCEPTED').status === 'PENDING' &&
+  onb.items.find(i => i.key === 'HR_VERIFICATION').status === 'PENDING' && call(hr, 'onb.pending', { id: onb.onb_id }).items.length === 2);
+call(hr, 'onb.untick', { id: onb.onb_id, key: 'HRMS_INFO', reason: 'Wrong ID' });
+const w5a = err(hr, 'onb.pendingSave', { id: onb.onb_id, items: [{ key: 'HRMS_INFO', action: 'DONE' }] }), w5b = call(hr, 'onb.pending', { id: onb.onb_id }).items.find(i => i.key === 'HRMS_INFO') || {};
+const w5c = call(hr, 'onb.pendingSave', { id: onb.onb_id, items: [{ key: 'HRMS_INFO', action: 'DONE', note: 'EMP-1042' }, { key: 'OFFER_ACCEPTED', action: 'DONE' }, { key: 'HR_VERIFICATION', action: 'DONE' }] });
+ok('W5. Done needs only the detail the record needs: the HRMS item asks for the employee ID; with it the onboarding completes again', /HRMS employee ID/.test(w5a) && w5b.ask === 'HRMS employee ID / reference' &&
+  w5c.items.length === 0 && call(hr, 'onb.get', { id: onb.onb_id }).items.find(i => i.key === 'HRMS_INFO').note === 'EMP-1042', w5a + ' | ' + JSON.stringify(w5b) + ' | ' + JSON.stringify(w5c.items));
+
 /* ---------- BA onboarding & BA charges ---------- */
 const assistDraft = Object.assign({}, draft, { track: 'BA_ASSIST', department: 'Business Associates', sal_min: '', sal_max: '', justification: 'Need recruiters support for field staff',
   ba_details: { ba_firm: 'Sai Associates', ba_code: 'BA-SAI', ba_contact_name: 'BA Partner', ba_signatory_email: 'ba.partner@gmail.com', ba_location: 'Nagpur Unit 2', employer: 'Sai Associates',
@@ -536,7 +558,7 @@ const shWasPending = shReq.status === 'PENDING_DEPT_HEAD';
 delete S.props.DATA_FIXES_DONE; call(hr, 'me.get'); call(hr, 'me.get');
 ok('M8. Data correction applied once on the first request after deployment (the 18-Dec fix makes HR – Shantanu Suravase – the authorised signatory)', X.settings_().DOC_SIGNATORY_NAME === 'Shantanu Suravase' && X.settings_().DOC_SIGNATORY_DESIGNATION === 'AVP Human Resources and Business Intelligence' &&
   !/ADMIN/.test(rows('Users').find(u => u.email === 'manish.s@cruxindia.co.in').roles) && !rows('Users').some(u => u.email === 'shantanu.suravase@yahoo.com') &&
-  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 20 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
+  new Set(rows('Activity_Log').filter(l => l.action === 'DATA_FIX').map(l => (l.entity_id || l.record_id || l.new_value))).size === 21 && rows('Activity_Log').some(l => l.action === 'REMIND_ALL'));
 const headOf = d => (rows('Lookup_Master').find(x => x.category === 'ROUTING' && x.value === d && (!x.parent || x.parent === '*') && String(x.active).toUpperCase() === 'TRUE') || {}).label;
 ok('H1. Data correction: PMO and Business Intelligence departments added; Manish heads Operations, Administration, PMO; Shantanu heads HR and BI',
   ['PMO', 'Business Intelligence'].every(d => rows('Lookup_Master').some(x => x.category === 'DEPARTMENT' && x.value === d)) &&

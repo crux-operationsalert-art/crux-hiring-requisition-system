@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_ };';
+  '\nglobalThis.__x = { cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_, onbTally_, onbRecalc_, DATA_FIXES_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -334,7 +334,7 @@ ok('Y1. A hire whose HR-tool kit was already e-mailed keeps it on record: what w
   lgJ.steps.some(x => /Kit e-mailed \(HR tool\)/.test(x.label) && x.status === 'DONE') && !lgJ.steps.some(x => x.key === 'ROLE'), JSON.stringify(lgJ.steps.map(x => x.key + ':' + x.label + ':' + x.status)));
 X.append_('Doc_Packages', { pkg_id: 'PKG-LEGACY2', onb_id: LG, audience: 'EMPLOYEE', version: 3, doc_ids: '[]', status: 'FINAL', readiness: '{}', email_status: 'NOT_SENT', created_at: '2026-12-03T09:00:00.000Z' }); X.finish_();
 const hlLG = call(hr, 'hiring.list').rows.find(r => r.people.some(p => p.onb_id === LG)).people.find(p => p.onb_id === LG);
-ok('Y1c. A later kit version that was never e-mailed does not change that: the Hiring list still says the kit went and the checklist is next', hlLG.bucket === 'CHECKLIST' && /Tick off the onboarding checklist/.test(hlLG.next) &&
+ok('Y1c. A later kit version that was never e-mailed does not change that: the Hiring list still says the kit went and the checklist is next', hlLG.bucket === 'CHECKLIST' && /^Checklist: \d+ to do \(\d+ of \d+ done\)$/.test(hlLG.next) &&
   call(hr, 'gov.employee', { id: LG }).legacy.version === 2, JSON.stringify(hlLG));
 const dnE = call(hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Joined and onboarded outside the app', employee: { name: 'Test Done Early', designation: 'Branch Manager', department: 'Operations',
   location: 'Pune, Maharashtra', personal_email: 'done.early@example.com', joining_date: '2026-11-02', comp_basis: 'CTC', comp_amount: 380000, state: 'MH', gender: 'M' } });
@@ -458,6 +458,37 @@ ok('Y23. Older records with the HR-tool kit\'s questions (Position Charter, term
   !call(hr, 'gov.employee', { id: CF }).record.discrepancies.some(d => /CHARTER|TERMS/.test(d.key)) && hlC.blocking === 0 &&
   call(hr, 'gov.employees').find(e => e.onb_id === CF).blocking === 0, JSON.stringify(pfC.audit.checks.filter(c => !c.ok)) + ' ' + hlC.blocking);
 ok('Y22. Titles and terms are cached: opening the role and the form again does not read CRUX Policy documents again', (S.cruxDocReads || 0) === reads0, String((S.cruxDocReads || 0) - reads0));
+// 25-Dec: an employee who joined before the pack – HR settles the appointment letter on the checklist (done outside the app); the pack is not chased
+const jF0 = call(hr, 'journey.get', { onb: CF }), pwF = call(hr, 'onb.pending', { id: CF }), apF = pwF.items.find(i => i.key === 'APPT_ISSUED') || {};
+ok('Y24. For a CRUX Policy hire without the pack, the pending window says the letter items tick themselves when the pack is e-mailed – or can be settled here',
+  jF0.current !== 'ONBOARDING' && pwF.pack && pwF.pack.sent === false && /ticks itself when the CRUX Policy joining pack is e-mailed – or mark it here/.test(apF.hint) && apF.can_done && apF.can_nr, JSON.stringify(apF));
+call(hr, 'onb.pendingSave', { id: CF, items: [{ key: 'APPT_ISSUED', action: 'DONE', note: 'Paper letter issued on 05-Dec' }, { key: 'SIGNED_ACCEPTANCE', action: 'DONE', note: 'Signed copy with HR' }] });
+const jF1 = call(hr, 'journey.get', { onb: CF }), stF = k => jF1.steps.find(x => x.key === k) || {}, hlF = call(hr, 'hiring.list').rows.find(r => r.people.some(p => p.onb_id === CF)).people.find(p => p.onb_id === CF);
+ok('Y25. Once the letter is settled on the checklist the hire page stops chasing the pack: the checklist is the next step, the pack step says why, the Hiring list agrees',
+  jF1.current === 'ONBOARDING' && stF('SENT').status === 'PENDING' && /not needed – settled on the checklist/.test(stF('SENT').note) && stF('DETAILS').status !== 'CURRENT' &&
+  hlF.bucket === 'CHECKLIST' && /^Checklist: \d+ to do/.test(hlF.next) && call(hr, 'gov.employee', { id: CF }).crux.skipped === true && jF1.onb.todo === hlF.todo, JSON.stringify(jF1.steps.map(x => x.key + ':' + x.status + ':' + x.note)));
+// the CRUX Policy library inside the HR tool
+const dRead0 = S.cruxDocReads || 0, dv = call(hr, 'crux.doc', { id: 'hr-005' }), dv2 = call(hr, 'crux.doc', { id: 'HR-005' });
+const blocks = dv.sections.reduce((a, x) => a.concat(x.blocks), []);
+ok('L1. Any CRUX Policy document opens in the HR tool: title, category and version, each section with its paragraphs, tables, figures (as captions) and lists; read once, then kept',
+  dv.title === 'Attendance, Working Hours, Shifts, Leave & Holiday Policy' && dv.meta.category === 'L1 – Policy' && dv.version === '1.0' && dv.sections.length === 3 &&
+  blocks.some(b => b.p) && blocks.some(b => b.t && b.t.cols.length === 3 && b.t.rows[0][1] === 'A') && blocks.some(b => /^Figure 1 – Attendance/.test(b.fig || '')) && blocks.some(b => b.ul && b.ul.length === 3) &&
+  blocks.every(b => b.p || b.t || b.fig || b.ul) && dv2.title === dv.title && (S.cruxDocReads || 0) - dRead0 === 1, JSON.stringify(blocks));
+ok('L2. Letters, wrong numbers and unknown documents get a plain answer; people outside HR cannot read through the HR tool',
+  /is a letter: CRUX Policy fills it in/.test(err(hr, 'crux.doc', { id: 'I-HR-02' })) && /document number such as HR-005/.test(err(hr, 'crux.doc', { id: 'drop table' })) &&
+  /has no document XX-999/.test(err(hr, 'crux.doc', { id: 'XX-999' })) && /restricted|permission/.test(err(bm, 'crux.doc', { id: 'HR-005' })) && /restricted|permission/.test(err(bm, 'crux.books', {})));
+const bl0 = S.cruxBookLists || 0, bk = call(hr, 'crux.books', {}), bk2 = call(hr, 'crux.books', {}), opened = call(hr, 'crux.book', { key: 'client' });
+ok('L3. The books list (for clients, departments, roles) is read once and kept; each book opens through a fresh link',
+  bk.books.map(b => b.kind).join() === 'client,department,role' && bk.books[1].pages === 507 && bk.books[2].mb === 3.5 && bk2.books.length === 3 && (S.cruxBookLists || 0) - bl0 === 1 &&
+  /^https:\/\/storage\.test\/books\/client\.pdf/.test(opened.url) && /Not a CRUX Policy book/.test(err(hr, 'crux.book', { key: '../x' })), JSON.stringify(bk.books));
+const rlL = call(hr, 'crux.roles', {}), rv = call(hr, 'crux.roleView', { role_id: 'PC-016' });
+ok('L4. Every CRUX Policy role can be looked at: KRAs and KPIs, the documents read and signed at joining (named), the letters and the training',
+  rlL.length === 4 && rlL.some(r => r.role_id === 'PC-016') && rv.kras.length === 2 && rv.joining.sign_docs.length === 4 && rv.joining.sign_docs.some(d => d.id === 'HR-005' && /Attendance/.test(d.title)) &&
+  rv.joining.instruments.map(d => d.id).join() === 'I-HR-02,I-HR-03,I-HR-05' && rv.joining.training[0] === 'One Crux – the induction' && /No such role/.test(err(hr, 'crux.roleView', { role_id: 'PC-999' })), JSON.stringify(rv.joining));
+// lists counted fresh; the stored figure is corrected once; a completed onboarding stays completed
+{ const o = X.onbRow_(CF), t = X.onbTally_(o); X.writeRow_('Onboarding', o, { percent: 3 }); X.finish_();
+  const fx = X.DATA_FIXES_.find(f => f.id === '2026-12-25-v'), out = X.withLock_(() => fx.run({ email: 'system', sub: '', user: { name: 'System' } })); X.finish_();
+  ok('L5. The one-time correction recalculates the stored percentage of open onboardings (completed ones are left alone)', /→/.test(out) && num(X.onbRow_(CF).percent) === t.percent && t.percent > 3, out); }
 }
 
 console.log(results.join('\n'));

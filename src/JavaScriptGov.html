@@ -168,6 +168,7 @@ function cruxCompact(d, o, rd, refresh, open, done) {
   else next = h('div', {}, h('p', { style: 'margin:0 0 8px' }, '✓ Ready. CRUX Policy makes the pack when you send: the e-mail carries ' + o.subject_name + '\'s personal link – training first, then the documents to sign online.'),
     h('button', { class: 'primary', id: 'gov-send-btn', onclick: e => govSendFlow(e, o, refresh) }, 'Check and e-mail the joining pack'));
   if (!sent && /^COMPLETED/.test(o.status)) next = h('div', {}, h('div', { class: 'alert info' }, 'Onboarding is complete – no joining pack was sent from the app. Send one only if ' + o.subject_name + ' still needs to sign the CRUX Policy documents.'), next);
+  else if (!sent && c.skipped) next = h('div', {}, h('div', { class: 'alert info' }, 'The appointment letter was settled on the checklist (done outside the app, or not required), so the joining pack is not being chased. Send it only if ' + o.subject_name + ' still needs to sign the CRUX Policy documents.'), next);
   return h('div', {},
     h('div', { class: 'card', id: 'gov-sec-docs', style: 'border-left:3px solid ' + (sent ? 'var(--ok)' : 'var(--navy)') },
       h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Next step'), stBadge || h('span', { class: 'badge ' + (full ? 'ok' : 'warn') }, 'Checks ' + rd.audit.score + '/' + rd.audit.max)), next,
@@ -200,11 +201,7 @@ function cruxRoleCard(o, role, refresh) {
       h('tbody', {}, v.kras.map(k => h('tr', {}, h('td', { style: 'width:42%' }, h('b', {}, k.title), k.desc ? h('div', { class: 'small muted' }, k.desc) : null),
         h('td', {}, (k.kpis || []).length ? h('ul', { class: 'small', style: 'margin:0;padding-left:18px' }, k.kpis.map(n => h('li', {}, typeof n === 'object' ? (n.text || JSON.stringify(n)) : kpiText(n)))) : h('span', { class: 'small muted' }, '—'))))))));
     else if ((v.kpis || []).length) body.appendChild(h('ul', { class: 'small' }, v.kpis.map(k => h('li', {}, k.text))));
-    const j = v.joining || {}, nm = x => typeof x === 'string' ? x : x.title ? x.title + ' (' + x.id + ')' : x.id, docs = (j.sign_docs || []).map(nm), letters = (j.instruments || []).map(nm);
-    if (docs.length || letters.length || (j.training || []).length) body.appendChild(h('div', { class: 'small', style: 'margin-top:10px' },
-      (j.training || []).length ? h('div', {}, h('b', {}, 'Training first: '), j.training.join(', '), ' – with a short assessment; signing opens once it is passed.') : null,
-      docs.length ? h('div', { style: 'margin-top:4px' }, h('b', {}, 'Read and confirmed at joining (' + docs.length + '): '), docs.join(' · ')) : null,
-      letters.length ? h('div', { style: 'margin-top:4px' }, h('b', {}, 'Letters signed online (' + letters.length + '): '), letters.join(' · ')) : null));
+    const jl = cruxJoiningList(v.joining || {}); if (jl) body.appendChild(jl);
     const facts = [v.status, (v.counts || {}).processes ? v.counts.processes + ' processes' : '', (v.counts || {}).checklists ? v.counts.checklists + ' checklists' : ''].filter(Boolean).join(' · ');
     body.appendChild(h('div', { class: 'row', style: 'gap:6px;margin-top:10px;flex-wrap:wrap;align-items:center' },
       v.book ? h('button', { class: 'sm', onclick: e => cruxOpenBook(e, { role_id: v.id }) }, 'Role book (PDF)') : null,
@@ -213,6 +210,45 @@ function cruxRoleCard(o, role, refresh) {
     body.appendChild(h('div', { class: 'small muted', style: 'margin-top:8px' }, 'KRAs and KPIs are kept in CRUX Policy – change them there; this page shows them as they are.'));
   }).catch(e => { body.innerHTML = ''; body.appendChild(h('div', { class: 'alert warn small' }, e.message)); });
   return card;
+}
+/** What a role reads and signs at joining, each one opening in the reader (documents) or explained (letters CRUX Policy fills in). */
+function cruxJoiningList(j) {
+  const docs = j.sign_docs || [], letters = j.instruments || [], tr = j.training || [];
+  if (!docs.length && !letters.length && !tr.length) return null;
+  const nm = x => typeof x === 'string' ? { id: x, title: '' } : x, link = (x, fn) => h('a', { class: 'crux-doc-link', title: 'Open ' + x.id, onclick: fn }, (x.title || x.id) + (x.title ? ' (' + x.id + ')' : ''));
+  const sep = arr => arr.reduce((a, el, i) => a.concat(i ? [' · ', el] : [el]), []);
+  return h('div', { class: 'small', style: 'margin-top:10px' },
+    tr.length ? h('div', {}, h('b', {}, 'Training first: '), tr.join(', '), ' – with a short assessment; signing opens once it is passed.') : null,
+    docs.length ? h('div', { style: 'margin-top:4px' }, h('b', {}, 'Read and confirmed at joining (' + docs.length + '): '), sep(docs.map(nm).map(x => link(x, () => cruxDocOpen(x.id))))) : null,
+    letters.length ? h('div', { style: 'margin-top:4px' }, h('b', {}, 'Letters signed online (' + letters.length + '): '), sep(letters.map(nm).map(x => link(x, () => cruxLetterInfo(x))))) : null);
+}
+/** The reader: a CRUX Policy document inside the HR tool, always the version CRUX Policy has now. */
+async function cruxDocOpen(id) {
+  const box = h('div', { class: 'crux-doc' }, h('div', { class: 'muted small' }, 'Opening ' + id + ' from CRUX Policy…'));
+  const close = modal(id, box, [{ label: 'Print', fn: () => cruxDocPrint(box) }, { label: 'Close', cls: 'primary', fn: (e, c) => c() }]);
+  const m = $('#modal-root').lastChild && $('#modal-root').lastChild.querySelector('.modal'); if (m) m.classList.add('wide');
+  try {
+    const d = await readCall('crux.doc', { id: id }), mt = d.meta || {};
+    const head = m && m.querySelector('h2'); if (head) head.textContent = d.title || d.id;
+    box.innerHTML = '';
+    box.appendChild(h('div', { class: 'crux-meta' }, [d.id, mt.category, mt.status || (d.version ? 'Version ' + d.version : ''), mt.department, mt.classification, d.updated_at ? 'Updated ' + fmtD(d.updated_at) : ''].filter(Boolean).map(x => h('span', {}, x))));
+    (d.sections || []).forEach(sec => box.appendChild(h('section', {}, sec.h ? h('h3', {}, sec.h) : null, (sec.blocks || []).map(b => b.p ? h('p', {}, b.p) : b.fig ? h('div', { class: 'fig' }, b.fig)
+      : b.ul ? h(b.ol ? 'ol' : 'ul', {}, b.ul.map(x => h('li', {}, x))) : b.t ? h('div', { class: 'tbl' }, h('table', {}, b.t.cols.length ? h('thead', {}, h('tr', {}, b.t.cols.map(c => h('th', {}, c)))) : null, h('tbody', {}, b.t.rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))))) : null))));
+    if (!(d.sections || []).length) box.appendChild(h('div', { class: 'alert info small' }, 'CRUX Policy gave no text for this document – open it in its role or department book.'));
+    box.appendChild(h('div', { class: 'small muted', style: 'margin-top:12px' }, 'From CRUX Policy – changes are made there; this is the version it has now.'));
+  } catch (e) { box.innerHTML = ''; box.appendChild(h('div', { class: 'alert warn' }, e.message)); }
+  return close;
+}
+function cruxDocPrint(box) {
+  const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print', true);
+  w.document.write('<!doctype html><title>CRUX Policy</title><style>body{font:13px/1.55 Arial,sans-serif;margin:28px;color:#111}h3{margin:16px 0 6px}table{border-collapse:collapse}th,td{border:1px solid #ccc;padding:4px 6px;vertical-align:top;text-align:left}span{margin-right:12px;color:#555}</style>' + box.innerHTML);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+}
+/** A letter CRUX Policy fills in for each employee (no reading copy): what it is and where its details come from. */
+function cruxLetterInfo(x) {
+  modal(x.title || x.id, h('div', {}, h('p', { style: 'margin-top:0' }, (x.title || x.id) + ' (' + x.id + ') is made by CRUX Policy for each new joiner and signed online with their personal link – typed name and drawn signature.'),
+    /I-HR-02/.test(x.id) ? h('p', {}, 'The HR tool sends its details with the pack: name, designation, place of work, date of joining, the salary heads and CTC, probation and notice from CRUX Policy\'s HR-042, and who signs for the Company. You see each value, as the letter prints it, in the joining-details form before sending.') : h('p', {}, 'Its wording is fixed by CRUX Policy; the HR tool adds the employee\'s details.'),
+    h('p', { class: 'small muted' }, 'Signed copies stay in CRUX Policy. The HR tool shows the status: e-mailed, opened, signed.')), [{ label: 'Close', cls: 'primary', fn: (e, c) => c() }]);
 }
 /** Opens a CRUX Policy book: the tab opens on the click (so the browser does not block it) and gets the fresh link when it arrives. */
 function cruxOpenBook(e, args) {
@@ -255,18 +291,61 @@ function govCommonCards(d, o, refresh, done, crux) {
       h('h3', {}, 'Audit trail'), table([{ l: 'When', f: l => fmtDT(l.at) }, { l: 'Who', k: 'by' }, { l: 'Action', k: 'action' }, { l: 'Details', f: l => h('span', { class: 'small' }, l.details) }], d.audit.slice(0, 80)),
       h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => govResolveDlg(o, 'RECORDS_DONE', 'Mark statutory & HR records complete', { text: 'PF/ESI registration, UAN, employee code, bank details and the HR master record are complete.' }, refresh) }, 'Mark statutory & HR records complete'))];
 }
-const govTabs = (cur) => h('div', { class: 'tabs' }, [['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['md', 'New MD-directed hire'], ['@docs', 'Letter templates'], ['@onb', 'BA onboarding']]
+const govTabs = (cur) => h('div', { class: 'tabs' }, [['crux', 'CRUX Policy library'], ['salary', 'Salary calculator'], ['rules', 'Statutory rules'], ['md', 'New MD-directed hire'], ['@docs', 'Letter templates'], ['@onb', 'BA onboarding']]
   .map(t => h('a', { class: t[0] === cur ? 'on' : '', onclick: () => t[0][0] === '@' ? go(t[0].slice(1)) : go('gov', { tab: t[0] }) }, t[1])));
 const money = n => '₹ ' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const kvTable = rows => h('div', { class: 'tbl' }, h('table', {}, h('tbody', {}, rows.map(r => h('tr', {}, h('th', { style: 'width:38%;text-align:left' }, r[0]), h('td', {}, r[1] === '' || r[1] == null ? '—' : r[1]))))));
 
 VIEWS.gov = async p => {
   if (!has('HR') && !has('ADMIN')) return h('div', {}, h('h1', {}, 'HR setup'), h('div', { class: 'alert warn' }, 'HR setup is restricted to HR and Admin.'));
-  const tab = ['home', 'emps', 'charters', 'policies'].indexOf(p.tab) >= 0 || !p.tab ? 'salary' : p.tab, wrap = h('div', {}, h('h1', {}, 'HR setup'), h('div', { class: 'muted small', style: 'margin:-6px 0 10px' },
-    'Salary rules, statutory rules and letter templates. Roles, KRAs and KPIs, policies and joining letters come from CRUX Policy. Day-to-day work happens in Hiring (new joiners) and People (current staff).'), govTabs(tab));
-  const body = await ({ salary: govSalary, rules: govRules, md: govMdForm }[tab] || govSalary)(p);
+  const tab = ['home', 'emps', 'charters', 'policies'].indexOf(p.tab) >= 0 || !p.tab ? 'crux' : p.tab, wrap = h('div', {}, h('h1', {}, 'HR setup'), h('div', { class: 'muted small', style: 'margin:-6px 0 10px' },
+    'Roles, KRAs and KPIs, policies and joining letters come from CRUX Policy – open them in the CRUX Policy library. Salary rules, statutory rules and the remaining letter templates are kept here. Day-to-day work happens in Hiring (new joiners) and People (current staff).'), govTabs(tab));
+  const body = await ({ crux: govCruxLib, salary: govSalary, rules: govRules, md: govMdForm }[tab] || govCruxLib)(p);
   wrap.appendChild(body); return wrap;
 };
+
+/* ---------- CRUX Policy library: what replaced the HR tool's own documents, any document by its number, a role's joining set, the books ---------- */
+const CRUX_REPLACED = [['Appointment Letter', 'I-HR-02 Appointment Letter – filled in with the hire\'s details and signed online'], ['Compensation Annexure', 'The salary heads and CTC inside I-HR-02'],
+  ['KRA / KPI document', 'The role\'s KRAs and KPIs in CRUX Policy (its position charter), shown on every hire page'], ['Policy acknowledgement and Code of Conduct acknowledgement', 'Each policy read and confirmed online, GOV-006 Code of Business Conduct included'],
+  ['Position charters and role design', 'CRUX Policy roles and position charters (PC-…)'], ['Policy library', 'CRUX Policy documents – open any one below'], ['Joining kit e-mail (letters as attachments)', 'The joining-pack e-mail: the employee\'s personal link, training first, then the documents to sign']];
+async function govCruxLib() {
+  const st = await readCall('crux.status').catch(() => null), wrap = h('div', {});
+  if (!st || !st.url || !st.key_set) { wrap.appendChild(h('div', { class: 'alert warn' }, 'The CRUX Policy link is not set up yet. Admin sets it once in Admin › Settings › CRUX Policy link – this library then shows every CRUX Policy document, role and book.')); return wrap; }
+  wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, 'Made by CRUX Policy now'),
+    h('div', { class: 'small muted', style: 'margin:-6px 0 8px' }, 'Retired from the HR tool on 25 December 2026. New joiners get these through the CRUX Policy joining pack; documents issued earlier stay on each employee\'s record.'),
+    h('div', { class: 'tbl' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'In the HR tool (retired)'), h('th', {}, 'Now from CRUX Policy'))), h('tbody', {}, CRUX_REPLACED.map(r => h('tr', {}, h('td', {}, r[0]), h('td', {}, r[1]))))))));
+  // any document by its number
+  const num = h('input', { placeholder: 'e.g. HR-005, GOV-006, PC-016', style: 'max-width:240px', onkeydown: e => { if (e.key === 'Enter') openNum(); } }), openNum = () => { const v = num.value.trim(); if (v) cruxDocOpen(v.toUpperCase()); };
+  wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, 'Open a CRUX Policy document'), h('div', { class: 'row', style: 'gap:8px;align-items:center' }, num, h('button', { class: 'sm primary', onclick: openNum }, 'Open')),
+    h('div', { class: 'small muted', style: 'margin-top:6px' }, 'Policies, procedures, position and department charters open here, as CRUX Policy has them now. Letters (I-HR-…) are made for each employee and signed online.')));
+  // a role's joining set
+  const roleBox = h('div', { class: 'small muted' }, 'Choose a role to see what a new joiner in it reads, confirms and signs.');
+  const roles = await readCall('crux.roles').catch(() => []);
+  const sel = h('select', { style: 'max-width:420px', onchange: async e => {
+    const id = e.target.value; roleBox.innerHTML = ''; roleBox.className = ''; if (!id) return;
+    roleBox.appendChild(h('div', { class: 'small muted' }, 'Loading…'));
+    try {
+      const v = await readCall('crux.roleView', { role_id: id }); roleBox.innerHTML = '';
+      roleBox.appendChild(h('div', {}, h('b', {}, v.title), h('span', { class: 'small muted' }, ' · ' + v.id + (v.department ? ' · ' + v.department : '') + ((v.kras || []).length ? ' · ' + v.kras.length + ' KRAs, ' + (v.kpis || []).length + ' KPIs' : ''))));
+      const jl = cruxJoiningList(v.joining || {}); if (jl) roleBox.appendChild(jl);
+      roleBox.appendChild(h('div', { class: 'row', style: 'gap:6px;margin-top:10px;flex-wrap:wrap' }, h('button', { class: 'sm', onclick: () => cruxDocOpen(v.id) }, 'Position charter ' + v.id),
+        v.book ? h('button', { class: 'sm', onclick: ev => cruxOpenBook(ev, { role_id: v.id }) }, 'Role book (PDF)') : null, v.department_id ? h('button', { class: 'sm', onclick: ev => cruxOpenBook(ev, { dept_id: v.department_id }) }, 'Department book (PDF)') : null));
+    } catch (er) { roleBox.innerHTML = ''; roleBox.appendChild(h('div', { class: 'alert warn small' }, er.message)); }
+  } }, h('option', { value: '' }, roles.length ? 'Choose a role (' + roles.length + ')' : 'No roles yet – Admin › Settings › CRUX Policy link › Test the link'), roles.map(r => h('option', { value: r.role_id }, r.title + ' – ' + r.role_id)));
+  wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, 'Joining set by role'), sel, h('div', { style: 'margin-top:10px' }, roleBox)));
+  // the books
+  const bookBox = h('div', { class: 'small muted' }, 'Loading the books…');
+  wrap.appendChild(h('div', { class: 'card' }, h('h2', {}, 'Books (PDF)'), h('div', { class: 'small muted', style: 'margin:-6px 0 8px' }, 'Built by CRUX Policy from its current documents. Each opens through a link that works for 10 minutes.'), bookBox));
+  readCall('crux.books').then(b => {
+    bookBox.innerHTML = ''; bookBox.className = '';
+    const KIND = { client: 'For clients', department: 'Department books', role: 'Role books' }, kinds = b.books.map(x => x.kind).filter((k, i, a) => a.indexOf(k) === i);
+    if (!b.books.length) bookBox.appendChild(h('div', { class: 'small muted' }, 'CRUX Policy listed no books.'));
+    kinds.forEach(k => bookBox.appendChild(h('details', { open: k !== 'role' || null, style: 'margin:6px 0' }, h('summary', {}, (KIND[k] || k) + ' (' + b.books.filter(x => x.kind === k).length + ')'),
+      h('div', { class: 'crux-lib-list', style: 'margin-top:8px' }, b.books.filter(x => x.kind === k).map(x => h('div', { class: 'crux-lib-item' }, h('div', { class: 'grow' }, h('b', { class: 'small' }, x.title),
+        h('div', { class: 'small muted' }, [x.ref, x.pages ? x.pages + ' pages' : '', x.mb ? x.mb + ' MB' : ''].filter(Boolean).join(' · '))), h('button', { class: 'sm', onclick: e => cruxOpenBook(e, { key: x.key }) }, 'Open')))))));
+  }).catch(e => { bookBox.innerHTML = ''; bookBox.appendChild(h('div', { class: 'alert warn small' }, e.message)); });
+  return wrap;
+}
 
 /* ---------- Employee record (the hire page outside the journey) ---------- */
 VIEWS.govemp = async p => {
@@ -482,7 +561,8 @@ VIEWS.hiring = async p => {
     tbl.innerHTML = '';
     tbl.appendChild(table([{ l: 'Hire', f: r => [h('b', {}, r.designation), h('div', { class: 'small muted' }, r.req_id + ' · ' + r.location + (r.md ? ' · MD-directed' : ''))] },
       { l: 'People', f: r => r.people.length ? h('div', {}, r.people.map(x => h('div', { class: 'who', style: 'margin:2px 0' }, avatar(x.name), h('div', {}, h('a', { onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id }); } }, x.name),
-          h('div', { class: 'small muted' }, (x.percent ? x.percent + '% of the checklist' : 'Onboarding started'), x.blocking ? h('a', { class: 'small', style: 'color:var(--risk);margin-left:8px;white-space:nowrap', onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id, open: 1 }); } }, x.blocking + ' to decide') : null)))))
+          h('div', { class: 'small muted' }, x.todo ? h('a', { class: 'small', style: 'white-space:nowrap', title: 'Open what is pending', onclick: e => { e.stopPropagation(); onbPendingDlg(x.onb_id, () => go('hiring', { filters: S.params && S.params.filters }, true)).catch(er => fail(er)); } },
+            x.todo + ' pending on the checklist · ' + x.done + ' of ' + x.total + ' done') : (x.total ? 'Checklist complete' : 'Onboarding started'), x.blocking ? h('a', { class: 'small', style: 'color:var(--risk);margin-left:8px;white-space:nowrap', onclick: e => { e.stopPropagation(); go('journey', { onb: x.onb_id, open: 1 }); } }, x.blocking + ' to decide') : null)))))
         : h('span', { class: 'small muted' }, r.positions + ' to fill') },
       { l: 'Next step', f: r => h('div', {}, h('span', { class: 'badge ' + tone(r) }, r.status === 'RETURNED' ? 'Sent back to the requester' : (d.buckets.find(b => b.key === r.bucket) || {}).label), h('div', { class: 'small muted', style: 'margin-top:4px' }, r.next)) }],
       rows, r => go('journey', r.people.length === 1 ? { onb: r.people[0].onb_id } : { req: r.req_id }),
@@ -589,7 +669,7 @@ function candFeedbackDlg(c, rd, d, draw) {
 /* The hire page: the trail on top works as tabs – one step's work on screen at a time, the next step always named with a button.
    Every section is still built (one server call), so links between sections keep working; "Show all steps" lays them out in one column. */
 const JR_NEXT = { REQUEST: 'Open the request', APPROVALS: 'See the approvals', RECRUITMENT: 'Candidates and interviews', START: 'Start onboarding', DETAILS: 'Fill in joining details',
-  ROLE: 'Set role and KPIs', KIT: 'Check and generate the kit', SENT: 'E-mail the joining kit', SIGNED: 'Check the signing status', ONBOARDING: 'Open the checklist' };
+  ROLE: 'Set role and KPIs', KIT: 'Check and generate the kit', SENT: 'E-mail the joining kit', SIGNED: 'Check the signing status', ONBOARDING: 'Update what is pending' };
 VIEWS.journey = async p => {
   // one call for the whole page; shown at once if it was loaded before (or prefetched), refreshed quietly in the background
   const jr = await readCall('journey.get', jrArgs(p));
@@ -622,6 +702,7 @@ VIEWS.journey = async p => {
     if (jr.onb && st.status !== 'DONE' && st.key === 'ROLE') { scroll('jr-gov'); return govJump(govO(), 'ROLE', jrRefresh); }
     if (jr.onb && st.key === 'SENT' && st.status !== 'DONE') return scroll('gov-sec-docs');
     if (jr.onb && st.key === 'SIGNED') return scroll('gov-sec-docs');
+    if (jr.onb && st.key === 'ONBOARDING' && st.status !== 'DONE') { scroll('jr-onb'); return onbPendingDlg(jr.onb.onb_id, jrRefresh).catch(e => fail(e)); }
     return scroll(st.where === 'gov-sec-roles' ? 'gov-sec-docs' : st.where);
   };
   const title = jr.onb ? jr.onb.subject_name + ' – ' + jr.onb.designation : jr.req.designation;
@@ -636,7 +717,8 @@ VIEWS.journey = async p => {
     : cur ? [h('span', { class: 'lbl' }, 'Next'), h('div', { class: 'grow' }, h('b', {}, cur.label), cur.note ? h('span', { class: 'muted' }, ' – ' + cur.note) : null),
       // the joining-kit steps have their own "Next step" card with the button right below – no second button here
       govHere ? null : h('button', { class: 'primary sm', onclick: () => cur.key === 'START' && canStart ? startOnb() : jrChip(cur) }, JR_NEXT[cur.key] || 'Open this step')]
-    : [h('span', { class: 'lbl' }, allDone ? 'Every step is done' : 'Nothing waiting on this hire right now'), h('span', { class: 'grow' })], allBtn);
+    : [h('span', { class: 'lbl' }, allDone ? 'Every step is done' : 'Nothing waiting on this hire right now'), h('span', { class: 'grow' })],
+    jr.onb && jr.onb.todo && !(cur && cur.key === 'ONBOARDING') ? h('button', { class: 'sm', title: 'Everything still open on the onboarding checklist, in one window', onclick: () => onbPendingDlg(jr.onb.onb_id, jrRefresh).catch(e => fail(e)) }, 'What is pending (' + jr.onb.todo + ')') : null, allBtn);
   wrap.appendChild(pageHead(['All hires', () => go('hiring')], title, jr.onb && jr.onb.md ? h('span', { class: 'badge warn' }, 'MD-directed') : jr.req ? badge(jr.req.status, (jr.data && jr.data.req && jr.data.req.status_label) || null) : null,
     [jr.req ? { docket: jr.req.req_id, title: 'Requisition number' } : null, jr.onb ? { docket: jr.onb.onb_id, title: 'Onboarding record' } : null, jr.onb ? jr.onb.location : jr.req.location,
       jr.req && jr.req.positions > 1 ? jr.req.positions + ' positions' + (jr.req.left > 0 ? ' · ' + jr.req.left + ' to fill' : '') : null]));

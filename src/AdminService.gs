@@ -380,7 +380,9 @@ const DATA_FIXES_ = [
   { id: '2026-12-18-r', note: 'HR signs every document by default (HR instruction 18-Dec): authorised signatory Shantanu Suravase, AVP Human Resources and Business Intelligence', run: ctx => hrSignatoryDefault_(ctx) },
   { id: '2026-12-22-s', note: 'People with an exit in progress: status follows the last working day (Serving notice → Resigned / Terminated once it has passed)', run: ctx => staffSyncExits_(ctx) },
   { id: '2026-12-23-t', note: 'New company introduction on every stored JD page (reference JD PDFs re-made; joining-kit JD pages not yet issued re-made)', run: ctx => jdRefreshIntroAll_(ctx) },
-  { id: '2026-12-23-u', note: 'Requests waiting for their first approval name the approver by role ("Reporting manager: …" when it went to the manager)', run: ctx => firstApprovalPendingFix_(ctx) }
+  { id: '2026-12-23-u', note: 'Requests waiting for their first approval name the approver by role ("Reporting manager: …" when it went to the manager)', run: ctx => firstApprovalPendingFix_(ctx) },
+  { id: '2026-12-25-v', note: 'Onboarding percentages and statuses worked out again from the checklist (some lists showed an older figure)',
+    run: ctx => readAll_('Onboarding').filter(o => o.status !== 'CANCELLED' && !/^COMPLETED/.test(o.status)).map(o => { const before = num_(o.percent), c = onbRecalc_(ctx, o.onb_id); return c && before !== c.percent ? o.onb_id + ' ' + before + '→' + c.percent + '%' : ''; }).filter(Boolean).join('; ') || 'no change' }
 ];
 function firstApprovalPendingFix_(ctx) {
   let n = 0;

@@ -50,6 +50,9 @@ function onbCompute_(onb, docsByOnb) {
     const s = stored[def.key] || {};
     const it = Object.assign({}, def, { status: 'PENDING', detail: '', note: s.note || '', by: s.by || '', at: s.at || '', files: s.files || [], exception: s.exception || null, doc_id: '' });
     if (!onbApplies_(def, onb)) { it.status = 'NA'; it.detail = def.payroll && [].concat(def.payroll).indexOf(onbPayroll_(onb, req)) < 0 ? 'Not applicable – ' + (ONB_PAYROLL_LABEL[onbPayroll_(onb, req)] || '') : 'Not applicable to ' + (onb.employment_type || 'this record'); return it; }
+    if (s.status === 'NOT_REQUIRED' && !def.final) {   // HR decided this item does not apply to this hire (audited; can be re-opened)
+      it.status = 'NA'; it.nr = true; it.detail = 'Not required' + (s.note && s.note !== 'Not required' ? ' – ' + s.note : '') + (s.by ? ' (' + String(s.by).split('@')[0] + (s.at ? ', ' + d_(s.at) : '') + ')' : ''); return it;
+    }
     if (def.type === 'system') {
       if (def.key === 'REQ_APPROVED' || def.key === 'BA_REQ_APPROVED') {
         if (!req) { if (def.key === 'BA_REQ_APPROVED') { it.status = 'NA'; it.detail = 'Not linked to a requisition'; } else it.detail = 'Link an approved requisition'; }
@@ -119,7 +122,7 @@ function onbRecalc_(ctx, id) {
     const c = onbCompute_(o);
     const byKey = {}; J_(o.items, []).forEach(i => byKey[i.key] = i);
     const keep = c.items.map(i => { const s = byKey[i.key] || {};
-      return { key: i.key, status: i.reset ? 'PENDING' : (['manual', 'upload', 'ack'].indexOf(i.type) >= 0 ? (s.status || 'PENDING') : i.status),
+      return { key: i.key, status: i.reset ? 'PENDING' : i.nr ? 'NOT_REQUIRED' : (['manual', 'upload', 'ack'].indexOf(i.type) >= 0 ? (s.status || 'PENDING') : i.status),
         note: i.reset ? 'Reset: an earlier item was reopened' : (s.note || ''), by: s.by || '', at: s.at || '', files: s.files || [], exception: s.exception || null }; });
     const patch = { items: JSON.stringify(keep), percent: c.percent, status: c.status, pending: JSON.stringify(c.pending.map(p => p.label + ' (' + p.owner + ')')), updated_at: now_() };
     if ((c.status === 'COMPLETED' || c.status === 'COMPLETED_WITH_EXCEPTIONS') && !o.completed_at) patch.completed_at = now_();
@@ -147,7 +150,7 @@ function onbView_(ctx, o, docs) {
     claim_ref: hr || has_(ctx, 'FINANCE') ? o.claim_ref : '', rec_id: hr || has_(ctx, 'FINANCE') ? o.rec_id : '', designation: o.designation, department: o.department, location: o.location, ba_firm: o.ba_firm, ba_code: o.ba_code, owner_email: o.owner_email,
     created_at: o.created_at, updated_at: o.updated_at, completed_at: o.completed_at, notes: hr ? o.notes : '', percent: c.percent, status: c.status, status_label: ONB_ST_LABEL[c.status], pending: c.pending };
   v.items = c.items.map(i => {
-    const x = { key: i.key, label: i.label, type: i.type, owner: i.owner, mandatory: i.mandatory, final: !!i.final, status: i.status, detail: i.detail, at: i.at, by: hr ? i.by : '', note: hr ? i.note : '' };
+    const x = { key: i.key, label: i.label, type: i.type, owner: i.owner, mandatory: i.mandatory, final: !!i.final, status: i.status, nr: !!i.nr, detail: i.detail, at: i.at, by: hr ? i.by : '', note: hr ? i.note : '' };
     if (!hr) { // HR notes, evidence, HRMS references and exception reasons stay internal
       if (['manual', 'upload', 'ack'].indexOf(i.type) >= 0) x.detail = { DONE: i.type === 'ack' && i.by === ctx.email ? 'Acknowledged by you' : 'Done', SUBMITTED: 'Uploaded – waiting for HR verification', EXCEPTION: 'Exception approved by Admin', EXCEPTION_REQUESTED: 'Exception requested' }[i.status] || (i.type === 'upload' ? 'Upload needed' : i.type === 'ack' ? 'Acknowledgement needed' : 'With HR');
       else if (i.type === 'doc') x.detail = i.status === 'DONE' ? 'Completed' : i.status === 'EXCEPTION' ? 'Exception approved by Admin' : i.doc_status ? (DOC_ST_LABEL[i.doc_status] || '') : 'Not started';
@@ -157,10 +160,11 @@ function onbView_(ctx, o, docs) {
     else { x.files = (i.files || []).filter(f => f.by === ctx.email).map(f => ({ fileId: f.fileId, name: f.name, at: f.at })); }
     x.can = {
       tick: (i.owner === 'FINANCE' ? (has_(ctx, 'FINANCE') || has_(ctx, 'ADMIN')) : hr && (i.owner !== 'ADMIN' || has_(ctx, 'ADMIN'))) && ['manual', 'upload', 'ack'].indexOf(i.type) >= 0 && ['DONE', 'NA', 'EXCEPTION'].indexOf(i.status) < 0,
-      untick: (i.owner === 'FINANCE' ? (has_(ctx, 'FINANCE') || has_(ctx, 'ADMIN')) : hr) && ['manual', 'upload', 'ack'].indexOf(i.type) >= 0 && i.status === 'DONE',
+      untick: (i.owner === 'FINANCE' ? (has_(ctx, 'FINANCE') || has_(ctx, 'ADMIN')) : hr) && ((['manual', 'upload', 'ack'].indexOf(i.type) >= 0 && i.status === 'DONE') || !!i.nr),
+      nr: (i.owner === 'FINANCE' ? (has_(ctx, 'FINANCE') || has_(ctx, 'ADMIN')) : i.owner === 'ADMIN' ? has_(ctx, 'ADMIN') : hr) && !i.final && i.mandatory && i.status !== 'NA' && ONB_ITEM_OK_.indexOf(i.status) < 0,
       upload: i.type === 'upload' && ['DONE', 'NA', 'EXCEPTION'].indexOf(i.status) < 0 && (hr || (i.owner === 'BRANCH' && o.kind === 'EMPLOYEE' && String(o.requester_sub) === ctx.sub) || (i.owner === 'BA' && o.kind === 'BA' && onbCanSee_(ctx, o))),
       ack: i.type === 'ack' && i.owner === 'BA' && !hr && o.kind === 'BA' && onbCanSee_(ctx, o) && i.status === 'PENDING',
-      exception: hr && !i.final && i.mandatory && ['PENDING', 'IN_PROGRESS', 'SUBMITTED'].indexOf(i.status) >= 0,
+      exception: hr && !i.final && i.mandatory && ['PENDING', 'IN_PROGRESS', 'SUBMITTED'].indexOf(i.status) >= 0,   // the page offers "Not required" (HR decision, audited) instead; requests made earlier can still be decided
       decideException: has_(ctx, 'ADMIN') && i.status === 'EXCEPTION_REQUESTED' && i.exception && i.exception.requested_by !== ctx.email
     };
     return x;
@@ -333,6 +337,76 @@ function onbTick_(ctx, id, key, a) {
     }
     Object.assign(it, { status: 'DONE', note: note || (def.type === 'upload' ? 'Verified by HR' : 'Done'), by: ctx.email, at: now_() });
   }, 'ITEM_DONE', note);
+}
+/** Counts for lists, worked out fresh from the checklist (the stored percentage can lag behind a change of rules). */
+function onbTally_(o) {
+  const c = onbCompute_(o), mand = c.items.filter(i => i.mandatory && i.status !== 'NA'), done = mand.filter(i => ONB_ITEM_OK_.indexOf(i.status) >= 0).length, nr = c.items.filter(i => i.nr).length;
+  // an onboarding completed before a later change of the checklist stays completed until HR re-opens an item
+  if (/^COMPLETED/.test(String(o.status)) && !/^COMPLETED/.test(c.status)) return { done: mand.length, total: mand.length, todo: 0, nr: nr, percent: 100, status: String(o.status) };
+  return { done: done, total: mand.length, todo: mand.length - done, nr: nr, percent: c.percent, status: c.status };
+}
+/** HR settled the appointment-letter item without a CRUX Policy pack (issued outside the app, or not required): the pack steps are not chased. */
+function onbPackSkipped_(o) { return J_(o.items, []).some(i => i.key === 'APPT_ISSUED' && (i.status === 'DONE' || i.status === 'NOT_REQUIRED')); }
+var ONB_FROM_CRUX_ = { APPT_ISSUED: 'ticks itself when the CRUX Policy joining pack is e-mailed', SIGNED_ACCEPTANCE: 'ticks itself when they sign in CRUX Policy', POLICY_ACK_RECEIVED: 'ticks itself when they sign the policies in CRUX Policy' };
+/**
+ * Everything still open on one hire's checklist, as one form: per item whether it can be marked Done here, whether it can be marked
+ * "Not required", and the one detail Done needs (only where the record needs it – e.g. the HRMS employee ID). The completion item comes last.
+ */
+function onbPendingForm_(ctx, id) {
+  const o = onbRow_(id);
+  if (!onbCanSee_(ctx, o)) throw new Error('Onboarding record not found or access denied.');
+  const hr = isDocHr_(ctx), fin = has_(ctx, 'FINANCE') || has_(ctx, 'ADMIN'), adm = has_(ctx, 'ADMIN');
+  if (!hr && !fin) throw new Error('Only HR can update the onboarding checklist.');
+  const c = onbCompute_(o), ba = o.kind === ONB_KIND.EMPLOYEE && onbPayroll_(o) === 'BA';
+  const cm = o.kind === ONB_KIND.EMPLOYEE && !ba && cruxMode_(o), cp = cm ? cruxPack_(o) : {}, sent = !!cp.sent_at;
+  const mine = i => i.owner === 'FINANCE' ? fin : i.owner === 'ADMIN' ? adm : hr;
+  const open = c.items.filter(i => i.mandatory && i.status !== 'NA' && ONB_ITEM_OK_.indexOf(i.status) < 0);
+  const items = open.map(i => {
+    const manual = ['manual', 'upload', 'ack'].indexOf(i.type) >= 0, can = mine(i);
+    const ask = !can || !manual ? '' : i.key === 'HRMS_INFO' ? 'HRMS employee ID / reference' : i.owner === 'FINANCE' ? 'How the deduction is set up (claim / month it starts from)'
+      : i.type === 'ack' ? 'How it was acknowledged (e.g. signed copy dated …)' : i.type === 'upload' && !(i.files || []).length ? 'Where the documents are kept' : '';
+    const hint = i.final ? 'Comes last – mark it once everything above is done or not required.' : !manual ? (i.detail || 'Worked out by the app') + ' – mark "Not required" if it does not apply.'
+      : cm && ONB_FROM_CRUX_[i.key] ? (sent ? 'Joining pack e-mailed (CRUX Policy) – ' + (CRUX_ST_LABEL_[cp.status] || 'waiting') + '. It ' + ONB_FROM_CRUX_[i.key] + '.' : 'It ' + ONB_FROM_CRUX_[i.key] + ' – or mark it here if it was done outside the app.')
+      : i.status === 'SUBMITTED' ? 'Uploaded – check it and mark Done.' : i.status === 'EXCEPTION_REQUESTED' ? 'An exception was asked for earlier – "Not required" settles it.' : '';
+    return { key: i.key, label: i.label, owner: i.owner, status: i.status, final: !!i.final, can_done: can && manual, can_nr: can && !i.final, ask: ask, hint: hint, files: (i.files || []).length };
+  });
+  const mand = c.items.filter(i => i.mandatory && i.status !== 'NA');
+  return { onb_id: o.onb_id, subject_name: o.subject_name, designation: o.designation, kind: o.kind, status: c.status, status_label: ONB_ST_LABEL[c.status], percent: c.percent,
+    done: mand.length - open.length, total: mand.length, not_required: c.items.filter(i => i.nr).length, items: items,
+    pack: cm ? { sent: sent, skipped: !sent && onbPackSkipped_(o), status: sent ? CRUX_ST_LABEL_[cp.status] || '' : '' } : null };
+}
+/** Saves the form: a: { items: [{ key, action: 'DONE' | 'NR', note }] }. Everything is checked before anything is written; the completion item is applied last. */
+function onbPendingSave_(ctx, id, a) {
+  a = a || {};
+  const list = (Array.isArray(a.items) ? a.items : []).filter(x => x && (x.action === 'DONE' || x.action === 'NR')).slice(0, 40);
+  if (!list.length) throw new Error('Choose "Done" or "Not required" for at least one item.');
+  return withLock_(() => {
+    const o = onbRow_(id);
+    if (o.status === 'CANCELLED') throw new Error('This onboarding was cancelled.');
+    const f = onbPendingForm_(ctx, id), by = {}; f.items.forEach(i => by[i.key] = i);
+    const seen = {}, plan = list.filter(x => !seen[x.key] && (seen[x.key] = true)).map(x => {
+      const it = by[x.key], note = str_(x.note, 500);
+      if (!it) throw new Error('An item in this window was already settled – close it and open it again.');
+      if (x.action === 'NR' && !it.can_nr) throw new Error(it.final ? '"' + it.label + '" is the completion itself – it cannot be marked not required.' : '"' + it.label + '" is for ' + (it.owner === 'FINANCE' ? 'Finance' : 'Admin') + ' to settle.');
+      if (x.action === 'DONE' && !it.can_done) throw new Error(it.owner === 'FINANCE' || it.owner === 'ADMIN' ? '"' + it.label + '" is for ' + (it.owner === 'FINANCE' ? 'Finance' : 'Admin') + ' to settle.' : '"' + it.label + '" is worked out by the app – mark it "Not required" if it does not apply.');
+      if (x.action === 'DONE' && it.ask && !note) throw new Error('"' + it.label + '" – fill in: ' + it.ask + '.');
+      return { key: x.key, action: x.action, note: note, final: it.final, label: it.label };
+    });
+    if (plan.some(x => x.final)) {
+      const settled = plan.map(x => x.key), left = f.items.filter(i => !i.final && settled.indexOf(i.key) < 0);
+      if (left.length) throw new Error('"' + plan.find(x => x.final).label + '" comes last – first settle: ' + left.map(i => i.label).join(', ') + '.');
+    }
+    const items = J_(o.items, []), get = k => { let s = items.find(i => i.key === k); if (!s) { s = { key: k, status: 'PENDING' }; items.push(s); } return s; };
+    plan.filter(x => !x.final).concat(plan.filter(x => x.final)).forEach(x => {
+      const s = get(x.key), before = s.status || 'PENDING';
+      if (x.action === 'DONE') Object.assign(s, { status: 'DONE', note: x.note || 'Done', by: ctx.email, at: now_() });
+      else Object.assign(s, { status: 'NOT_REQUIRED', note: x.note || 'Not required', by: ctx.email, at: now_(), exception: null });
+      audit_(ctx, x.action === 'DONE' ? 'ONB_ITEM_DONE' : 'ONB_ITEM_NOT_REQUIRED', 'Onboarding', id, o.req_id, x.key, before, s.status, x.note);
+    });
+    writeRow_('Onboarding', o, { items: JSON.stringify(items), updated_at: now_() });
+    onbRecalc_(ctx, id);
+    return onbPendingForm_(ctx, id);
+  });
 }
 function onbUntick_(ctx, id, key, reason) {
   onbRequireItemRole_(ctx, onbRow_(id), key);

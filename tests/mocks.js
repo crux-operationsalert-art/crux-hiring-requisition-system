@@ -162,11 +162,20 @@ function cruxMock_(url, opt) {
   const dm = path.match(/^\/documents\/([^/?]+)$/);
   if (dm) { const id = decodeURIComponent(dm[1]); state.cruxDocReads = (state.cruxDocReads || 0) + 1;
     if (id === 'HR-042') return J(200, CRUX_HR042_());
+    if (id === 'HR-005') return J(200, { id: id, title: CRUX_DOC_TITLES_[id], owner: 'HR Head', version: '1.0', updated_at: '2026-12-24T18:12:32Z',
+      meta: { category: 'L1 – Policy', status: 'Version 1.0 – issued for adoption', effective: 'From the date of adoption', department: 'Human Resources', classification: 'CONFIDENTIAL – INTERNAL' },
+      sections: [{ h: 'Purpose', blocks: [{ p: 'Set working time, attendance, shifts, leave and holiday standards.' }] },
+        { h: 'Process map and responsibilities (RACI)', blocks: [{ fig: 1, caption: 'Attendance, Leave and Payroll Workflow' }, { t: { cols: ['Activity', 'HR Head', 'Employees'], raci: true, rows: [['Maintain Daily Attendance', 'A', 'R']] } }] },
+        { h: 'Working hours', blocks: [{ b: ['Monday to Saturday', '10:00 to 19:00', '60-minute lunch'] }, { odd: { x: 1 } }] }], html_url: 'https://crux-policy.test/api/documents/HR-005?format=html' });
     return CRUX_DOC_TITLES_[id] ? J(200, { id: id, title: CRUX_DOC_TITLES_[id], version: '1.0', sections: [] }) : J(404, { error: 'Unknown route. See GET /v1/ping.' }); }
+  if (path === '/books') { state.cruxBookLists = (state.cruxBookLists || 0) + 1; return J(200, { books: [
+    { key: 'role_PC-016', title: 'Branch Manager – Role Book', kind: 'role', ref: 'PC-016', file: 'CRUX_Role_Book_PC-016.pdf', pages: 539, bytes: 3682260, built: '2026-12-25 14:45' },
+    { key: 'client', title: 'Company Policies for Clients', kind: 'client', ref: null, file: 'CRUX_Company_Policies_for_Clients_V1.0.pdf', pages: 326, bytes: 2429151, built: '2026-12-25 14:45' },
+    { key: 'dept_CH-003', title: 'Operations – Department Book', kind: 'department', ref: 'CH-003', file: 'CRUX_Department_Book_CH-003.pdf', pages: 507, bytes: 3303010, built: '2026-12-25 14:46' }] }); }
   const pm = path.match(/^\/departments\/([^/?]+)$/);
   if (pm) return decodeURIComponent(pm[1]) === 'CH-003' ? J(200, { id: 'CH-003', name: 'Operations', title: 'Department Charter – Operations', book: 'dept_CH-003', roles: [{ id: 'PC-016', title: 'Branch Manager' }] }) : J(404, { error: 'Unknown route. See GET /v1/ping.' });
   const bm = path.match(/^\/books\/([^/?]+)$/);
-  if (bm) { const k = decodeURIComponent(bm[1]); return /^(role|dept)_/.test(k) ? J(200, { url: 'https://storage.test/books/' + k + '.pdf?token=signed', file: 'CRUX_Book_' + k + '.pdf', bytes: 3682260, pages: 539, built: '2026-12-25T00:00:00Z', expires_in: 600 }) : J(404, { error: 'no such book' }); }
+  if (bm) { const k = decodeURIComponent(bm[1]); return /^(role|dept)_|^client$/.test(k) ? J(200, { url: 'https://storage.test/books/' + k + '.pdf?token=signed', file: 'CRUX_Book_' + k + '.pdf', bytes: 3682260, pages: 539, built: '2026-12-25T00:00:00Z', expires_in: 600 }) : J(404, { error: 'no such book' }); }
   if (path === '/onboarding' && method === 'POST') { if (state.cruxPostFail) return J(500, { error: 'pack builder down' });
     const b = JSON.parse(opt.payload); state.cruxOnbN = (state.cruxOnbN || 0) + 1; const id = 'OB-' + state.cruxOnbN;
     (state.cruxOnb = state.cruxOnb || {})[id] = { status: 'sent', body: b };

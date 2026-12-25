@@ -216,6 +216,8 @@ VIEWS.docs = async p => {
   const head = h('div', {}, h('div', { class: 'row' }, h('div', { class: 'grow' }, h('h1', {}, 'HR Document Centre'), h('div', { class: 'muted' }, 'Exclusive HR access · employee and Business Associate documents are kept in separate libraries')),
     h('button', { class: 'primary', onclick: () => docNewModal({}) }, '+ New document')),
     meta.letterhead.length ? h('div', { class: 'alert' }, '⚠ Admin configuration needed before any document can be issued: ' + meta.letterhead.join('; ') + '. Admin → Settings.') : null,
+    h('div', { class: 'alert info small' }, 'Appointment letters, compensation annexures, KRA/KPI documents and policy acknowledgements now come from CRUX Policy, with the joining pack. ',
+      h('a', { onclick: () => go('gov', { tab: 'crux' }) }, 'Open the CRUX Policy library'), ' to read any policy or role book.'),
     h('div', { class: 'tabs' }, tabs.map(t => h('a', { class: t[0] === tab ? 'on' : '', onclick: () => go('docs', { tab: t[0] }) }, t[1]))));
   if (tab === 'templates') return h('div', {}, head, await tplView());
   if (tab === 'clauses') return h('div', {}, head, await clauseView());
@@ -427,6 +429,43 @@ async function onbStartModal(pre) {
   draw();
   modal('Start onboarding', body, [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Start', cls: 'primary', fn: (e, c) => act(e.target, () => call('onb.create', m), 'Onboarding started').then(o => { c(); m.kind === 'EMPLOYEE' && staff() ? go('journey', { onb: o.onb_id }) : go('onbDetail', { id: o.onb_id }); }) }]);
 }
+/** One window for everything still open on a hire's checklist: per item "Done" or "Not required", and only the detail Done needs (e.g. the HRMS employee ID). */
+async function onbPendingDlg(onbId, done) {
+  let f = await call('onb.pending', { id: onbId });
+  const pick = {}, notes = {}, body = h('div', { class: 'pend' });
+  const draw = () => {
+    body.innerHTML = '';
+    body.appendChild(h('div', { class: 'row', style: 'gap:8px;align-items:center;margin-bottom:10px' },
+      h('span', { class: 'badge ' + (f.items.length ? 'warn' : 'ok') }, f.done + ' of ' + f.total + ' done'), f.not_required ? h('span', { class: 'small muted' }, f.not_required + ' marked not required') : null,
+      h('span', { class: 'grow' }), f.items.length ? h('span', { class: 'small muted' }, 'Pick Done or Not required for each – only the details marked * are needed') : null));
+    if (f.pack && !f.pack.sent && !f.pack.skipped && f.items.some(i => /^(APPT_ISSUED|SIGNED_ACCEPTANCE|POLICY_ACK_RECEIVED)$/.test(i.key)))
+      body.appendChild(h('div', { class: 'alert info small' }, 'The CRUX Policy joining pack has not been e-mailed. The appointment-letter, signature and policy items tick themselves when it is e-mailed and signed – or settle them here if that was done outside the app (the hire page then stops asking for the pack).'));
+    if (!f.items.length) { body.appendChild(h('div', { class: 'alert ok' }, 'Nothing is pending – ' + f.subject_name + '\'s onboarding is complete.')); return; }
+    f.items.forEach(it => {
+      const choose = a => () => { pick[it.key] = pick[it.key] === a ? '' : a; draw(); };
+      const sel = pick[it.key] || '', canAny = it.can_done || it.can_nr;
+      const input = sel ? h('input', { class: 'pend-in', placeholder: sel === 'DONE' && it.ask ? it.ask + ' *' : sel === 'NR' ? 'Why it is not required (optional)' : 'Note (optional)', value: notes[it.key] || '',
+        oninput: e => { notes[it.key] = e.target.value; } }) : null;
+      body.appendChild(h('div', { class: 'pend-row' + (sel ? ' picked' : '') },
+        h('div', { class: 'grow' }, h('b', {}, it.label), it.owner !== 'HR' ? h('span', { class: 'small muted' }, ' · ' + (OWNER[it.owner] || it.owner)) : null,
+          it.hint ? h('div', { class: 'small muted' }, it.hint) : null, it.ask && sel !== 'DONE' ? h('div', { class: 'small muted' }, 'Done needs: ' + it.ask + ' *') : null, !canAny ? h('div', { class: 'small', style: 'color:var(--warn)' }, 'For ' + (OWNER[it.owner] || it.owner) + ' to settle') : null, input),
+        h('div', { class: 'pend-btns' }, it.can_done ? h('button', { type: 'button', class: 'sm' + (sel === 'DONE' ? ' ok' : ''), 'aria-pressed': String(sel === 'DONE'), onclick: choose('DONE') }, (sel === 'DONE' ? '✓ ' : '') + 'Done') : null,
+          it.can_nr ? h('button', { type: 'button', class: 'sm' + (sel === 'NR' ? ' on' : ''), 'aria-pressed': String(sel === 'NR'), onclick: choose('NR') }, (sel === 'NR' ? '✓ ' : '') + 'Not required') : null)));
+    });
+    const rest = f.items.filter(i => !i.final && (i.can_done || i.can_nr));
+    if (rest.length > 1) body.appendChild(h('div', { class: 'small', style: 'margin-top:8px' }, h('a', { onclick: () => { rest.forEach(i => { if (!pick[i.key]) pick[i.key] = i.can_done && !i.ask ? 'DONE' : ''; }); draw(); } }, 'Mark every item without a * as Done'), ' – then change any that are not required.'));
+  };
+  draw();
+  const save = (e, close) => act(e.target, async () => {
+    const items = Object.keys(pick).filter(k => pick[k]).map(k => ({ key: k, action: pick[k], note: notes[k] || '' }));
+    if (!items.length) throw new Error('Pick "Done" or "Not required" for at least one item.');
+    f = await call('onb.pendingSave', { id: onbId, items: items });
+    Object.keys(pick).forEach(k => delete pick[k]); Object.keys(notes).forEach(k => delete notes[k]);
+    if (!f.items.length) { close(); toast(f.subject_name + ' – onboarding complete'); } else { draw(); toast('Saved – ' + f.items.length + ' still open'); }
+    if (done) done();
+  }).catch(() => null);
+  modal('What is pending – ' + f.subject_name, body, [{ label: 'Close', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: save }]);
+}
 VIEWS.onbDetail = async p => {
   const o = await readCall('onb.get', { id: p.id }), hr = staff(), reload = () => go('onbDetail', { id: o.onb_id });
   const itemActions = it => {
@@ -437,7 +476,7 @@ VIEWS.onbDetail = async p => {
     if (it.can.untick) b.push(h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Re-open – ' + it.label, 'Reason'); if (n) act(e.target, () => call('onb.untick', { id: o.onb_id, key: it.key, reason: n }), 'Re-opened').then(reload); } }, 'Re-open'));
     if (it.can.upload) b.push(fileInput(f => call('onb.upload', { id: o.onb_id, key: it.key, file: f }).then(() => { toast('Uploaded'); reload(); }), 'Upload'));
     if (it.can.ack) b.push(h('button', { class: 'sm primary', onclick: async e => { const n = await ask('Acknowledge – ' + it.label, 'Type your full name to acknowledge', { input: true, value: S.me.name }); if (n) act(e.target, () => call('onb.ack', { id: o.onb_id, key: it.key, name: n }), 'Acknowledged').then(reload); } }, 'I acknowledge'));
-    if (it.can.exception) b.push(h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Request exception – ' + it.label, 'Reason (Admin must approve; this never silently bypasses the item)'); if (n) act(e.target, () => call('onb.exception', { id: o.onb_id, key: it.key, reason: n }), 'Exception requested – Admin notified').then(reload); } }, 'Exception'));
+    if (it.can.nr) b.push(h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Not required – ' + it.label, 'Why it does not apply to ' + o.subject_name + ' (optional)', { input: true, required: false }); if (n !== null) act(e.target, () => call('onb.pendingSave', { id: o.onb_id, items: [{ key: it.key, action: 'NR', note: n }] }), 'Marked not required').then(reload).catch(() => null); } }, 'Not required'));
     if (it.can.decideException) { b.push(h('button', { class: 'sm ok', onclick: async e => { const n = await ask('Approve exception', 'Comment', { required: false }); if (n !== null) act(e.target, () => call('onb.exceptionDecide', { id: o.onb_id, key: it.key, approve: true, comment: n }), 'Exception approved').then(reload); } }, 'Approve exception'),
       h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Reject exception', 'Reason'); if (n) act(e.target, () => call('onb.exceptionDecide', { id: o.onb_id, key: it.key, approve: false, comment: n }), 'Exception rejected').then(reload); } }, 'Reject')); }
     if (hr && it.type === 'doc') b.push(it.doc_id ? h('button', { class: 'sm', onclick: () => go('doc', { id: it.doc_id }) }, 'Open document') : h('button', { class: 'sm', onclick: e => act(e.target, () => call('doc.create', { doc_type: it.doc_type, onb_id: o.onb_id, req_id: o.req_id }), 'Draft created').then(d => go('doc', { id: d.doc_id })) }, 'Create draft'));
@@ -452,6 +491,7 @@ VIEWS.onbDetail = async p => {
         ...(o.payroll === 'CRUX' ? ['Monthly adjustment in BA claims', inr(o.monthly_recovery) + (o.claim_ref ? ' · ' + o.claim_ref : ''), 'Salary recovery record', o.rec_id || '—'] : []), 'BA', o.ba_firm || '—'),
       o.can.payroll ? h('button', { class: 'sm', style: 'margin-top:8px', onclick: () => onbPayrollModal(o, reload) }, 'Change payroll / amount') : null) : null,
     h('div', { class: 'card onbhead' }, h('div', {}, h('div', { class: 'small muted' }, 'HRMS Onboarding Status'), h('div', { class: 'big' }, sBadge(o.status, o.status_label))), h('div', { class: 'grow' }, bar(o.percent)),
+      (hr || has('FINANCE')) && o.pending.length ? h('button', { class: 'primary sm', id: 'onb-pending-btn', onclick: () => onbPendingDlg(o.onb_id, p.embedded && S.jr ? () => go('journey', { onb: o.onb_id, tab: 'jr-onb' }, true) : reload).catch(e => fail(e)) }, 'Update what is pending (' + o.pending.length + ')') : null,
       hr && packTypes.length ? h('button', { class: 'primary sm', onclick: e => act(e.target, () => call('doc.pack', { onb_id: o.onb_id, doc_types: packTypes }), '').then(x => { toast(x.created.length + ' draft(s) created' + (x.skipped.length ? '; ' + x.skipped.length + ' skipped' : '')); reload(); }) }, '✨ Generate document pack (' + packTypes.length + ')') : null,
       o.can.cancel ? h('button', { class: 'sm ghost', onclick: async e => { const n = await ask('Cancel onboarding', 'Reason'); if (n) act(e.target, () => call('onb.cancel', { id: o.onb_id, reason: n }), 'Cancelled').then(reload); } }, 'Cancel onboarding') : null),
     o.pending.length && !p.embedded ? h('div', { class: 'card' }, h('h2', {}, 'Pending (' + o.pending.length + ')'), h('div', { class: 'small muted' }, 'Click an item to go to where it is done.'), ftable([{ l: 'Item', f: x => h('a', { class: 'gov-link', role: 'button', onclick: () => onbGoItem(o, x) }, x.label + ' →') }, { l: 'Owner', f: x => OWNER[x.owner] + (hr && x.owner_email ? ' · ' + x.owner_email : '') }, { l: 'Status', f: x => sBadge(x.status) }, { l: 'Detail', f: x => h('span', { class: 'small' }, x.detail) }], o.pending)) : null,
