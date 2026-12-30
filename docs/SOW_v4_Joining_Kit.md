@@ -443,3 +443,5 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 **Open – needs CRUX Policy.** Filled copies of its letters as PDF (appointment letter, undertakings I-HR-03 / I-HR-05). When CRUX Policy can send them, its appointment letter replaces the HR tool's copy and the undertakings are attached too.
 
 **Verification.** Unit 176 / 222 / 143 (M10–M15), UI 58 / 42 / 43 / CRUX 31 (C24b, C24c, C27 updated; the CRUX demo server seeds the approved appointment-letter template as on the live sheet), route sweep 0 crude errors, live-data copy crawl 16 users / 0 errors. On the live-data copy the appointment-letter copy builds from the live template v2 for 5 of the 6 current hires; the sixth has no address or salary yet and is listed with that reason.
+
+**Status (30-Dec 18:38 IST).** Live: Version 58 (v7.11, commit 5a6eff4) on the same web-app deployment; updateFromGitHub (44 files at 5a6eff4) and setup() ran; the editor's source has the new functions and the live page loads (HTTP 200, e-mail window code served).
