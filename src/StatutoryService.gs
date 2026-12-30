@@ -300,13 +300,15 @@ function salPdf_(o, sal) {
   const place = (typeof kitPlaceFull_ === 'function' ? kitPlaceFull_(o) : '') || (typeof govPlace_ === 'function' ? govPlace_(o) : '') || o.location || '';
   const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:11pt;color:#1d2433;margin:28px}h1{font-size:16pt;color:#0b2a5b;margin:2px 0 10px}' +
     'h3{font-size:11.5pt;margin:16px 0 6px;color:#0b2a5b}table{border-collapse:collapse;width:100%}td,th{border:1px solid #dfe6f1;padding:6px 8px;text-align:left}th{background:#f1f5fb}.n{text-align:right}' +
-    'tr.t td{font-weight:bold;background:#f7f9fc}.muted{color:#5b6b85;font-size:9.5pt}</style></head><body><div class="muted">' + esc_(fullLegal_(lh)) + '</div><h1>Salary structure</h1>' +
+    'tr.t td{font-weight:bold;background:#f7f9fc}.muted{color:#5b6b85;font-size:9.5pt}.sig{margin-top:28px}.sig td{border:0;padding:0 24px 0 0;width:50%;vertical-align:bottom}.ln{border-top:1px solid #1d2433;width:75%;margin:44px 0 4px}</style></head><body>' +
+    '<div class="muted">' + esc_(fullLegal_(lh)) + '</div><h1>Compensation Annexure – salary structure</h1>' +
     '<table><tr><td>Employee</td><td>' + esc_(o.subject_name) + '</td></tr><tr><td>Designation</td><td>' + esc_(o.designation) + '</td></tr><tr><td>Place of work</td><td>' + esc_(place) + '</td></tr>' +
     '<tr><td>Effective from</td><td>' + esc_(longDate_(sal.effective_from || o.joining_date)) + '</td></tr></table>' +
     table('Earnings', r.earnings, ['Gross salary', r.gross_monthly, r.gross_annual]) + table('Deductions from your salary', r.deductions) +
     table('Paid by the Company in addition (part of CTC)', r.employer, ['Cost to company (CTC)', rc.ctc_monthly, rc.ctc_annual]) +
     '<h3>Estimated take-home</h3><table><tr><td>Gross salary less deductions</td><td class="n">' + f(rc.take_home_monthly) + ' a month</td><td class="n">' + f(rc.take_home_annual) + ' a year</td></tr></table>' +
     '<p class="muted">Income tax (TDS) is an estimate under the new tax regime and changes with your declarations. Statutory contributions follow the rules in force on the effective date. ' +
-    'These are the same figures as in your appointment letter in CRUX Policy (salary structure v' + num_(sal.version) + ').</p></body></html>';
-  return Utilities.newBlob(html, 'text/html', 'salary.html').getAs('application/pdf').setName('Salary structure – ' + String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf');
+    'These are the same figures as in your appointment letter in CRUX Policy (salary structure v' + num_(sal.version) + ').</p>' +
+    '<table class="sig"><tr><td><div class="ln"></div><b>For ' + esc_(shortLegal_(lh)) + '</b><br>Authorised signatory</td><td><div class="ln"></div><b>Accepted by the employee</b><br>' + esc_(o.subject_name) + '<br>Date:</td></tr></table></body></html>';
+  return Utilities.newBlob(html, 'text/html', 'salary.html').getAs('application/pdf').setName('Compensation Annexure – ' + String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf');
 }

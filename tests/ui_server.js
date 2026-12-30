@@ -5,7 +5,7 @@ const M = require('./mocks');
 const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService', 'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
-vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_ };', ctx);
+vm.runInContext(order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') + '\nglobalThis.__x = { api, setup, DB_, queueJobs_, finish_, withLock_, append_, TEMPLATE_SEED };', ctx);
 const X = ctx.__x, S = M.state, CID = 'test-client'; require('./cov')(X);
 const fresh = () => Object.assign(X.DB_, { cache: {}, ss: null, ssId: '', head: {}, pending: {}, dirty: {}, props: null, locked: false, actor: null });
 const api = (tok, m, a) => { fresh(); const out = X.api(tok, m, JSON.parse(JSON.stringify(a || {}))); fresh(); if (S.props.JOBS) { X.queueJobs_(); X.finish_(); } return out; };
@@ -110,6 +110,9 @@ if (process.argv.indexOf('--gov') > 0) {
 /* ---- optional CRUX Policy demo (node tests/ui_server.js 8768 --gov --crux): the link on the mock CRUX Policy, a Branch Manager ready to send ---- */
 if (process.argv.indexOf('--crux') > 0) {
   call(A, 'crux.connect', { url: 'https://crux-policy.test/api', key: 'test-crux-key-0001' });
+  // the approved appointment-letter template, as on the live sheet (the joining e-mail attaches a copy to print and sign)
+  X.withLock_(() => X.append_('Doc_Templates', { tpl_id: 'TPL-APPOINTMENT_LETTER-v2', version: 2, library: 'EMPLOYEE', doc_type: 'APPOINTMENT_LETTER', name: 'Letter of Appointment', body: X.TEMPLATE_SEED.APPOINTMENT_LETTER[0],
+    fields: X.TEMPLATE_SEED.APPOINTMENT_LETTER[1], signatories: '', ai_sections: '', status: 'APPROVED', is_current: 'TRUE', created_by: 'test', created_at: new Date().toISOString() })); X.finish_();
   const e = call(T.hr, 'gov.mdDirect', { requesting_authority: 'Mr. Virendra Pal, Managing Director', override_reason: 'Branch opening', employee: { name: 'Test Crux Hire', designation: 'Branch Manager', department: 'Operations',
     location: 'Pune, Maharashtra', personal_email: 'crux.hire.personal@example.com', joining_date: '2027-01-05', comp_basis: 'CTC', comp_amount: 420000, state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
   call(T.hr, 'gov.finalise', { id: e.record.onb_id, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876543210', curr_address: 'Flat 2, Lane 5, Kothrud, Pune 411038' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });

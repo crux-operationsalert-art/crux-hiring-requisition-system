@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { mailClean_, mailText_, cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_, onbTally_, onbRecalc_, DATA_FIXES_ };';
+  '\nglobalThis.__x = { mailClean_, mailText_, cruxApptCopy_, TEMPLATE_SEED, cruxBlocks_, cruxFigText_, cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_, onbTally_, onbRecalc_, DATA_FIXES_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -638,32 +638,51 @@ ok('L4. Every CRUX Policy role can be looked at: KRAs and KPIs, the documents re
     X.mailText_('<p>Hi&nbsp;<b>there</b></p><ul><li>one</li><li>two</li></ul><a href="https://x.test">site</a>') === 'Hi there\n\n• one\n• two\nsite (https://x.test)', X.mailText_('<p>Hi&nbsp;<b>there</b></p><ul><li>one</li><li>two</li></ul><a href="https://x.test">site</a>'));
 }
 
-// v7.10: the joining-pack e-mail suggests its attachments, in step with the pack the employee sees in the link
-{ const mf = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'Branch opening', employee: { name: 'Test Mail Files', designation: 'Branch Manager', department: 'Operations', location: 'Pune, Maharashtra',
+// v7.10 / v7.11: the joining-pack e-mail carries the documents to print and sign, in step with the pack the employee sees in the link
+{ // the HR tool's approved appointment-letter template (as on the live sheet; retired from the Document Centre, used here for the copy to sign)
+  if (!rows('Doc_Templates').some(t => t.doc_type === 'APPOINTMENT_LETTER' && t.is_current === 'TRUE')) { fresh(); X.append_('Doc_Templates', { tpl_id: 'TPL-APPOINTMENT_LETTER-v2', version: 2, library: 'EMPLOYEE', doc_type: 'APPOINTMENT_LETTER',
+    name: 'Letter of Appointment', body: X.TEMPLATE_SEED.APPOINTMENT_LETTER[0], fields: X.TEMPLATE_SEED.APPOINTMENT_LETTER[1], signatories: '', ai_sections: '', status: 'APPROVED', is_current: 'TRUE', created_by: 'test', created_at: new Date().toISOString() }); X.finish_(); }
+  const mf = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'Branch opening', employee: { name: 'Test Mail Files', designation: 'Branch Manager', department: 'Operations', location: 'Pune, Maharashtra',
     personal_email: 'mail.files@example.com', joining_date: '2027-01-21', comp_basis: 'CTC', comp_amount: 450000, comp_per: 'YEAR', state: 'MH', gender: 'F', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
   const MF = mf.record.onb_id;
   call(hr, 'gov.finalise', { id: MF, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876511111', curr_address: 'Flat 6, Lane 3, Wakad, Pune 411057' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
   const p0 = call(hr, 'gov.mailPreview', { id: MF }), A0 = r => p0.attachments.find(a => a.name.indexOf(r) === 0) || {};
-  ok('M10. Before the link is made the e-mail suggests the salary structure (ticked) and a copy of each document CRUX Policy lets be e-mailed; confidential or unclassified documents and the letters are listed as staying in the link',
-    p0.attachments[0].ref === 'salary' && p0.attachments[0].group === 'suggested' && p0.attachments[0].on && /same approved figures as the appointment letter/.test(p0.attachments[0].label) &&
-    A0('GOV-006').ref === 'doc:GOV-006' && A0('GOV-006').group === 'suggested' && /same version as in the link \(v1\.0, PUBLIC\)/.test(A0('GOV-006').label) &&
-    A0('HR-005').group === 'info' && /CONFIDENTIAL – INTERNAL, so no copy is e-mailed/.test(A0('HR-005').note) && A0('PC-016').group === 'info' && /no classification/.test(A0('PC-016').note) &&
-    ['I-HR-02', 'I-HR-03', 'I-HR-05'].every(x => A0(x).group === 'info' && /signed online in the link/.test(A0(x).note)) && /role's joining set/.test(p0.attach_note), JSON.stringify(p0.attachments.map(a => [a.name, a.group, a.on, a.note || a.label])));
+  ok('M10. The e-mail suggests the documents to print and sign, all ticked: the appointment letter (HR-tool copy with the same details), the compensation annexure, the role with its KRAs and KPIs, the code of conduct, the policies and the charters; the letters CRUX Policy fills in are listed as signed in the link',
+    p0.attachments.slice(0, 3).map(a => a.ref).join() === 'appt,salary,role' && p0.attachments.filter(a => a.group === 'suggested').every(a => a.on) &&
+    /same details as the appointment letter in the link \(ref\. CRUX\/HR\/AL\//.test(A0('Letter of Appointment').label) && A0('Compensation Annexure – Test Mail Files.pdf').ref === 'salary' &&
+    /KRAs and KPIs from CRUX Policy \(PC-016 v1\.0\)/.test(A0('Role, KRAs and KPIs').label) && A0('GOV-006').ref === 'doc:GOV-006' && A0('HR-005').ref === 'doc:HR-005' && /CONFIDENTIAL – INTERNAL – for the employee only/.test(A0('HR-005').label) &&
+    A0('PC-016').ref === 'doc:PC-016' && A0('CH-003').ref === 'doc:CH-003' && /HR tool's copy above goes until CRUX Policy can send this one/.test(A0('I-HR-02').note) && ['I-HR-03', 'I-HR-05'].every(x => A0(x).group === 'info' && /signed online in the link/.test(A0(x).note)) &&
+    /print them, sign where marked and hand them to HR on your joining day/.test(p0.html), JSON.stringify(p0.attachments.map(a => [a.name, a.group, a.on, a.note || a.label])));
   call(hr, 'gov.packLink', { id: MF }); const p1 = call(hr, 'gov.mailPreview', { id: MF });
-  ok('M10b. Once the link is made the list follows the pack exactly (its four items)', /In step with the link: the pack holds 4 item\(s\)/.test(p1.attach_note) && p1.attachments.filter(a => a.ref !== 'salary').map(a => a.name.split(' ')[0]).join() === 'GOV-006,HR-005,I-HR-02,I-HR-03', JSON.stringify(p1.attachments.map(a => a.name)));
-  const fS = call(hr, 'gov.mailFile', { id: MF, ref: 'salary' }), fD = call(hr, 'gov.mailFile', { id: MF, ref: 'doc:GOV-006' });
-  ok('M11. "View" makes the suggested file the same way it is sent: the salary structure and the document copy as PDFs; a file that is not offered, or a requester, is refused',
-    fS.name === 'Salary structure – Test Mail Files.pdf' && fS.mime === 'application/pdf' && /^%PDF/.test(Buffer.from(fS.base64, 'base64').toString()) && /^GOV-006 Code of Business Conduct.* v1\.0\.pdf$/.test(fD.name) &&
-    /not offered/.test(err(hr, 'gov.mailFile', { id: MF, ref: 'doc:HR-005' })) && /restricted|permission/.test(err(bm, 'gov.mailFile', { id: MF, ref: 'salary' })), JSON.stringify([fS.name, fD.name]));
+  ok('M10b. Once the link is made the documents follow the pack exactly (its items and versions)', /In step with the link: the pack holds 4 item\(s\)/.test(p1.attach_note) &&
+    p1.attachments.filter(a => /^doc:/.test(a.ref) || a.group === 'info').map(a => a.name.split(' ')[0]).join() === 'GOV-006,HR-005,I-HR-02,I-HR-03', JSON.stringify(p1.attachments.map(a => a.name)));
+  const nb = M.globals.Utilities.newBlob; let lastHtml = ''; M.globals.Utilities.newBlob = function (d, t) { if (t === 'text/html') lastHtml = String(d); return nb.apply(this, arguments); };
+  const fA = call(hr, 'gov.mailFile', { id: MF, ref: 'appt' }), hA = lastHtml, fS = call(hr, 'gov.mailFile', { id: MF, ref: 'salary' }), hS = lastHtml, fR = call(hr, 'gov.mailFile', { id: MF, ref: 'role' }), hR = lastHtml,
+    fD = call(hr, 'gov.mailFile', { id: MF, ref: 'doc:HR-005' }), hD = lastHtml;
+  M.globals.Utilities.newBlob = nb;
+  const pkF = X.cruxPack_(X.onbRow_(MF)).fields;
+  ok('M11. Each suggested file opens with View as it will be sent: the appointment letter carries the same reference, date of joining, place, gross, CTC, probation and notice as the pack, with signature blocks; the annexure, the role (KRAs with their KPIs) and the policy copy each end with a place to sign',
+    fA.name === 'Letter of Appointment – Test Mail Files.pdf' && hA.indexOf(pkF.ref) >= 0 && /LETTER OF APPOINTMENT|Letter of Appointment/.test(hA) && hA.indexOf('21-Jan-2027') >= 0 && hA.indexOf(pkF.location) >= 0 && hA.indexOf(Number(pkF.gross).toLocaleString('en-IN')) >= 0 &&
+    hA.indexOf(Number(pkF.ctc).toLocaleString('en-IN')) >= 0 && /probation for 3 months/.test(hA) && (hA.indexOf(pkF.notice + ' days&#39; notice') >= 0 || hA.indexOf(pkF.notice + " days' notice") >= 0) && /For the Company/.test(hA) && /Ms\. Test Mail Files/.test(hA) &&
+    fS.name === 'Compensation Annexure – Test Mail Files.pdf' && /Accepted by the employee/.test(hS) && /^Role, KRAs and KPIs – Branch Manager – Test Mail Files\.pdf$/.test(fR.name) && /Business and TAT/.test(hR) && /Cases closed vs received/.test(hR) && /Employee signature/.test(hR) &&
+    /^HR-005 /.test(fD.name) && /CONFIDENTIAL – INTERNAL – for the employee only/.test(hD) && /Maintain Daily Attendance/.test(hD) && /Employee signature/.test(hD) && /Figure 1 – Attendance, Leave and Payroll Workflow/.test(hD) && !/Figure Figure/.test(hD) && !/PDF book\) /.test(hD) &&
+    /not offered/.test(err(hr, 'gov.mailFile', { id: MF, ref: 'doc:XX-999' })) && /restricted|permission/.test(err(bm, 'gov.mailFile', { id: MF, ref: 'salary' })), JSON.stringify([fA.name, fS.name, fR.name, fD.name, hA.slice(0, 200)]));
   S.cruxDocVersion = { 'GOV-006': '1.1' }; Object.keys(S.cache || {}).filter(k => /^CRUX(META|DOCV):GOV-006/.test(k)).forEach(k => delete S.cache[k]);
   const p2 = call(hr, 'gov.mailPreview', { id: MF }), g2 = p2.attachments.find(a => /^GOV-006/.test(a.name)) || {}; S.cruxDocVersion = null; Object.keys(S.cache || {}).filter(k => /^CRUX(META|DOCV):GOV-006/.test(k)).forEach(k => delete S.cache[k]);
   ok('M12. If CRUX Policy changed a document after the pack was made, its copy is not offered (it would not match the link) and the window says why', g2.group === 'info' && /now has version 1\.1 but the link shows version 1\.0/.test(g2.note), JSON.stringify(g2));
   const rlF = (S.relay || []).length, p3 = call(hr, 'gov.mailPreview', { id: MF });
-  call(hr, 'gov.send', { id: MF, compose: { to: p3.to.join(), cc: p3.cc.join(', '), subject: p3.subject, html: p3.html, keep: ['salary', 'doc:GOV-006'] } });
+  call(hr, 'gov.send', { id: MF, compose: { to: p3.to.join(), cc: p3.cc.join(', '), subject: p3.subject, html: p3.html, keep: p3.attachments.filter(a => a.ref && a.on).map(a => a.ref).filter(r => r !== 'doc:HR-005') } });
   const sm = (S.relay || []).slice(rlF).pop() || { body: {} }, an = (sm.body.attachments || []).map(a => a.name);
-  ok('M13. The ticked suggestions go with the e-mail (salary structure and the document copy); nothing else is attached', an.length === 2 && an[0] === 'Salary structure – Test Mail Files.pdf' && /^GOV-006 /.test(an[1]) && (sm.body.attachments || []).every(a => a.mime === 'application/pdf'), JSON.stringify(an));
+  ok('M13. What stays ticked goes with the e-mail (here all but one policy): appointment letter, annexure, role, code of conduct', an.join('|') === ['Letter of Appointment – Test Mail Files.pdf', 'Compensation Annexure – Test Mail Files.pdf', 'Role, KRAs and KPIs – Branch Manager – Test Mail Files.pdf'].join('|') + '|' + an[3] && /^GOV-006 /.test(an[3]) && an.length === 4 &&
+    (sm.body.attachments || []).every(a => a.mime === 'application/pdf'), JSON.stringify(an));
+  // without an approved template the letter is listed, not attached
+  { const t = rows('Doc_Templates').find(x => x.doc_type === 'APPOINTMENT_LETTER' && x.is_current === 'TRUE'); fresh(); X.writeRow_('Doc_Templates', t, { status: 'PROPOSED' }); X.finish_();
+    const p4 = call(hr, 'gov.mailPreview', { id: MF }), a4 = p4.attachments.find(a => /^Letter of Appointment/.test(a.name)) || {};
+    fresh(); X.writeRow_('Doc_Templates', rows('Doc_Templates').find(x => x.tpl_id === t.tpl_id), { status: 'APPROVED' }); X.finish_();
+    ok('M14. If the HR tool\'s appointment-letter template is not approved, the letter is listed with the reason, not attached', a4.group === 'info' && /template is not approved/.test(a4.note), JSON.stringify(a4)); }  { const fb = X.cruxBlocks_([{ fig: 1, caption: 'Workflow' }, { fig: 'Figure 2', caption: 'Escalation' }]).map(b => b.fig);
+    ok('M15. Figure captions are said once, in the reader and on the printed copy', fb[0] === 'Figure 1 – Workflow (in the PDF book)' && fb[1] === 'Figure 2 – Escalation (in the PDF book)' &&
+      X.cruxFigText_(fb[0]) === 'Figure 1 – Workflow' && X.cruxFigText_('3') === 'Figure 3', JSON.stringify(fb)); }
 }
-
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

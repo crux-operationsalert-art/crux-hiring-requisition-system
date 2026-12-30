@@ -420,3 +420,26 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 | What stays in the link | Listed under "In the pack and read in the link – not attached", each with the reason: confidential/internal or unclassified documents, and letters (filled in and signed online – CRUX Policy cannot send a filled copy yet). |
 
 **Verification.** Unit 176 / 222 / 141 (M10–M13), UI 58 / 42 / 43 / CRUX 31 (C24b, C24c, C25 and C27 extended), route sweep 0 crude errors, live-data copy crawl 16 users / 0 errors.
+
+**Status (30-Dec 18:12 IST).** Live: Version 57 (v7.10, commit 0dbbb65); updateFromGitHub and setup() ran; the live page serves the suggested-attachments list.
+
+## v7.11 – 30-Dec-2026 (18:45 IST): the documents to print and sign go with the joining e-mail
+**Request (18:15).** "In the attachment don't miss the basic documents like the joining appointment letter, SOP with KPIs and KRAs, code of conduct etc. – the documents that are required to be signed and shared physically too." Choice on the appointment letter: **Both** – attach the HR tool's copy now (same details as the pack in the link) and switch to CRUX Policy's own filled copy once CRUX Policy can send it.
+
+**Conflict resolved.** v7.10 kept CONFIDENTIAL – INTERNAL documents out of the e-mail (internal documents are not sent to employees). The instruction above asks for exactly those documents (code of conduct and the policies in the pack) to go to the employee for physical signature. Decision: the documents in the employee's own joining pack are employee-facing; each copy is marked "<classification> – for the employee only". Documents outside the pack are still never attached.
+
+**Delivered.**
+| Document | What goes with the e-mail (ticked, marked "suggested", each with View) |
+|---|---|
+| Letter of Appointment | PDF made by the HR tool from its approved appointment-letter template and approved clauses, with the same details as the pack (ref, date, name, address, place of work, joining date, gross, CTC, probation, notice, company signatory). Company and employee signature blocks. If the template or a clause is not approved, or a detail is missing, it is listed with the reason instead. |
+| Compensation Annexure | The approved salary structure (was "Salary structure"), with "For the company – authorised signatory" and "Accepted by the employee" lines. |
+| Role, KRAs and KPIs | From CRUX Policy's role (the pack's role once the link is made): purpose, responsibilities, KRAs with their KPIs, acknowledgement and employee signature. |
+| Code of conduct, policies, charters / SOPs in the pack | A copy of each, the same version as the link, with an acknowledgement and signature block. |
+| Letters CRUX Policy fills in (appointment letter, undertakings) | Still signed online in the link; listed as "not attached" with the reason. |
+| E-mail text | Adds: "Copies of your appointment letter, salary structure, role and these documents are attached to this e-mail: please print them, sign where marked and hand them to HR on your joining day." |
+
+**Also fixed.** Figure captions in policy copies read "Figure 1 – …" once (were "Figure Figure 1 … (in the PDF book) (shown in CRUX Policy)"); a caption CRUX Policy already labels "Figure n" is no longer doubled in the reader either.
+
+**Open – needs CRUX Policy.** Filled copies of its letters as PDF (appointment letter, undertakings I-HR-03 / I-HR-05). When CRUX Policy can send them, its appointment letter replaces the HR tool's copy and the undertakings are attached too.
+
+**Verification.** Unit 176 / 222 / 143 (M10–M15), UI 58 / 42 / 43 / CRUX 31 (C24b, C24c, C27 updated; the CRUX demo server seeds the approved appointment-letter template as on the live sheet), route sweep 0 crude errors, live-data copy crawl 16 users / 0 errors. On the live-data copy the appointment-letter copy builds from the live template v2 for 5 of the 6 current hires; the sixth has no address or salary yet and is listed with that reason.

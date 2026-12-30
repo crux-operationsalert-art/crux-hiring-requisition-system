@@ -253,7 +253,7 @@ function cruxBlocks_(blocks) {
     if (typeof b.p === 'string') return out.push({ p: b.p.slice(0, 6000) });
     if (b.t && typeof b.t === 'object') return out.push({ t: { cols: (Array.isArray(b.t.cols) ? b.t.cols : []).slice(0, 12).map(x => cruxText_(x).slice(0, 300)),
       rows: (Array.isArray(b.t.rows) ? b.t.rows : []).slice(0, 300).map(r => (Array.isArray(r) ? r : [r]).slice(0, 12).map(x => cruxText_(x).slice(0, 2000))) } });
-    if (b.fig !== undefined) return out.push({ fig: 'Figure ' + cruxText_(b.fig).slice(0, 10) + (b.caption ? ' – ' + cruxText_(b.caption).slice(0, 300) : '') + ' (in the PDF book)' });
+    if (b.fig !== undefined) { const fn = cruxText_(b.fig).trim().slice(0, 20); return out.push({ fig: (/^fig(ure)?\b/i.test(fn) ? fn : 'Figure ' + fn) + (b.caption ? ' – ' + cruxText_(b.caption).slice(0, 300) : '') + ' (in the PDF book)' }); }
     const list = ['ol', 'ul', 'b', 'list', 'items', 'bullets'].map(k => b[k]).find(v => Array.isArray(v));
     if (list) return out.push({ ul: list.slice(0, 300).map(x => cruxText_(x).slice(0, 3000)).filter(Boolean), ol: Array.isArray(b.ol) });
     const txt = typeof b.text === 'string' ? b.text : typeof b.note === 'string' ? b.note : cruxText_(b);
@@ -469,13 +469,14 @@ function cruxPreflight_(ctx, onbId) {
     package: pk.sent_at ? { version: num_(pk.version) || 1, status: 'FINAL', email_status: 'SENT', sent_at: pk.sent_at } : null, pack: cruxPackView_(o),
     role: role, fields: fields ? cruxFieldsShown_(fields, lv) : null,
     level: lv ? { current: lv.label, how: lv.how, doc: terms.doc, version: terms.version, options: terms.levels.map(l => ({ label: l.label, text: 'probation ' + l.probation + ' days · notice ' + l.probation_notice + ' days in probation, ' + l.notice + ' days after' })) } : null,
-    attached: ['The employee\'s personal link to the joining pack in CRUX Policy (training first, then the documents to sign online); the salary structure is suggested as an attachment – you choose in the e-mail'], excluded: [],
+    attached: ['The employee\'s personal link to the joining pack in CRUX Policy (training first, then the documents to sign online), and copies to print and sign (appointment letter, compensation annexure, role with KRAs and KPIs, code of conduct and policies) – you review them in the e-mail'], excluded: [],
     audit: rd.audit, decisions: rd.decisions, review: rd.review, todo: rd.todo, missing: missing, policies_missing: [], warnings: rd.warnings,
     status: missing.length ? 'BLOCKED' : pk.sent_at ? 'ALREADY_SENT' : 'READY', need_build: false };
 }
 
 /** The welcome e-mail with the personal link. link: the real link, or null for the preview (the link is created when HR sends). */
-function cruxMail_(o, link, pk, role) {
+function cruxMail_(o, link, pk, role, opts) {
+  opts = opts || {};
   const hr = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', sal = salut_(o), dojL = longDate_(o.joining_date), place = kitPlaceFull_(o) || govPlace_(o), company = setting_('COMPANY_NAME') || 'Crux';
   const past = !!o.joining_date && String(o.joining_date).slice(0, 10) <= today_(), again = !!link && (pk.again !== undefined ? !!pk.again : (pk.previous || []).some(p => p.sent_at));
   const rows = [['Designation', o.designation], ['Department', o.department], ['Place of work', place], ['Reporting authority', o.reporting_to], ['Date of joining', dojL], ['HR contact', hr]].filter(r => r[1]);
@@ -487,7 +488,9 @@ function cruxMail_(o, link, pk, role) {
   const intro = (past ? 'Welcome aboard! Further to your joining on ' + dojL + ', your joining pack as ' + o.designation + ' is ready.' : 'We are delighted to confirm your appointment as ' + o.designation + '. Your joining pack is ready.') +
     ' It is in CRUX Policy, the Company\'s policy system, where you read and sign your documents online.';
   const steps = ['Open your personal link below. It is meant only for you – please do not forward it.', training ? 'Complete the short training first' + (course ? ' (' + course + ')' : '') + ' – you can sign once you have passed it.' : '',
-    'Read each document and sign it online' + (signDocs.length ? ': ' + signDocs.join(', ') + '.' : '.'), 'Please finish within seven days of receiving this e-mail.', 'For any question, reply to this e-mail – it reaches HR.'].filter(Boolean);
+    'Read each document and sign it online' + (signDocs.length ? ': ' + signDocs.join(', ') + '.' : '.'),
+    opts.copies ? 'Copies of your appointment letter, salary structure, role and these documents are attached to this e-mail: please print them, sign where marked and hand them to HR on your joining day.' : '',
+    'Please finish within seven days of receiving this e-mail.', 'For any question, reply to this e-mail – it reaches HR.'].filter(Boolean);
   const earlier = again ? 'This replaces the link we sent earlier – please use only the link in this e-mail.' : '';
   const href = link || '#', btnNote = link ? 'If the button does not open, copy this link into your browser: ' + link : 'Your personal link is created when HR sends this e-mail.';
   const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f1f3d;max-width:640px"><p>Dear ' + esc_((sal ? sal + ' ' : '') + o.subject_name) + ',</p><p>' + esc_(intro) + '</p>' + (earlier ? '<p><b>' + esc_(earlier) + '</b></p>' : '') +
@@ -516,12 +519,11 @@ function cruxPreviewParts_(o, pf) {
   const pk = cruxPack_(o), role = cruxRoleFor_(o); let rv = null;
   try { rv = role ? cruxRoleView_(cruxRoleDetail_(role.role_id)) : null; } catch (e) { rv = null; }
   const keep = cruxPackLive_(o, pk, role, pf.recipient);
-  return { pk: pk, role: role, rv: rv, keep: keep, mail: cruxMail_(o, MAIL_PACK_TOKEN_, keep ? pk : { version: num_(pk.version) + 1, again: !!pk.sent_at || (pk.previous || []).some(p => p.sent_at) }, rv) };
+  return { pk: pk, role: role, rv: rv, keep: keep, mail: cruxMail_(o, MAIL_PACK_TOKEN_, keep ? pk : { version: num_(pk.version) + 1, again: !!pk.sent_at || (pk.previous || []).some(p => p.sent_at) }, rv, { copies: true }) };
 }
-/* ---------------- The joining-pack e-mail's attachments, in step with the pack (v7.10) ---------------- */
-var CRUX_NO_MAIL_RE_ = /confidential|internal|restricted|secret|private|sensitive/i;
+/* ---------------- The joining-pack e-mail's attachments, in step with the pack (v7.10 / v7.11) ---------------- */
 function cruxFileName_(id, title, ver) { return (String(id || '') + ' ' + String(title || '')).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + (ver ? ' v' + ver : '') + '.pdf'; }
-/** A document's version and classification (small, kept six hours): enough to say whether a copy may be e-mailed and matches the pack. */
+/** A document's version and classification (small, kept six hours): enough to name its copy and check it matches the pack. */
 function cruxDocMeta_(ctx, id) {
   const c = CacheService.getScriptCache(), key = 'CRUXMETA:' + id, hit = J_(c.get(key) || '', null); if (hit && hit.id) return hit;
   const d = cruxDocRead_(ctx, { id: id }), out = { id: d.id, title: d.title, version: d.version, classification: (d.meta || {}).classification || '' };
@@ -529,42 +531,95 @@ function cruxDocMeta_(ctx, id) {
   return out;
 }
 /**
- * What the joining-pack e-mail can carry besides the link, in step with what the employee sees in it:
- * - the salary structure – the HR tool's own document, the approved figures the appointment letter prints – suggested and ticked;
- * - each document of the pack: a copy is offered only when CRUX Policy's classification lets it be e-mailed and (once the pack is
- *   made) only in the version the pack holds; letters are filled in and signed online – CRUX Policy cannot send a filled copy yet.
+ * The documents the joining-pack e-mail carries for the employee to print, sign and hand over – in step with the pack in the link:
+ * the appointment letter (the HR tool's copy, filled with exactly the details sent to CRUX Policy, until CRUX Policy can send its own),
+ * the compensation annexure (the approved salary structure), the role with its KRAs and KPIs (CRUX Policy's role, as in the pack) and a
+ * copy of every document of the pack (code of conduct, policies, charters) in the pack's version. Each is suggested and ticked; HR reviews
+ * (View) and unticks what should not go. The letters CRUX Policy fills in (undertakings, declarations) are listed as signed in the link.
  * → [{ ref, name, label, group: 'suggested' | 'info', on, note, blob }]
  */
 function cruxMailFiles_(ctx, o, pk, keep, rv) {
-  const out = [], sal = salCurrent_(o.onb_id); pk = pk || {};
-  if (sal && sal.status === 'APPROVED') out.push({ ref: 'salary', group: 'suggested', on: true, name: 'Salary structure – ' + String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf',
-    label: 'Your salary breakup – the same approved figures as the appointment letter in the link (structure v' + num_(sal.version) + ')', blob: () => salPdf_(o, sal) });
+  const out = [], sal = salCurrent_(o.onb_id), nm = String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim(); pk = pk || {};
+  let f = null; try { f = keep && pk.fields && pk.fields.ref ? pk.fields : cruxFields_(o); } catch (e) { f = null; }
+  if (f) {
+    const ap = cruxApptCopy_(o, f);
+    if (ap.error) out.push({ group: 'info', name: 'Letter of Appointment (copy to sign)', note: 'Not attached – ' + ap.error });
+    else out.push({ ref: 'appt', group: 'suggested', on: true, name: 'Letter of Appointment – ' + nm + '.pdf',
+      label: 'To print and sign – the HR tool\'s letter with the same details as the appointment letter in the link (ref. ' + f.ref + '; wording from the HR tool\'s approved template), until CRUX Policy can send its own',
+      blob: () => cruxApptPdf_(o, f) });
+  }
+  if (sal && sal.status === 'APPROVED') out.push({ ref: 'salary', group: 'suggested', on: true, name: 'Compensation Annexure – ' + nm + '.pdf',
+    label: 'Salary structure – the same approved figures as the appointment letter (structure v' + num_(sal.version) + ')', blob: () => salPdf_(o, sal) });
+  const role = keep && pk.role && (pk.role.kras || pk.role.responsibilities) ? pk.role : rv;
+  if (role && ((role.kras || []).length || (role.responsibilities || []).length)) out.push({ ref: 'role', group: 'suggested', on: true,
+    name: ('Role, KRAs and KPIs – ' + (role.title || o.designation) + ' – ' + nm).replace(/[\\/:*?"<>|]+/g, ' ') + '.pdf',
+    label: 'To read and sign – the role\'s purpose, responsibilities, KRAs and KPIs from CRUX Policy (' + (role.id || '') + (role.version ? ' v' + role.version : '') + ')', blob: () => cruxRolePdf_(o, role) });
   const rj = (rv && rv.joining) || ((pk.role || {}).joining) || {};
   const items = keep && (pk.items || []).length ? pk.items.map(x => ({ id: x.id, title: x.title, type: x.type, version: x.version }))
     : (rj.sign_docs || []).map(x => ({ id: x && x.id || x, title: x && x.title || '', type: 'document' })).concat((rj.instruments || []).map(x => ({ id: x && x.id || x, title: x && x.title || '', type: 'letter' })));
   items.forEach(x => {
     const id = String(x.id || '').trim().toUpperCase(), title = x.title || id; if (!id) return;
-    if (x.type === 'letter' || /^I-/.test(id)) return out.push({ group: 'info', name: id + ' ' + title, note: 'Filled in and signed online in the link – CRUX Policy cannot send a filled copy yet' });
+    if (x.type === 'letter' || /^I-/.test(id)) return out.push({ group: 'info', name: id + ' ' + title, note: id === 'I-HR-02' && out.some(a => a.ref === 'appt')
+      ? 'Filled in and signed online in the link – the HR tool\'s copy above goes until CRUX Policy can send this one' : 'Filled in and signed online in the link – CRUX Policy cannot send a filled copy yet' });
     let m = null; try { m = cruxDocMeta_(ctx, id); } catch (e) { return out.push({ group: 'info', name: id + ' ' + title, note: 'Read in the link – CRUX Policy could not be asked for a copy just now' }); }
-    const nm = id + ' ' + (m.title || title);
-    if (!m.classification) return out.push({ group: 'info', name: nm, note: 'Read and confirmed in the link – CRUX Policy gives it no classification, so no copy is e-mailed' });
-    if (CRUX_NO_MAIL_RE_.test(m.classification)) return out.push({ group: 'info', name: nm, note: 'Read and confirmed in the link – ' + m.classification + ', so no copy is e-mailed' });
-    if (keep && x.version && m.version && String(x.version) !== String(m.version)) return out.push({ group: 'info', name: nm, note: 'CRUX Policy now has version ' + m.version + ' but the link shows version ' + x.version + ' – a copy would not match, so none is attached' });
-    out.push({ ref: 'doc:' + id, group: 'suggested', on: true, name: cruxFileName_(id, m.title || title, m.version), label: 'Copy for reference – the same version as in the link (v' + (m.version || '?') + ', ' + m.classification + ')',
-      blob: () => cruxDocPdf_(ctx, id) });
+    const dn = id + ' ' + (m.title || title);
+    if (keep && x.version && m.version && String(x.version) !== String(m.version)) return out.push({ group: 'info', name: dn, note: 'CRUX Policy now has version ' + m.version + ' but the link shows version ' + x.version + ' – a copy would not match, so none is attached' });
+    out.push({ ref: 'doc:' + id, group: 'suggested', on: true, name: cruxFileName_(id, m.title || title, m.version),
+      label: 'Copy to read and sign – the same version as in the link (v' + (m.version || '?') + (m.classification ? ', ' + m.classification + ' – for the employee only' : '') + ')', blob: () => cruxDocPdf_(ctx, id, o) });
   });
   return out;
 }
-/** A CRUX Policy document as a PDF copy for reference – its sections, tables and lists – marked as a copy (the version to confirm is in the link). */
-function cruxDocPdf_(ctx, id) {
+/** The appointment letter from the HR tool's approved template and clauses, filled with the details sent to CRUX Policy (same reference and date). */
+function cruxApptCopy_(o, f) {
+  const tpl = tplCurrent_('APPOINTMENT_LETTER');
+  if (!tpl) return { error: 'the HR tool has no appointment-letter template' };
+  if (tpl.status !== 'APPROVED') return { error: 'the HR tool\'s appointment-letter template is not approved' };
+  const sl = salut_(o), fields = { 'emp.name': (sl ? sl + ' ' : '') + o.subject_name, 'emp.address': f.emp_addr, 'role.designation': o.designation, 'role.department': o.department, 'role.location': f.location,
+    'role.shift': 'as set out in the Company\'s Attendance, Working Hours, Shifts, Leave & Holiday Policy (HR-005)', 'terms.joining_date': f.join_date, 'terms.gross_monthly': f.gross, 'terms.ctc_annual': f.ctc,
+    'terms.probation_months': f.probation, 'terms.notice_days': f.notice };
+  const doc = { doc_id: f.ref, version: 1, issued_at: f.letter_date, body: tpl.body, fields: JSON.stringify(fields), clause_versions: '{}' }, r = docResolve_(doc, true);
+  if (r.missing.length) return { error: 'missing ' + r.missing.join(', ') };
+  if (r.proposed.length) return { error: 'clauses not approved yet: ' + r.proposed.join(', ') };
+  return { doc: doc, markup: r.markup };
+}
+function cruxApptPdf_(o, f) {
+  const ap = cruxApptCopy_(o, f); if (ap.error) throw new Error('Appointment letter copy: ' + ap.error);
+  const html = markupToHtml_(ap.markup, { title: 'Letter of Appointment – ' + o.subject_name, sigs: { COMPANY: { name: f.co_rep, designation: f.co_rep_role }, EMPLOYEE: { name: o.subject_name } } });
+  return Utilities.newBlob(html, 'text/html', 'appointment.html').getAs('application/pdf').setName('Letter of Appointment – ' + String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf');
+}
+/** The employee's signature block for a document copy that is printed, signed and handed over. */
+function cruxAckHtml_(o, what) {
+  return '<div style="margin-top:28px;page-break-inside:avoid"><p><i>I have read and understood ' + esc_(what) + ' and agree to follow it.</i></p>' +
+    '<table style="width:100%;border:0"><tr><td style="border:0;width:50%;padding:36px 24px 0 0;vertical-align:bottom"><div style="border-top:1px solid #1d2433;width:80%;margin-bottom:4px"></div><b>Employee signature</b><br>' + esc_(o.subject_name) + '</td>' +
+    '<td style="border:0;width:50%;padding:36px 0 0;vertical-align:bottom">Employee code: ' + esc_(o.employee_code || '') + '<br><br>Date: ____________</td></tr></table></div>';
+}
+/** The role from CRUX Policy – purpose, responsibilities, KRAs with their KPIs – as a page to read and sign. */
+function cruxRolePdf_(o, rv) {
+  const lh = letterhead_(), kpiText = n => ((rv.kpis || []).find(k => String(k.n) === String(n)) || {}).text || ('KPI ' + n);
+  const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:10.5pt;color:#1d2433;margin:28px}h1{font-size:15pt;color:#0b2a5b;margin:2px 0 8px}h2{font-size:12pt;color:#0b2a5b;margin:16px 0 6px}' +
+    'table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border:1px solid #dfe6f1;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f1f5fb}.muted{color:#5b6b85;font-size:9pt}</style></head><body>' +
+    '<div class="muted">' + esc_(fullLegal_(lh)) + ' · from CRUX Policy, role ' + esc_(rv.id || '') + (rv.version ? ' version ' + esc_(rv.version) : '') + '</div><h1>Role, responsibilities, KRAs and KPIs</h1>' +
+    '<table><tr><td style="width:30%">Employee</td><td>' + esc_(o.subject_name) + '</td></tr><tr><td>Role</td><td>' + esc_(rv.title || o.designation) + '</td></tr><tr><td>Department</td><td>' + esc_(rv.department || o.department || '') + '</td></tr>' +
+    (rv.reports_to ? '<tr><td>Reports to</td><td>' + esc_(rv.reports_to) + '</td></tr>' : '') + '</table>' +
+    (rv.purpose ? '<h2>Purpose of the role</h2><p>' + esc_(rv.purpose) + '</p>' : '') +
+    ((rv.responsibilities || []).length ? '<h2>Responsibilities</h2><ul>' + rv.responsibilities.map(x => '<li>' + esc_(x) + '</li>').join('') + '</ul>' : '') +
+    ((rv.kras || []).length ? '<h2>Key result areas (KRAs) and how they are measured (KPIs)</h2><table><tr><th style="width:6%">#</th><th style="width:34%">KRA</th><th>KPIs</th></tr>' +
+      rv.kras.map(k => '<tr><td>' + esc_(k.n) + '</td><td><b>' + esc_(k.title) + '</b>' + (k.desc ? '<br>' + esc_(k.desc) : '') + '</td><td>' + (k.kpis || []).map(n => esc_(kpiText(n))).join('<br>') + '</td></tr>').join('') + '</table>' : '') +
+    cruxAckHtml_(o, 'my role, responsibilities, KRAs and KPIs') + '</body></html>';
+  return Utilities.newBlob(html, 'text/html', 'role.html').getAs('application/pdf').setName(('Role, KRAs and KPIs – ' + (rv.title || o.designation) + ' – ' + o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ') + '.pdf');
+}
+/** A figure caption for the printed copy: "Figure 1 – caption", said once (the reader's blocks already carry "Figure" and "(in the PDF book)"). */
+function cruxFigText_(f) { let t = String(f === undefined || f === null ? '' : f).trim().replace(/\s*\(in the PDF book\)\s*$/i, ''); if (!/^figure\b/i.test(t)) t = 'Figure ' + t; return t; }
+/** A CRUX Policy document as a copy to read and sign – its sections, tables and lists, with the employee's signature block. */
+function cruxDocPdf_(ctx, id, o) {
   const d = cruxDocRead_(ctx, { id: id }), m = d.meta || {};
   const table = t => '<table>' + ((t.cols || []).length ? '<tr>' + t.cols.map(c => '<th>' + esc_(c) + '</th>').join('') + '</tr>' : '') + (t.rows || []).map(r => '<tr>' + [].concat(r).map(c => '<td>' + esc_(c) + '</td>').join('') + '</tr>').join('') + '</table>';
-  const block = b => b.p ? '<p>' + esc_(b.p) + '</p>' : b.ul ? '<ul>' + b.ul.map(x => '<li>' + esc_(x) + '</li>').join('') + '</ul>' : b.t ? table(b.t) : b.fig ? '<p class="muted">Figure ' + esc_(b.fig) + (b.caption ? ' – ' + esc_(b.caption) : '') + ' (shown in CRUX Policy)</p>' : '';
+  const block = b => b.p ? '<p>' + esc_(b.p) + '</p>' : b.ul ? '<ul>' + b.ul.map(x => '<li>' + esc_(x) + '</li>').join('') + '</ul>' : b.t ? table(b.t) : b.fig ? '<p class="muted">' + esc_(cruxFigText_(b.fig)) + (b.caption ? ' – ' + esc_(b.caption) : '') + ' – the picture is in CRUX Policy</p>' : '';
   const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:10.5pt;color:#1d2433;margin:28px}h1{font-size:16pt;color:#0b2a5b;margin:2px 0 8px}h2{font-size:12pt;color:#0b2a5b;margin:16px 0 6px}' +
     'table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border:1px solid #dfe6f1;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f1f5fb}.muted{color:#5b6b85;font-size:9pt}</style></head><body>' +
-    '<div class="muted">CRUX Policy · ' + esc_(d.id) + ' · version ' + esc_(d.version) + (m.classification ? ' · ' + esc_(m.classification) : '') + '</div><h1>' + esc_(d.title) + '</h1>' +
-    '<p class="muted">Copy for reference. The version you read and confirm is in CRUX Policy, through your personal link.</p>' +
-    (d.sections || []).map(x => (x.h ? '<h2>' + esc_(x.h) + '</h2>' : '') + (x.blocks || []).map(block).join('')).join('') + '</body></html>';
+    '<div class="muted">CRUX Policy · ' + esc_(d.id) + ' · version ' + esc_(d.version) + (m.classification ? ' · ' + esc_(m.classification) + ' – for the employee only' : '') + '</div><h1>' + esc_(d.title) + '</h1>' +
+    '<p class="muted">Copy to read and sign. The same version is in CRUX Policy, through your personal link.</p>' +
+    (d.sections || []).map(x => (x.h ? '<h2>' + esc_(x.h) + '</h2>' : '') + (x.blocks || []).map(block).join('')).join('') + (o ? cruxAckHtml_(o, 'this document (' + d.id + ' ' + d.title + ', version ' + d.version + ')') : '') + '</body></html>';
   return Utilities.newBlob(html, 'text/html', 'doc.html').getAs('application/pdf').setName(cruxFileName_(d.id, d.title, d.version));
 }
 /** "View" on a suggested attachment in the e-mail window: made the same way as when the e-mail goes. a: { id, ref } */
