@@ -106,7 +106,10 @@ with sync_playwright() as p:
     page.locator('.modal button', has_text='Close').click(); idle(page)
     # 30-Dec (v7.9): the joining-pack e-mail in the tool's e-mail window – make the link first, check it, change the e-mail, send
     page.locator('#gov-send-btn').click(); idle(page); page.wait_for_timeout(500)
-    page.locator('.modal button', has_text='Send now').click(); idle(page); page.wait_for_timeout(1000)
+    fm2 = page.locator('.modal').last.inner_text()
+    ok('C23c. A ready pack says so at the top and puts "Edit and send the e-mail" right under the checks (and in the footer)', 'Ready to send – edit and send the e-mail below.' in fm2 and
+       page.locator('#gov-mail-edit').is_enabled() and page.locator('.modal').last.locator('button', has_text='Edit and send the e-mail').count() == 2 and fm2.index('E-mail to the employee') < fm2.index('What CRUX Policy will print'), fm2[:400])
+    page.locator('#gov-mail-edit').click(); idle(page); page.wait_for_timeout(1000)
     mw = page.locator('.modal').last; t = mw.inner_text(); edb = mw.frame_locator('iframe.mw-ed').locator('body')
     page.locator('.modal').last.screenshot(path=f'{SHOTS}/c8_pack_window.png')
     ok('C24. The pack e-mail opens in the e-mail window: one To address (said so), CC, subject, the message with the personal-link marker, and "Make the link now"',

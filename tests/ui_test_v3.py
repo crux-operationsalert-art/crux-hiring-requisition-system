@@ -42,7 +42,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Complete the joining details (one form)').click(); idle(page)
     dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03_send_preflight_blocked.png', full_page=True)
     ok('U5. One click opens the joining-details form with the decisions and their options; no Send button yet',
-       'decisions are needed' in dlg and 'Fill from a document' in dlg and '11 November 2026' in dlg and '12 November 2026' in dlg and 'annual gross' in dlg and 'Provident Fund' in dlg and 'No attachments' in dlg and page.locator('.modal button', has_text='Send now').count() == 0)
+       'decisions are needed' in dlg and 'Fill from a document' in dlg and '11 November 2026' in dlg and '12 November 2026' in dlg and 'annual gross' in dlg and 'Provident Fund' in dlg and 'E-mail to the employee' in dlg and page.locator('#gov-mail-edit').is_disabled() and page.locator('.modal button', has_text='Send now').count() == 0)
     m = page.locator('.modal')
     m.locator('label', has_text='12 November 2026').locator('input').check(); m.locator('label', has_text='annual gross').locator('input').check()
     m.locator('label', has_text='Use the official email').locator('input').check()
@@ -54,7 +54,7 @@ with sync_playwright() as p:
     m.locator('button', has_text='Save the answers').click(); idle(page); page.wait_for_timeout(600)
     dlg = page.inner_text('.modal'); page.screenshot(path=f'{SHOTS}/03b_after_answers.png', full_page=True)
     ok('U5b. After saving the answers only the CRUX Policy link is left, said once; the mail would go FROM hr@ with no attachments; no Send button until the link is set up',
-       'Checks 6/7' in dlg and dlg.count('link is not set up') == 1 and 'From: hr@cruxindia.co.in' in dlg and 'No attachments' in dlg and page.locator('.modal button', has_text='Send now').count() == 0)
+       'Checks 6/7' in dlg and dlg.count('link is not set up') == 1 and 'From hr@cruxindia.co.in' in dlg and 'opens for editing once the items above are done' in dlg and page.locator('#gov-mail-edit').is_disabled())
     page.locator('.modal button', has_text='Close').last.click(); idle(page)
     # a hire whose HR-tool kit was e-mailed before 25-Dec-2026: on record, with a way to send a CRUX Policy pack instead
     lid = DEMO['legacy']; page.evaluate(f"go('journey', {{ onb: '{lid}' }})"); idle(page); page.wait_for_timeout(800)

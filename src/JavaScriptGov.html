@@ -441,7 +441,7 @@ function govSendDialog(o, pf, done) {
   const reason = h('input', { placeholder: 'Reason for sending again (required)' });
   const cx = !!pf.crux, rm = () => { const m = document.querySelector('.modal-bg'); if (m) m.remove(); };
   const head = h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', { class: 'badge ' + (pf.audit.score === pf.audit.max ? 'ok' : 'warn'), style: 'font-size:14px;padding:6px 10px' }, (cx ? 'Checks ' : 'Checklist ') + pf.audit.score + '/' + pf.audit.max),
-    h('b', {}, pf.status === 'READY' ? 'Ready to send.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.'));
+    h('b', {}, pf.status === 'READY' ? 'Ready to send – edit and send the e-mail below.' : pf.status === 'ALREADY_SENT' ? 'Already sent on ' + fmtDT(pf.package.sent_at) + '.' : pf.decisions.length ? 'A few decisions are needed first.' : 'Not ready – see below.'));
   const decs = pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi)] : null;
   const todo = (pf.todo || []).length ? [h('h3', {}, 'Also needed – fixed outside this form (' + pf.todo.length + ')'), h('div', {}, pf.todo.map(t => h('div', { class: 'row', style: 'gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eef1f6' },
     h('span', { class: 'grow small' }, t.text), t.action ? h('button', { class: 'sm', onclick: () => { rm(); govJump(o, t.key, done); } }, t.action + ' →') : null)))] : null;
@@ -464,26 +464,37 @@ function govSendDialog(o, pf, done) {
   const prints = cx && pf.fields ? h('details', { open: pf.status === 'READY' || null }, h('summary', {}, h('b', {}, 'What CRUX Policy will print in the pack')),
     kvTable(pf.fields.map(f => [f.label, shown(f)])),
     h('div', { class: 'small muted', style: 'margin-top:4px' }, 'From the joining details, CRUX Policy\'s standard terms and the approved salary structure. Anything wrong is corrected here or in the salary structure, never in CRUX Policy.')) : null;
-  const mail = [h('h3', {}, 'Email'), kvTable([['To', pf.recipient || '—'], ['Copy', pf.cc.join(', ')], [cx ? 'Carries' : 'Attached', pf.attached.join(' · ')]].concat(pf.excluded.length ? [['Never emailed', pf.excluded.join(' · ')]] : [])),
-    h('div', { class: 'alert ' + (pf.from_ok ? 'ok' : 'bad') + ' small', style: 'margin-top:8px' }, pf.from_ok ? 'From: ' + pf.sender + ' (' + pf.sent_via + ')' : 'Cannot send yet – ' + pf.from_note),
+  // the e-mail itself is changed in the e-mail window (To, CC, BCC, subject, message, attachments, links) – one button here and in the footer
+  const canMail = pf.status === 'READY' || pf.status === 'ALREADY_SENT', mailLbl = pf.status === 'ALREADY_SENT' ? '✉ Edit and send again' : '✉ Edit and send the e-mail';
+  let closeForm = null;
+  const openMail = el => act(el, async () => {
+    if (dirty.size) throw new Error('You changed something above – click "' + (cx ? 'Save changes' : 'Apply changes and regenerate') + '" first, then open the e-mail.');
+    if (pf.status === 'ALREADY_SENT' && !reason.value.trim()) throw new Error('Give the reason for sending again.');
+    const pv = await call('gov.mailPreview', { id: o.onb_id });
+    mailPreview(pv, { title: (cx ? 'Joining pack e-mail to ' : 'Joining kit e-mail to ') + pf.employee + ' – check before sending', sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail', canOpen: () => false,
+      makeLink: cx ? to => call('gov.packLink', { id: o.onb_id, to: to }) : null,
+      send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, compose: v }); toast('Sent to ' + v.to); if (closeForm) closeForm(); done(); } }); }, 'E-mail ready').catch(() => null);
+  const mail = [h('h3', {}, 'E-mail to the employee'),
+    h('div', { class: 'mw-pick' + (canMail ? '' : ' off') },
+      h('div', { class: 'grow' },
+        h('div', {}, h('b', {}, 'To '), pf.recipient || '—', pf.cc.length ? h('span', { class: 'muted' }, ' · copy to ' + pf.cc.length + (pf.cc.length === 1 ? ' person' : ' people')) : null, h('span', { class: 'muted' }, ' · ' + (cx ? 'carries the personal link to the pack' : pf.attached.length + ' attached'))),
+        h('div', { class: 'small muted', style: 'margin-top:2px' }, canMail ? 'Opens the e-mail here: change To, CC, BCC, the subject and the message, add or remove attachments and check the links' + (cx ? ' (make the personal link first if you want to test it)' : '') + ' – then send.'
+          : 'The e-mail opens for editing once the items above are done.')),
+      h('button', { class: 'primary', type: 'button', id: 'gov-mail-edit', disabled: canMail ? null : true, onclick: e => openMail(e.target) }, mailLbl)),
+    !pf.from_ok ? h('div', { class: 'alert bad small', style: 'margin-top:8px' }, 'Cannot send yet – ' + pf.from_note) : h('div', { class: 'small muted', style: 'margin-top:6px' }, 'From ' + pf.sender + ' (' + pf.sent_via + ')'),
     pf.status === 'ALREADY_SENT' ? reason : null];
   const notes = (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null;
   // CRUX Policy: what will be sent comes first; the boxes to change details fold away once everything is answered
-  const body = cx ? h('div', {}, head, salBtn, decs, todo, decs ? basis : null, blocking, role, lvl, prints, mail, review, review && !decs ? basis : null, notes)
-    : h('div', {}, head, salBtn, decs, todo, review, basis, blocking, mail, notes);
+  // ready: the e-mail comes right under the checks, so it is the next thing seen; otherwise after what still has to be done
+  const body = cx ? h('div', {}, head, salBtn, canMail ? mail : null, decs, todo, decs ? basis : null, blocking, role, lvl, prints, canMail ? null : mail, review, review && !decs ? basis : null, notes)
+    : h('div', {}, head, salBtn, canMail ? mail : null, decs, todo, review, basis, blocking, canMail ? null : mail, notes);
   const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
   if (pf.decisions.length || (pf.review || []).length) buttons.push({ label: cx ? (pf.decisions.length ? 'Save the answers' : 'Save changes') : pf.decisions.length ? 'Apply decisions and regenerate' : 'Apply changes and regenerate', cls: pf.decisions.length ? 'primary' : '', fn: (x, c) => act(x.target, async () => {
     const decisions = Object.keys(ans).filter(k => ans[k] && typeof ans[k] === 'object' && ans[k].key).map(k => ans[k]);
     const next = await call('gov.finalise', { id: o.onb_id, decisions: decisions, pf_applicable: ans.pf, tds_deduct: ans.tds, approve_salary: !!ans.approve, evidence: ev.value.trim() });
     c(); govSendDialog(o, next, done); }, cx ? 'Saved' : 'Decisions recorded – documents regenerated') });
-  if (pf.status === 'READY' || pf.status === 'ALREADY_SENT') buttons.push({ label: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send now', cls: 'primary', fn: (x, c) => act(x.target, async () => {
-    if (dirty.size) throw new Error('You changed something above – click "' + (cx ? 'Save changes' : 'Apply changes and regenerate') + '" first, then send.');
-    if (pf.status === 'ALREADY_SENT' && !reason.value.trim()) throw new Error('Give the reason for sending again.');
-    const pv = await call('gov.mailPreview', { id: o.onb_id });
-    mailPreview(pv, { title: (cx ? 'Joining pack e-mail to ' : 'Joining kit e-mail to ') + pf.employee + ' – check before sending', sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail', canOpen: () => false,
-      makeLink: cx ? to => call('gov.packLink', { id: o.onb_id, to: to }) : null,
-      send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, compose: v }); toast('Sent to ' + v.to); c(); done(); } }); }, 'E-mail ready') });
-  modal((cx ? 'Joining pack (CRUX Policy) – ' : 'Issue onboarding documents – ') + pf.employee, body, buttons);
+  if (canMail) buttons.push({ label: mailLbl, cls: 'primary', fn: x => openMail(x.target) });
+  closeForm = modal((cx ? 'Joining pack (CRUX Policy) – ' : 'Issue onboarding documents – ') + pf.employee, body, buttons);
 }
 const COMP_WORD = { NET: 'Take-home', GROSS: 'Gross', CTC: 'CTC' }, SAL_ST = { APPROVED: 'Approved', DRAFT: 'Draft – not approved', SUPERSEDED: 'Replaced' };
 /** The agreed salary in plain words: always a year and a month, so a monthly figure saved as yearly shows at once. */
