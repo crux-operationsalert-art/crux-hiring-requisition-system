@@ -445,3 +445,12 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 **Verification.** Unit 176 / 222 / 143 (M10–M15), UI 58 / 42 / 43 / CRUX 31 (C24b, C24c, C27 updated; the CRUX demo server seeds the approved appointment-letter template as on the live sheet), route sweep 0 crude errors, live-data copy crawl 16 users / 0 errors. On the live-data copy the appointment-letter copy builds from the live template v2 for 5 of the 6 current hires; the sixth has no address or salary yet and is listed with that reason.
 
 **Status (30-Dec 18:38 IST).** Live: Version 58 (v7.11, commit 5a6eff4) on the same web-app deployment; updateFromGitHub (44 files at 5a6eff4) and setup() ran; the editor's source has the new functions and the live page loads (HTTP 200, e-mail window code served).
+
+### v7.11.1 – 30-Dec-2026 (19:05 IST): audit fixes on the attachments
+Found in the final audit of v7.11 (both would have hit HR at send time):
+| Finding | Fix |
+|---|---|
+| A role whose pack holds more than 17 documents would suggest more than 20 files, and the hr@ relay takes at most 20 in one e-mail – the send would fail. | When the suggested files pass 20, the documents go together as one PDF ("Policies and documents to read and sign – <name>.pdf"): a contents page, then each document on its own pages with its own signature block. The appointment letter, annexure and role stay separate. |
+| Files added from the computer beyond the tenth were dropped without a word. | The window refuses the eleventh with a message; the server refuses more than 10 added files with the count. The 20-file limit is checked before any file is made, and the window warns when ticked + added files pass 20. |
+
+**Verification.** Unit 176 / 222 / 145 (M16 bundle, M17 limits), UI 58 / 42 / 44 (U18d) / CRUX 31, route sweep 0 crude errors, live-data copy crawl 16 users / 0 errors.

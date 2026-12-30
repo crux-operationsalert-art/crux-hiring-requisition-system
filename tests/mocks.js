@@ -158,7 +158,7 @@ function cruxMock_(url, opt) {
       kpis: [{ n: 1, text: 'Cases closed vs received' }, { n: 2, text: 'Cases within TAT %' }, { n: 3, text: 'Reports returned for rework %' }],
       processes: [{ doc: 'OPS-001', title: 'Case intake', steps: [], activities: [['Receive', 'R']] }, { doc: 'OPS-002', title: 'Field visit', steps: [], activities: [] }, { doc: 'OPS-003', title: 'Report', steps: [], activities: [] }],
       docs: { role: [r.id], forms: ['CHK-015', 'CHK-016'], related: [], approvals: [], processes: ['OPS-001'], department: [r.department] },
-      courses: { induction: 'One Crux – the induction' }, joining: { courses: ['induction'], training: 'induction', sign_docs: ['GOV-006', 'HR-005', r.id, r.department], instruments: ['I-HR-02', 'I-HR-03', 'I-HR-05'] }, book: r.book }); }
+      courses: { induction: 'One Crux – the induction' }, joining: { courses: ['induction'], training: 'induction', sign_docs: ['GOV-006', 'HR-005', r.id, r.department].concat(state.cruxExtraDocs || []), instruments: ['I-HR-02', 'I-HR-03', 'I-HR-05'] }, book: r.book }); }
   const dm = path.match(/^\/documents\/([^/?]+)$/);
   if (dm) { const id = decodeURIComponent(dm[1]); state.cruxDocReads = (state.cruxDocReads || 0) + 1;
     if (id === 'HR-042') return J(200, CRUX_HR042_());
@@ -169,6 +169,8 @@ function cruxMock_(url, opt) {
         { h: 'Working hours', blocks: [{ b: ['Monday to Saturday', '10:00 to 19:00', '60-minute lunch'] }, { odd: { x: 1 } }] }], html_url: 'https://crux-policy.test/api/documents/HR-005?format=html' });
     if (id === 'GOV-006') return J(200, { id: id, title: CRUX_DOC_TITLES_[id], version: (state.cruxDocVersion || {})[id] || '1.0', meta: { category: 'L0 – Code', classification: 'PUBLIC' },
       sections: [{ h: 'Our standards', blocks: [{ p: 'Act with integrity.' }, { b: ['Be honest', 'Protect client data'] }] }] });
+    if ((state.cruxExtraDocs || []).indexOf(id) >= 0) return J(200, { id: id, title: 'Extra Policy ' + id, version: '1.0', meta: { category: 'L1 – Policy', classification: 'CONFIDENTIAL – INTERNAL' },
+      sections: [{ h: 'Purpose', blocks: [{ p: 'The standard set by ' + id + '.' }] }] });
     return CRUX_DOC_TITLES_[id] ? J(200, { id: id, title: CRUX_DOC_TITLES_[id], version: '1.0', sections: [] }) : J(404, { error: 'Unknown route. See GET /v1/ping.' }); }
   if (path === '/books') { state.cruxBookLists = (state.cruxBookLists || 0) + 1; return J(200, { books: [
     { key: 'role_PC-016', title: 'Branch Manager – Role Book', kind: 'role', ref: 'PC-016', file: 'CRUX_Role_Book_PC-016.pdf', pages: 539, bytes: 3682260, built: '2026-12-25 14:45' },
@@ -183,7 +185,8 @@ function cruxMock_(url, opt) {
     (state.cruxOnb = state.cruxOnb || {})[id] = { status: 'sent', body: b };
     return J(200, { id: id, sign_url: 'https://crux-policy.test/sign/#t=' + id + '-tok', pack: 'S-000' + state.cruxOnbN, pack_id: state.cruxOnbN, pack_title: 'Joining documents – ' + b.designation, training: 'induction',
       items: [{ id: 'GOV-006', type: 'document', title: CRUX_DOC_TITLES_['GOV-006'], version: '1.0' }, { id: 'HR-005', type: 'document', title: CRUX_DOC_TITLES_['HR-005'], version: '1.0' },
-        { id: 'I-HR-02', type: 'letter', title: 'Appointment Letter', version: '1.0' }, { id: 'I-HR-03', type: 'letter', title: 'Confidentiality Undertaking (Employee)', version: '1.0' }],
+        { id: 'I-HR-02', type: 'letter', title: 'Appointment Letter', version: '1.0' }, { id: 'I-HR-03', type: 'letter', title: 'Confidentiality Undertaking (Employee)', version: '1.0' }]
+        .concat((state.cruxExtraDocs || []).map(x => ({ id: x, type: 'document', title: 'Extra Policy ' + x, version: '1.0' }))),
       status_url: 'https://crux-policy.test/api/onboarding/' + id }); }
   const om = path.match(/^\/onboarding\/([^/?]+)$/);
   if (om) { const x = (state.cruxOnb || {})[decodeURIComponent(om[1])]; if (!x) return J(404, { error: 'no such onboarding' });

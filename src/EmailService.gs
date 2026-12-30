@@ -370,6 +370,7 @@ function templateSave_(ctx, event, t) {
  * The server makes the e-mail; HR may change To / CC / BCC, the subject and the message, untick attachments and add files.
  * mailCompose_ applies those changes – checked first, so nothing is sent or written when something is wrong.
  * ------------------------------------------------------------------------------------------------------------------ */
+var MAIL_ATT_MAX_ = 20; // files in one e-mail (the hr@ relay's limit)
 var MAIL_PACK_TOKEN_ = '[[personal-link]]';
 var MAIL_UP_MAX_ = 10 * 1024 * 1024, MAIL_UP_TOTAL_ = 15 * 1024 * 1024, MAIL_RCPT_MAX_ = 500;
 var MAIL_UP_BLOCK_ = /\.(exe|bat|cmd|com|scr|pif|msi|msp|jar|js|jse|vbs|vbe|wsf|wsh|ps1|psm1|hta|cpl|lnk|reg|dll|apk|app|dmg|iso|sh|bin)$/i;
@@ -424,7 +425,9 @@ function mailCompose_(gen, c, rules) {
   (rules.tokens || []).forEach(t => { if (html.indexOf(t.token) < 0) throw new Error('The e-mail must keep ' + t.label + '. Put it back, or click "Reset to the original".'); });
   // attachments: the generated ones HR kept ticked, then the files HR added
   const keep = Array.isArray(c.keep) ? c.keep.map(String) : gAtt.map(a => a.ref), kept = gAtt.filter(a => keep.indexOf(String(a.ref)) >= 0);
-  const ups = (Array.isArray(c.uploads) ? c.uploads : []).slice(0, 10).map(u => {
+  const upIn = Array.isArray(c.uploads) ? c.uploads : [];
+  if (upIn.length > 10) throw new Error('At most 10 added files in one e-mail (' + upIn.length + ' added) – remove some.');
+  const ups = upIn.map(u => {
     const name = str_(u.name, 150).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_') || 'attachment';
     if (MAIL_UP_BLOCK_.test(name)) throw new Error(name + ': this kind of file cannot be attached (programs and scripts are blocked).');
     if (!/^[A-Za-z0-9+/=\s]+$/.test(String(u.b64 || '').slice(0, 400))) throw new Error(name + ': the file could not be read – add it again.');
@@ -443,8 +446,8 @@ function mailCompose_(gen, c, rules) {
   if (mailText_(html).replace(/\s+/g, ' ') !== mailText_(gen.html).replace(/\s+/g, ' ')) changes.push('message edited');
   const dropped = gAtt.filter(a => kept.indexOf(a) < 0); if (dropped.length) changes.push('not attached: ' + dropped.map(a => a.name).join(', '));
   if (ups.length) changes.push('added: ' + ups.map(b => b.getName() + ' (' + Math.max(1, Math.round(b.getBytes().length / 1024)) + ' KB)').join(', '));
+  if (kept.length + ups.length > MAIL_ATT_MAX_) throw new Error('Too many attachments (' + (kept.length + ups.length) + ') – at most ' + MAIL_ATT_MAX_ + ' in one e-mail. Untick or remove something.');
   const blobs = kept.map(a => a.blob()).concat(ups), all = blobs.reduce((n, b) => n + b.getBytes().length, 0);
-  if (blobs.length > 20) throw new Error('Too many attachments (' + blobs.length + ') – at most 20 in one e-mail.');
   if (all > 20 * 1024 * 1024) throw new Error('Attachments come to ' + (all / 1048576).toFixed(1) + ' MB – at most 20 MB in one e-mail. Untick or remove something.');
   return { to: to, cc: cc, bcc: bcc, subject: subject, html: html, plain: plain, attachments: blobs, kept: kept.map(a => a.ref), changes: changes, edited: changes.length > 0 };
 }

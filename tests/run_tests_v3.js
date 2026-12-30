@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { mailClean_, mailText_, cruxApptCopy_, TEMPLATE_SEED, cruxBlocks_, cruxFigText_, cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_, onbTally_, onbRecalc_, DATA_FIXES_ };';
+  '\nglobalThis.__x = { mailClean_, mailText_, mailCompose_, cruxApptCopy_, TEMPLATE_SEED, cruxBlocks_, cruxFigText_, cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_, onbTally_, onbRecalc_, DATA_FIXES_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -682,6 +682,33 @@ ok('L4. Every CRUX Policy role can be looked at: KRAs and KPIs, the documents re
     ok('M14. If the HR tool\'s appointment-letter template is not approved, the letter is listed with the reason, not attached', a4.group === 'info' && /template is not approved/.test(a4.note), JSON.stringify(a4)); }  { const fb = X.cruxBlocks_([{ fig: 1, caption: 'Workflow' }, { fig: 'Figure 2', caption: 'Escalation' }]).map(b => b.fig);
     ok('M15. Figure captions are said once, in the reader and on the printed copy', fb[0] === 'Figure 1 – Workflow (in the PDF book)' && fb[1] === 'Figure 2 – Escalation (in the PDF book)' &&
       X.cruxFigText_(fb[0]) === 'Figure 1 – Workflow' && X.cruxFigText_('3') === 'Figure 3', JSON.stringify(fb)); }
+  { // a pack with more documents than one e-mail carries (the relay takes 20 files)
+    const dropRole = () => Object.keys(S.cache || {}).filter(k => /^CRUXROLE:PC-016/.test(k)).forEach(k => delete S.cache[k]);
+    S.cruxExtraDocs = Array.from({ length: 17 }, (_, i) => 'XP-' + String(i + 1).padStart(3, '0')); dropRole();
+    const mb = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'Branch opening', employee: { name: 'Test Many Docs', designation: 'Branch Manager', department: 'Operations', location: 'Pune, Maharashtra',
+      personal_email: 'many.docs@example.com', joining_date: '2027-01-22', comp_basis: 'CTC', comp_amount: 450000, comp_per: 'YEAR', state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
+    const MB = mb.record.onb_id;
+    call(hr, 'gov.finalise', { id: MB, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876522222', curr_address: 'Flat 8, Lane 4, Baner, Pune 411045' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+    const q0 = call(hr, 'gov.mailPreview', { id: MB }), s0 = q0.attachments.filter(a => a.group === 'suggested'), b0 = s0.find(a => a.ref === 'docs') || {};
+    call(hr, 'gov.packLink', { id: MB }); const q1 = call(hr, 'gov.mailPreview', { id: MB }), s1 = q1.attachments.filter(a => a.group === 'suggested'), b1 = s1.find(a => a.ref === 'docs') || {};
+    const nb = M.globals.Utilities.newBlob; let lastHtml = ''; M.globals.Utilities.newBlob = function (d, t) { if (t === 'text/html') lastHtml = String(d); return nb.apply(this, arguments); };
+    const fB = call(hr, 'gov.mailFile', { id: MB, ref: 'docs' }), hB = lastHtml; M.globals.Utilities.newBlob = nb;
+    const r0 = (S.relay || []).length;
+    call(hr, 'gov.send', { id: MB, compose: { to: 'many.docs@example.com', cc: q1.cc.join(', '), subject: q1.subject, html: q1.html, keep: s1.map(a => a.ref) } });
+    const sm = (S.relay || []).slice(r0).pop() || { body: {} }, an = (sm.body.attachments || []).map(a => a.name);
+    ok('M16. More documents than one e-mail carries (20 files): the documents go as one PDF – a contents page, then each document on its own pages with its signature block – and the e-mail carries 4 files',
+      s0.length === 4 && b0.name === 'Policies and documents to read and sign – Test Many Docs.pdf' && /^21 documents in one file, as one e-mail carries at most 20 files/.test(b0.label) &&
+      s1.length === 4 && /^19 documents in one file/.test(b1.label) && fB.name === b0.name && (hB.match(/Employee signature/g) || []).length === 19 && (hB.match(/page-break-before:always/g) || []).length === 19 &&
+      /XP-017 Extra Policy XP-017 \(version 1\.0\)/.test(hB) && an.length === 4 && an.indexOf(b0.name) >= 0 && an.indexOf('Letter of Appointment – Test Many Docs.pdf') >= 0, JSON.stringify([s0.map(a => a.name), b0.label, b1.label, an]));
+    delete S.cruxExtraDocs; dropRole(); }
+  { // the relay's limits are checked before any file is made
+    const made = [], gen = { to: ['a.person@example.com'], cc: [], subject: 'S', html: '<p>Hello</p>', attachments: Array.from({ length: 15 }, (_, i) => ({ ref: 'r' + i, name: 'f' + i + '.pdf',
+      blob: () => { made.push(i); return M.globals.Utilities.newBlob('%PDF', 'application/pdf', 'f' + i + '.pdf'); } })) };
+    const up = n => Array.from({ length: n }, (_, i) => ({ name: 'scan' + i + '.pdf', mime: 'application/pdf', b64: Buffer.from('%PDF-1.4 ' + i).toString('base64') }));
+    const tryC = n => { try { X.mailCompose_(gen, { to: 'a.person@example.com', subject: 'S', html: '<p>Hello</p>', uploads: up(n) }); return ''; } catch (e) { return e.message; } };
+    const e1 = tryC(6), e2 = tryC(11);
+    ok('M17. One e-mail carries at most 20 files, of them at most 10 added from the computer: refused with the count before any file is made (no longer dropped without a word)',
+      /Too many attachments \(21\) – at most 20 in one e-mail\. Untick or remove something\./.test(e1) && /At most 10 added files in one e-mail \(11 added\) – remove some\./.test(e2) && made.length === 0, [e1, e2, made.length].join(' | ')); }
 }
 console.log(results.join('\n'));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

@@ -153,6 +153,11 @@ with sync_playwright() as p:
     ed = mw.frame_locator('iframe.mw-ed').locator('body'); ed.click(); ed.press('Control+End'); page.keyboard.type(' Please carry the JD.')
     mw.locator('input[type=file]').set_input_files({'name': 'JD.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4 jd'}); page.wait_for_timeout(500)
     added = 'JD.pdf' in mw.inner_text()
+    mw.locator('input[type=file]').set_input_files([{'name': f'scan{i}.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4 scan'} for i in range(10)]); page.wait_for_timeout(900)
+    rm = mw.locator('.mw-att button', has_text='Remove'); nup = rm.count(); tst = page.inner_text('#toast-root')
+    ok('U18d. At most 10 files can be added to one e-mail: the eleventh is not added and HR is told (nothing is dropped without a word)',
+       nup == 10 and 'scan9.pdf was not added – at most 10 added files in one e-mail' in tst and 'up to 10 files, 10 MB a file, 15 MB in all' in mw.inner_text(), json.dumps([nup, tst[:200]]))
+    for _ in range(nup - 1): rm.last.click(); page.wait_for_timeout(120)
     mw.locator('button', has_text='Send this e-mail').click(); idle(page); page.wait_for_timeout(900)
     mails = json.loads(urllib.request.urlopen(BASE + '/mails').read()); lm = mails[-1] if mails else {}; lo = lm.get('opts', {})
     names = [a.get('name') for a in (lo.get('attachments') or [])]

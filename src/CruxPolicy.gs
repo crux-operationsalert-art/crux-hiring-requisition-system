@@ -539,7 +539,7 @@ function cruxDocMeta_(ctx, id) {
  * → [{ ref, name, label, group: 'suggested' | 'info', on, note, blob }]
  */
 function cruxMailFiles_(ctx, o, pk, keep, rv) {
-  const out = [], sal = salCurrent_(o.onb_id), nm = String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim(); pk = pk || {};
+  let out = []; const sal = salCurrent_(o.onb_id), nm = String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim(); pk = pk || {};
   let f = null; try { f = keep && pk.fields && pk.fields.ref ? pk.fields : cruxFields_(o); } catch (e) { f = null; }
   if (f) {
     const ap = cruxApptCopy_(o, f);
@@ -567,6 +567,15 @@ function cruxMailFiles_(ctx, o, pk, keep, rv) {
     out.push({ ref: 'doc:' + id, group: 'suggested', on: true, name: cruxFileName_(id, m.title || title, m.version),
       label: 'Copy to read and sign – the same version as in the link (v' + (m.version || '?') + (m.classification ? ', ' + m.classification + ' – for the employee only' : '') + ')', blob: () => cruxDocPdf_(ctx, id, o) });
   });
+  // more copies than one e-mail carries (MAIL_ATT_MAX_ files): the documents go together as one PDF, each still with its own signature block
+  const docs = out.filter(a => a.ref && a.ref.indexOf('doc:') === 0);
+  if (out.filter(a => a.group === 'suggested').length > MAIL_ATT_MAX_ && docs.length > 1) {
+    const ids = docs.map(a => a.ref.slice(4)), at = out.indexOf(docs[0]);
+    out = out.filter(a => docs.indexOf(a) < 0);
+    out.splice(at, 0, { ref: 'docs', group: 'suggested', on: true, name: ('Policies and documents to read and sign – ' + nm).replace(/[\\/:*?"<>|]+/g, ' ') + '.pdf',
+      label: docs.length + ' documents in one file, as one e-mail carries at most ' + MAIL_ATT_MAX_ + ' files – the same versions as in the link, each with its own signature block (' + ids.join(', ') + ')',
+      blob: () => cruxDocsPdf_(ctx, ids, o, nm) });
+  }
   return out;
 }
 /** The appointment letter from the HR tool's approved template and clauses, filled with the details sent to CRUX Policy (same reference and date). */
@@ -610,17 +619,32 @@ function cruxRolePdf_(o, rv) {
 }
 /** A figure caption for the printed copy: "Figure 1 – caption", said once (the reader's blocks already carry "Figure" and "(in the PDF book)"). */
 function cruxFigText_(f) { let t = String(f === undefined || f === null ? '' : f).trim().replace(/\s*\(in the PDF book\)\s*$/i, ''); if (!/^figure\b/i.test(t)) t = 'Figure ' + t; return t; }
-/** A CRUX Policy document as a copy to read and sign – its sections, tables and lists, with the employee's signature block. */
-function cruxDocPdf_(ctx, id, o) {
+var CRUX_DOC_CSS_ = 'body{font-family:Arial,sans-serif;font-size:10.5pt;color:#1d2433;margin:28px}h1{font-size:16pt;color:#0b2a5b;margin:2px 0 8px}h2{font-size:12pt;color:#0b2a5b;margin:16px 0 6px}' +
+  'table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border:1px solid #dfe6f1;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f1f5fb}.muted{color:#5b6b85;font-size:9pt}';
+/** A CRUX Policy document's printable body – its sections, tables and lists, with the employee's signature block. */
+function cruxDocHtml_(ctx, id, o) {
   const d = cruxDocRead_(ctx, { id: id }), m = d.meta || {};
   const table = t => '<table>' + ((t.cols || []).length ? '<tr>' + t.cols.map(c => '<th>' + esc_(c) + '</th>').join('') + '</tr>' : '') + (t.rows || []).map(r => '<tr>' + [].concat(r).map(c => '<td>' + esc_(c) + '</td>').join('') + '</tr>').join('') + '</table>';
   const block = b => b.p ? '<p>' + esc_(b.p) + '</p>' : b.ul ? '<ul>' + b.ul.map(x => '<li>' + esc_(x) + '</li>').join('') + '</ul>' : b.t ? table(b.t) : b.fig ? '<p class="muted">' + esc_(cruxFigText_(b.fig)) + (b.caption ? ' – ' + esc_(b.caption) : '') + ' – the picture is in CRUX Policy</p>' : '';
-  const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:10.5pt;color:#1d2433;margin:28px}h1{font-size:16pt;color:#0b2a5b;margin:2px 0 8px}h2{font-size:12pt;color:#0b2a5b;margin:16px 0 6px}' +
-    'table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border:1px solid #dfe6f1;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f1f5fb}.muted{color:#5b6b85;font-size:9pt}</style></head><body>' +
-    '<div class="muted">CRUX Policy · ' + esc_(d.id) + ' · version ' + esc_(d.version) + (m.classification ? ' · ' + esc_(m.classification) + ' – for the employee only' : '') + '</div><h1>' + esc_(d.title) + '</h1>' +
+  const body = '<div class="muted">CRUX Policy · ' + esc_(d.id) + ' · version ' + esc_(d.version) + (m.classification ? ' · ' + esc_(m.classification) + ' – for the employee only' : '') + '</div><h1>' + esc_(d.title) + '</h1>' +
     '<p class="muted">Copy to read and sign. The same version is in CRUX Policy, through your personal link.</p>' +
-    (d.sections || []).map(x => (x.h ? '<h2>' + esc_(x.h) + '</h2>' : '') + (x.blocks || []).map(block).join('')).join('') + (o ? cruxAckHtml_(o, 'this document (' + d.id + ' ' + d.title + ', version ' + d.version + ')') : '') + '</body></html>';
-  return Utilities.newBlob(html, 'text/html', 'doc.html').getAs('application/pdf').setName(cruxFileName_(d.id, d.title, d.version));
+    (d.sections || []).map(x => (x.h ? '<h2>' + esc_(x.h) + '</h2>' : '') + (x.blocks || []).map(block).join('')).join('') + (o ? cruxAckHtml_(o, 'this document (' + d.id + ' ' + d.title + ', version ' + d.version + ')') : '');
+  return { d: d, body: body };
+}
+/** A CRUX Policy document as a copy to read and sign. */
+function cruxDocPdf_(ctx, id, o) {
+  const x = cruxDocHtml_(ctx, id, o);
+  return Utilities.newBlob('<html><head><meta charset="utf-8"><style>' + CRUX_DOC_CSS_ + '</style></head><body>' + x.body + '</body></html>', 'text/html', 'doc.html')
+    .getAs('application/pdf').setName(cruxFileName_(x.d.id, x.d.title, x.d.version));
+}
+/** Several CRUX Policy documents in one PDF (when one e-mail cannot carry a file each): a contents page, then each document on its own pages with its signature block. */
+function cruxDocsPdf_(ctx, ids, o, nm) {
+  const parts = ids.map(id => cruxDocHtml_(ctx, id, o));
+  const html = '<html><head><meta charset="utf-8"><style>' + CRUX_DOC_CSS_ + '</style></head><body><div class="muted">CRUX Policy</div><h1>Policies and documents to read and sign</h1>' +
+    '<p>' + esc_(o.subject_name) + ' – ' + parts.length + ' documents, the same versions as in CRUX Policy through your personal link. Each has its own signature block.</p><ol>' +
+    parts.map(x => '<li>' + esc_(x.d.id + ' ' + x.d.title) + ' (version ' + esc_(x.d.version) + ')</li>').join('') + '</ol>' +
+    parts.map(x => '<div style="page-break-before:always">' + x.body + '</div>').join('') + '</body></html>';
+  return Utilities.newBlob(html, 'text/html', 'docs.html').getAs('application/pdf').setName(('Policies and documents to read and sign – ' + nm).replace(/[\\/:*?"<>|]+/g, ' ') + '.pdf');
 }
 /** "View" on a suggested attachment in the e-mail window: made the same way as when the e-mail goes. a: { id, ref } */
 function cruxMailFile_(ctx, a) {

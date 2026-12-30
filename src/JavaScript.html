@@ -193,12 +193,17 @@ function mailPreview(p, o) {
     if (!atts.length && !ups.length) attBox.appendChild(h('div', { class: 'small muted' }, 'No attachments.'));
     if (info.length) attBox.appendChild(h('div', { class: 'mw-info' }, h('div', { class: 'small', style: 'font-weight:600;margin:10px 0 2px' }, 'In the pack and read in the link – not attached'),
       info.map(i => h('div', { class: 'small mw-irow' }, '📄 ', h('b', {}, i.name), h('span', { class: 'muted' }, ' – ' + (i.note || ''))))));
-    if (p.min_attach && atts.filter(x => x.on).length < p.min_attach) attBox.appendChild(h('div', { class: 'small mw-warn' }, 'Tick at least one letter – this e-mail sends the letters.')); };
+    if (p.min_attach && atts.filter(x => x.on).length < p.min_attach) attBox.appendChild(h('div', { class: 'small mw-warn' }, 'Tick at least one letter – this e-mail sends the letters.'));
+    const nFiles = atts.filter(x => x.on).length + ups.length;
+    if (nFiles > 20) attBox.appendChild(h('div', { class: 'small mw-warn' }, nFiles + ' files – one e-mail carries at most 20. Untick or remove some.')); };
+  let upPending = 0;
   const addFiles = files => { Array.from(files || []).forEach(f => {
       if (MAIL_BLOCK_RE.test(f.name)) return toast(f.name + ': programs and scripts cannot be attached.', true);
+      if (ups.length + upPending >= 10) return toast(f.name + ' was not added – at most 10 added files in one e-mail.', true);
       if (f.size > 10 * 1048576) return toast(f.name + ' is larger than 10 MB.', true);
       if (ups.reduce((n, u) => n + u.size, 0) + f.size > 15 * 1048576) return toast('Added files would come to more than 15 MB.', true);
-      const r = new FileReader(); r.onload = () => { ups.push({ name: f.name, mime: f.type || 'application/octet-stream', size: f.size, b64: String(r.result).split(',')[1] || '' }); drawAtts(); }; r.readAsDataURL(f); });
+      upPending++; const r = new FileReader(); r.onload = () => { upPending--; ups.push({ name: f.name, mime: f.type || 'application/octet-stream', size: f.size, b64: String(r.result).split(',')[1] || '' }); drawAtts(); };
+      r.onerror = () => { upPending--; toast(f.name + ' could not be read – add it again.', true); }; r.readAsDataURL(f); });
     upIn.value = ''; };
   drawAtts();
   // links and pictures in the message: Check (from the server) and Open
@@ -245,7 +250,7 @@ function mailPreview(p, o) {
       row('Subject', subIn)),
     h('div', { class: 'mw-sec' }, 'Message'), toolbar, frame,
     tok ? h('div', { class: 'small muted', style: 'margin-top:4px' }, tok + ' is replaced by the employee\'s own link when the e-mail goes – keep it in the message.') : null,
-    h('div', { class: 'mw-sec' }, 'Attachments', h('button', { type: 'button', class: 'sm', style: 'margin-left:10px', onclick: () => upIn.click() }, '+ Add files'), h('span', { class: 'small muted', style: 'margin-left:8px;font-weight:normal' }, 'up to 10 MB a file, 15 MB in all')), upIn, attBox,
+    h('div', { class: 'mw-sec' }, 'Attachments', h('button', { type: 'button', class: 'sm', style: 'margin-left:10px', onclick: () => upIn.click() }, '+ Add files'), h('span', { class: 'small muted', style: 'margin-left:8px;font-weight:normal' }, 'up to 10 files, 10 MB a file, 15 MB in all')), upIn, attBox,
     h('div', { class: 'mw-sec' }, 'Links'), linkBox,
     h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Sent from ' + p.from + ' – the copy stays in its Sent folder. Nothing goes until you press Send.'));
   wideModal(o.title || 'Check the e-mail before sending', body, [{ label: 'Cancel – do not send', fn: (e, c) => c() },
