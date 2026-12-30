@@ -390,18 +390,25 @@ function caseSend_(ctx, a) {
   // Sending after a preview: attach exactly the letters that were previewed (same refs), never new ones.
   const byRef = Array.isArray(a.refs) && a.refs.length ? a.refs.map(r => existing.find(x => x.ref === r && !x.emailed_to)) : null;
   if (byRef && byRef.some(x => !x)) throw new Error('These letters changed since the preview – open the preview again.');
-  const recs = byRef || types.map(t => (a.fresh ? null : existing.slice().reverse().find(x => x.type === t && !x.emailed_to)) || caseMakeDoc_(ctx, a.case_id, t));
+  let recs = byRef || types.map(t => (a.fresh ? null : existing.slice().reverse().find(x => x.type === t && !x.emailed_to)) || caseMakeDoc_(ctx, a.case_id, t));
   let emailed = '';
   if (a.email || a.preview) {
-    const to = str_(a.to, 120).toLowerCase() || d.email || s.email; if (!to || !isEmail_(to) || kitEmailProblem_(to)) throw new Error('Give a valid e-mail address for ' + s.name + (to ? ' (' + (kitEmailProblem_(to) || 'not valid') + ')' : '') + '.');
+    const fromWin = a.compose && a.email ? (mailAddrList_(a.compose.to).ok[0] || '') : '';   // sending from the e-mail window: its To is checked there
+    const to = str_(a.to, 120).toLowerCase() || fromWin || d.email || s.email; if (!fromWin && (!to || !isEmail_(to) || kitEmailProblem_(to))) throw new Error('Give a valid e-mail address for ' + s.name + (to ? ' (' + (kitEmailProblem_(to) || 'not valid') + ')' : '') + '.');
     const hrm = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', c = findById_('Staff_Cases', a.case_id);
     const subj = (prev ? 'Revised – please ignore the earlier e-mail – ' : '') + (c.kind === 'EXIT' ? { RESIGN_NOTICE: 'Resignation', RESIGN_SHORT: 'Resignation', ABSCONDED: 'Unauthorised absence', TERMINATED: 'Employment' }[c.subtype] + ' – ' : '') + recs.map(r => r.label).join(', ') + ' – ' + s.name;
     const body = caseMailBody_(c, s, recs, prev) + '\n\n' + signaturePlain_(signer_());
     const cc = a.cc_exact !== undefined ? emails_(str_(a.cc_exact, 2000)).filter(e => e !== to) : docCc_(to, branchCc_(s.branch).concat(emails_(str_(a.cc, 1000))));
-    if (a.preview) { const rt = hrRoute_(); return { preview: { from: hrAddr_(), route_ok: rt.ok, route_note: rt.ok ? '' : rt.note, to: to, cc: cc, reply_to: hrm, subject: subj.slice(0, 240), body: body,
-      attachments: recs.map(r => ({ ref: r.ref, label: r.label, name: r.name + '.pdf', pdf: r.pdf, signed_by: r.signed_by || '', signed: !!r.signed })), supersedes: prev ? prev.refs : [] } }; }
-    hrSend_(to, subj.slice(0, 240), body, { html: esc_(body).replace(/\n/g, '<br>'), cc: cc, replyTo: hrm, attachments: recs.map(r => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf')) });
-    emailed = to;
+    const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1d2433">' + esc_(body).replace(/\n/g, '<br>') + '</div>';
+    if (a.preview) { const rt = hrRoute_(); return { preview: { from: hrAddr_(), route_ok: rt.ok, route_note: rt.ok ? '' : rt.note, to: [to], cc: cc, bcc: [], reply_to: hrm, subject: subj.slice(0, 240), body: body, html: html,
+      attachments: recs.map(r => ({ ref: r.ref, label: r.label, name: r.name + '.pdf', pdf: r.pdf, signed_by: r.signed_by || '', signed: !!r.signed })), min_attach: 1, supersedes: prev ? prev.refs : [] } }; }
+    // HR's changes from the e-mail window (checked before anything is sent); unticked letters are not sent and stay unsent on the case
+    const comp = mailCompose_({ to: [to], cc: cc, bcc: [], subject: subj.slice(0, 240), html: html, plain: body, attachments: recs.map(r => ({ ref: r.ref, name: r.name + '.pdf', blob: () => DriveApp.getFileById(r.pdf).getBlob().setName(r.name + '.pdf') })) },
+      a.compose, { minAttach: 1, attachLabel: 'Tick at least one letter – this e-mail sends the letters.' });
+    hrSend_(comp.to, comp.subject, comp.plain, { html: comp.html, cc: comp.cc, bcc: comp.bcc, replyTo: hrm, attachments: comp.attachments });
+    recs = recs.filter(r => comp.kept.indexOf(r.ref) >= 0);
+    emailed = comp.to.join(', ');
+    if (comp.changes.length) a._edits = comp.changes.join('; ');
   }
   return withLock_(() => {
     const c = findById_('Staff_Cases', a.case_id), docs = J_(c.docs, []), h = J_(c.history, []), patch = {};
@@ -417,7 +424,7 @@ function caseSend_(ctx, a) {
       if (acc && !acc.done && st.past && recs.some(r => r.type === 'RELIEVING')) { Object.assign(acc, { done: true, note: 'Not issued separately – the last working day (' + longDate_(st.lwd) + ') had passed; relieving letter ' + recs.find(r => r.type === 'RELIEVING').ref + ' e-mailed to ' + emailed, by: ctx.email, at: now_() }); ticked = true; }
       if (ticked) patch.checklist = JSON.stringify(cl);
       if (c.kind === 'LETTER') Object.assign(patch, { status: 'CLOSED', closed_at: now_() });
-      audit_(ctx, 'STAFF_DOC_EMAILED', 'Staff_Cases', c.case_id, '', 'docs', '', recs.map(r => r.ref).join(', '), 'one e-mail to ' + emailed);
+      audit_(ctx, 'STAFF_DOC_EMAILED', 'Staff_Cases', c.case_id, '', 'docs', '', recs.map(r => r.ref).join(', '), 'one e-mail to ' + emailed + (a._edits ? ' · changed in the e-mail window: ' + a._edits : ''));
     } else if (c.kind === 'LETTER') Object.assign(patch, { status: 'CLOSED', closed_at: now_() });
     writeRow_('Staff_Cases', c, Object.assign(patch, { docs: JSON.stringify(docs), history: JSON.stringify(h) }));
     return Object.assign(staffGet_(ctx, c.staff_id), { last: { refs: recs.map(r => r.ref), pdf: recs[0].pdf, pdfs: recs.map(r => ({ ref: r.ref, pdf: r.pdf, label: r.label })), emailed_to: emailed } });

@@ -104,6 +104,29 @@ with sync_playwright() as p:
     page.locator('.modal button', has_text='Cancel').click(); page.wait_for_timeout(1500)
     ok('C23b. ... the form is back', page.locator('.modal').count() == 1 and 'Joining pack (CRUX Policy)' in page.inner_text('.modal'), page.inner_text('.modal')[:200] if page.locator('.modal').count() else 'no modal')
     page.locator('.modal button', has_text='Close').click(); idle(page)
+    # 30-Dec (v7.9): the joining-pack e-mail in the tool's e-mail window – make the link first, check it, change the e-mail, send
+    page.locator('#gov-send-btn').click(); idle(page); page.wait_for_timeout(500)
+    page.locator('.modal button', has_text='Send now').click(); idle(page); page.wait_for_timeout(1000)
+    mw = page.locator('.modal').last; t = mw.inner_text(); edb = mw.frame_locator('iframe.mw-ed').locator('body')
+    page.locator('.modal').last.screenshot(path=f'{SHOTS}/c8_pack_window.png')
+    ok('C24. The pack e-mail opens in the e-mail window: one To address (said so), CC, subject, the message with the personal-link marker, and "Make the link now"',
+       'Joining pack e-mail to Test Crux Hire' in t and mw.locator('input.mw-in').first.input_value() == 'crux.hire.personal@example.com' and 'one address' in t and '[[personal-link]]' in edb.inner_html() and
+       mw.locator('button', has_text='Make the link now').count() == 1, t[:600])
+    mw.locator('button', has_text='Make the link now').click(); idle(page); page.wait_for_timeout(800); lk = mw.inner_text()
+    ok('C25. "Make the link now" makes the link in CRUX Policy and checks it: the real link shows; CRUX Policy has the pack; the signing site answers',
+       'https://crux-policy.test/sign/#t=' in lk and 'CRUX Policy has this pack – ready, not e-mailed yet · the signing site answers' in lk, lk[-900:])
+    edb.evaluate("b => { b.innerHTML = b.innerHTML.split('[[personal-link]]').join('#'); }")
+    mw.locator('button', has_text='Send this e-mail').click(); page.wait_for_timeout(900); tt = page.inner_text('#toast-root')
+    ok('C26. Without the personal link the e-mail is not sent', 'must keep the employee' in tt and 'Joining pack e-mail to Test Crux Hire' in page.locator('.modal').last.inner_text(), tt)
+    mw.locator('button', has_text='Reset to the original').click(); page.wait_for_timeout(400)
+    if 'Please confirm' in page.locator('.modal').last.inner_text(): page.locator('.modal').last.locator('button', has_text='Yes, reset').click(); page.wait_for_timeout(300)
+    mw = page.locator('.modal').last; back = '[[personal-link]]' in mw.frame_locator('iframe.mw-ed').locator('body').inner_html()
+    mw.locator('input.mw-sub').fill('Welcome to Crux – your joining pack (UI test)')
+    mw.locator('button', has_text='Send this e-mail').click(); idle(page); page.wait_for_timeout(1200)
+    mails = json.loads(urllib.request.urlopen(BASE + '/mails').read()); lm = mails[-1] if mails else {}; hb = (lm.get('opts') or {}).get('htmlBody') or ''
+    ok('C27. "Reset to the original" puts the link back; sent from the window with the edited subject and the real personal link in place of the marker',
+       back and lm.get('subject') == 'Welcome to Crux – your joining pack (UI test)' and 'https://crux-policy.test/sign/#t=' in hb and '[[personal-link]]' not in hb and lm.get('to') == 'crux.hire.personal@example.com',
+       json.dumps([back, lm.get('subject'), lm.get('to')]))
     ok('C7. No script errors in the browser', not errors, errors[:5])
     b.close()
 print('\n'.join(results)); print(f"\n{sum(r.startswith('PASS') for r in results)} passed, {sum(r.startswith('FAIL') for r in results)} failed")

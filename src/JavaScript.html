@@ -15,7 +15,7 @@ function h(tag, a, ...kids) {
   list.forEach(c => { if (c === null || c === undefined || c === false) return; el.appendChild(c instanceof Node ? c : document.createTextNode(String(c))); });
   return el;
 }
-const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats|pending)|gov\.(dashboard|employees|employee|preflight|download)|sal\.(preview|list)|stat\.list|charge\.(view|mis|xlsx)|inv\.(list|pdf)|staff\.(list|get|file)|cand\.(list|resume|mine)|sign\.list|hiring\.list|journey\.get|banner\.(recipients|preview)|gov\.mailPreview|crux\.(status|role|book|books|doc|roles|roleView))$/;
+const READ_RE = /^(me\.get|req\.(listMine|list|queue|get|suggest|calc|pdf|download)|report\.|jd\.(list|get|file)|rate\.(list|lookup|suggest)|recv\.list|und\.view|email\.(log|templates)|admin\.(settings|users|lookups|audit|undTemplates|routing)|storage\.info|ai\.|auth\.start|doc\.(types|list|get|preview|download|party|stats)|tpl\.(list|history)|clause\.list|onb\.(list|get|download|stats|pending)|gov\.(dashboard|employees|employee|preflight|download)|sal\.(preview|list)|stat\.list|charge\.(view|mis|xlsx)|inv\.(list|pdf)|staff\.(list|get|file)|cand\.(list|resume|mine|mailPreview)|mail\.checkLinks|sign\.list|hiring\.list|journey\.get|banner\.(recipients|preview)|gov\.mailPreview|crux\.(status|role|book|books|doc|roles|roleView))$/;
 const RC = {}; // last result of each screen's read, shown instantly while a fresh copy loads
 function call(method, args) {
   if (!READ_RE.test(method)) Object.keys(RC).forEach(k => delete RC[k]); // any change → screens reload fresh
@@ -128,34 +128,128 @@ function fileToPayload(f) {
   return new Promise((res, rej) => { if (!f) return rej(new Error('Choose a file.')); if (f.size > 10 * 1024 * 1024) return rej(new Error('File exceeds 10 MB.'));
     const r = new FileReader(); r.onload = () => res({ name: f.name, mimeType: f.type, base64: String(r.result).split(',')[1] }); r.onerror = () => rej(new Error('Could not read file.')); r.readAsDataURL(f); });
 }
-/** Shows an e-mail exactly as it will go – From, To, CC, BCC, Reply-to, subject, body with signature, attachments – before anything is sent.
- *  p: preview from the server; o: { title, open(att) → {name,mime,base64}|{mime:'text/html',html}, inline: { cid: dataUrl }, send({to, cc}) , editTo, editCc, sendLabel } */
+/**
+ * The e-mail window (v7.9): every e-mail HR sends is checked and changed here, inside the tool, before it goes from hr@.
+ * To, CC, BCC, the subject and the message can be changed; each attachment ticked or unticked, files added from the computer;
+ * every link in the message listed with Check (from the server) and Open. For the joining pack, the employee's personal link
+ * can be made first ("Make the link now") and checked through CRUX Policy.
+ * p: the server's e-mail { from, route_ok, route_note, to, cc, bcc, subject, html | body, attachments [{ ref, label, name, signed_by, signed }],
+ *    tokens [{ token, label }], pack { made, sign_url }, single_to, onb_id, min_attach, note, already_sent }
+ * o: { title, sendLabel, send(compose) → Promise, open(att) → Promise<file>, canOpen(att), inline { cid: dataUrl }, makeLink(to) → Promise }
+ */
+const MAIL_BLOCK_RE = /\.(exe|bat|cmd|com|scr|pif|msi|msp|jar|js|jse|vbs|vbe|wsf|wsh|ps1|psm1|hta|cpl|lnk|reg|dll|apk|app|dmg|iso|sh|bin)$/i;
 function mailPreview(p, o) {
-  const toIn = h('input', { type: 'email', value: [].concat(p.to || []).join(', '), style: 'width:100%' }), ccIn = h('textarea', { rows: 2, style: 'width:100%;font-size:12px' }, (p.cc || []).join(', '));
-  let html = p.html || '<pre style="font-family:Arial,sans-serif;font-size:14px;white-space:pre-wrap;margin:0">' + String(p.body || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</pre>';
-  Object.keys(o.inline || {}).forEach(k => { html = html.split('cid:' + k).join(o.inline[k]); });
-  const frame = h('iframe', { srcdoc: '<base target="_blank"><body style="margin:12px;font-family:Arial,sans-serif">' + html + '</body>', style: 'width:100%;height:42vh;border:1px solid #dfe6f1;border-radius:6px;background:#fff' });
-  const row = (k, v) => h('tr', {}, h('td', { style: 'width:90px;padding:4px 8px 4px 0;vertical-align:top;color:#5b6b82' }, k), h('td', { style: 'padding:4px 0' }, v));
-  const atts = (p.attachments || []).map((a, i) => h('div', { class: 'row', style: 'gap:8px;align-items:center;padding:3px 0' }, h('span', {}, '📎'),
-    h('span', { class: 'grow' }, h('b', {}, a.name), h('span', { class: 'small muted' }, ' – ' + a.label + (a.signed_by ? ' · signed ' + a.signed_by + (a.signed ? ' (signature + stamp)' : ' (no signature image)') : ''))),
-    o.open && !a.inline ? h('button', { class: 'sm', onclick: () => docViewer('Attachments – ' + (p.subject || ''), p.attachments.filter(x => !x.inline).map(x => ({ label: x.label, get: () => o.open(x) })), p.attachments.filter(x => !x.inline).indexOf(a)) }, 'Open') : null));
-  const body = h('div', {},
+  o = o || {};
+  const list = v => [].concat(v || []).filter(Boolean).join(', '), tokens = p.tokens || [], tok = tokens[0] && tokens[0].token, pack = Object.assign({ made: false, sign_url: '' }, p.pack || {});
+  const esc = t => String(t || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const orig = p.html || '<div style="font-family:Arial,sans-serif;font-size:14px">' + esc(p.body).replace(/\n/g, '<br>') + '</div>';
+  const show = html => { Object.keys(o.inline || {}).forEach(k => { html = html.split('cid:' + k).join(o.inline[k]); }); return html; };
+  const unshow = html => { Object.keys(o.inline || {}).forEach(k => { html = html.split(o.inline[k]).join('cid:' + k); }); return html; };
+  const toIn = h('input', { class: 'mw-in', value: list(p.to), placeholder: p.single_to ? 'One e-mail address' : 'name@example.com, …', autocomplete: 'off' });
+  const ccIn = h('textarea', { class: 'mw-in', rows: 1 }, list(p.cc)), bccIn = h('textarea', { class: 'mw-in', rows: 1 }, list(p.bcc)), subIn = h('input', { class: 'mw-in mw-sub', value: p.subject || '' });
+  const origTo = list(p.to).toLowerCase(), toNote = h('div', { class: 'small mw-note' });
+  const badOf = v => String(v || '').split(/[,;\s]+/).filter(Boolean).filter(x => !/^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[A-Za-z]{2,}$/.test(x));
+  const checkAddr = el => { const bad = badOf(el.value); el.classList.toggle('bad', bad.length > 0); el.title = bad.length ? 'Not an e-mail address: ' + bad.join(', ') : ''; return bad; };
+  const grow = el => { if (el.tagName !== 'TEXTAREA') return; el.style.height = '38px'; el.style.height = Math.min(160, el.scrollHeight + 2) + 'px'; el.style.overflowY = el.scrollHeight > 158 ? 'auto' : 'hidden'; };
+  [toIn, ccIn, bccIn].forEach(el => el.addEventListener('input', () => { checkAddr(el); grow(el); if (el === toIn) noteTo(); }));
+  setTimeout(() => [ccIn, bccIn].forEach(grow), 60);
+  const noteTo = () => { const v = toIn.value.trim().toLowerCase();
+    toNote.textContent = p.single_to && v && v !== origTo ? 'A new personal link is made for this address when you send (or "Make the link now"); the employee\'s e-mail on the record changes too.' : p.single_to ? 'The pack goes to the employee only – one address. Put others in CC.' : ''; };
+  noteTo();
+  const showBcc = h('a', { class: 'small mw-link', role: 'button', onclick: () => { bccRow.style.display = ''; showBcc.style.display = 'none'; grow(bccIn); bccIn.focus(); } }, '+ BCC');
+  const bccRow = h('tr', { style: (p.bcc || []).length ? '' : 'display:none' }, h('td', { class: 'mw-k' }, 'BCC'), h('td', {}, bccIn, h('div', { class: 'small muted' }, 'Hidden from everyone else.')));
+  // the message, edited as it will look
+  const frame = h('iframe', { class: 'mw-ed', title: 'Message', srcdoc: '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:14px;font-family:Arial,sans-serif;font-size:14px;color:#1d2433;line-height:1.45}img{max-width:100%}a{color:#1a5fb4}</style></head><body>' + show(orig) + '</body></html>' });
+  let doc = null, edited = false, linkTimer = 0;
+  const ed = () => doc && doc.body ? unshow(doc.body.innerHTML) : orig;
+  frame.addEventListener('load', () => { doc = frame.contentDocument; try { doc.designMode = 'on'; } catch (e) { /* read only */ }
+    doc.addEventListener('input', () => { edited = true; clearTimeout(linkTimer); linkTimer = setTimeout(drawLinks, 500); }); drawLinks(); });
+  const cmd = (c, v) => { if (!doc) return; frame.contentWindow.focus(); doc.execCommand(c, false, v === undefined ? null : v); edited = true; drawLinks(); };
+  const tb = (label, title, fn) => h('button', { type: 'button', class: 'sm ghost mw-tb', title: title, onmousedown: e => e.preventDefault(), onclick: fn }, label);
+  const toolbar = h('div', { class: 'row mw-bar' },
+    tb(h('b', {}, 'B'), 'Bold', () => cmd('bold')), tb(h('i', {}, 'I'), 'Italic', () => cmd('italic')), tb(h('u', {}, 'U'), 'Underline', () => cmd('underline')),
+    tb('• List', 'Bulleted list', () => cmd('insertUnorderedList')), tb('1. List', 'Numbered list', () => cmd('insertOrderedList')),
+    tb('Link', 'Make the selected words a link', async () => { const sel = doc && doc.getSelection(), txt = sel ? String(sel) : ''; const u = await ask('Add a link', 'Web address (https://…)', { input: true, value: 'https://' });
+      if (!u || !/^(https?:\/\/|mailto:)\S+$/i.test(u)) { if (u) toast('A link must start with https:// or mailto:', true); return; }
+      if (txt) cmd('createLink', u); else cmd('insertHTML', '<a href="' + esc(u) + '">' + esc(u) + '</a>'); }),
+    tb('Remove link', 'Remove the link from the selected words', () => cmd('unlink')),
+    h('span', { class: 'grow' }),
+    tb('Reset to the original', 'Put back the message as it was made', async () => { if (edited && !(await sure('Put back the original message? Your changes to the message are lost.', 'Yes, reset'))) return;
+      if (doc) doc.body.innerHTML = show(orig); subIn.value = p.subject || ''; edited = false; drawLinks(); }));
+  // attachments: tick or untick; add files
+  const atts = (p.attachments || []).map(a => ({ a: a, on: true })), ups = [];
+  const attBox = h('div', {}), upIn = h('input', { type: 'file', multiple: true, style: 'display:none', onchange: e => addFiles(e.target.files) });
+  const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+  const drawAtts = () => { attBox.innerHTML = '';
+    atts.forEach(x => attBox.appendChild(h('label', { class: 'row mw-att' }, h('input', { type: 'checkbox', checked: x.on || null, onchange: e => { x.on = e.target.checked; drawAtts(); } }),
+      h('span', { class: 'grow' + (x.on ? '' : ' mw-off') }, '📎 ', h('b', {}, x.a.name), h('span', { class: 'small muted' }, ' – ' + (x.a.label || '') + (x.a.signed_by ? ' · signed ' + x.a.signed_by + (x.a.signed ? ' (signature + stamp)' : ' (no signature image)') : '') + (x.on ? '' : ' · not attached'))),
+      o.open && (o.canOpen ? o.canOpen(x.a) : true) ? h('button', { type: 'button', class: 'sm', onclick: e => { e.preventDefault(); docViewer('Attachment – ' + x.a.name, [{ label: x.a.label || x.a.name, get: () => o.open(x.a) }]); } }, 'View') : null)));
+    ups.forEach((u, i) => attBox.appendChild(h('div', { class: 'row mw-att' }, h('span', { class: 'grow' }, '📎 ', h('b', {}, u.name), h('span', { class: 'small muted' }, ' – added from your computer · ' + kb(u.size))),
+      h('button', { type: 'button', class: 'sm ghost', title: 'Remove', onclick: () => { ups.splice(i, 1); drawAtts(); } }, '✕ Remove'))));
+    if (!atts.length && !ups.length) attBox.appendChild(h('div', { class: 'small muted' }, 'No attachments.'));
+    if (p.min_attach && atts.filter(x => x.on).length < p.min_attach) attBox.appendChild(h('div', { class: 'small mw-warn' }, 'Tick at least one letter – this e-mail sends the letters.')); };
+  const addFiles = files => { Array.from(files || []).forEach(f => {
+      if (MAIL_BLOCK_RE.test(f.name)) return toast(f.name + ': programs and scripts cannot be attached.', true);
+      if (f.size > 10 * 1048576) return toast(f.name + ' is larger than 10 MB.', true);
+      if (ups.reduce((n, u) => n + u.size, 0) + f.size > 15 * 1048576) return toast('Added files would come to more than 15 MB.', true);
+      const r = new FileReader(); r.onload = () => { ups.push({ name: f.name, mime: f.type || 'application/octet-stream', size: f.size, b64: String(r.result).split(',')[1] || '' }); drawAtts(); }; r.readAsDataURL(f); });
+    upIn.value = ''; };
+  drawAtts();
+  // links and pictures in the message: Check (from the server) and Open
+  const linkBox = h('div', {}), state = {};
+  const chip = st => !st ? h('span', { class: 'mw-chip' }, 'not checked') : st.wait ? h('span', { class: 'mw-chip' }, 'checking…') :
+    h('span', { class: 'mw-chip ' + (st.ok === true ? (st.warn ? 'warn' : 'ok') : st.ok === false ? 'bad' : '') }, (st.ok === true ? '✓ ' : st.ok === false ? '✕ ' : '• ') + st.note);
+  const found = () => { const out = [], seen = {}; if (!doc || !doc.body) return out;
+    Array.from(doc.querySelectorAll('a[href]')).forEach(a => { const u = a.getAttribute('href'); if (seen[u]) return; seen[u] = 1; out.push({ url: u, text: (a.textContent || '').trim().slice(0, 60), kind: 'link' }); });
+    Array.from(doc.querySelectorAll('img[src]')).forEach(im => { const u = im.getAttribute('src'); if (/^(data:|cid:)/i.test(u) || seen[u]) return; seen[u] = 1; out.push({ url: u, text: im.getAttribute('alt') || 'Picture', kind: 'image' }); });
+    if (tok && !seen[tok] && ed().indexOf(tok) >= 0) out.unshift({ url: tok, text: 'Personal link (in the text)', kind: 'link' });
+    return out; };
+  const runCheck = async urls => { urls.forEach(u => { state[u] = { wait: true }; }); drawLinks(true);
+    try { const r = await call('mail.checkLinks', { urls: urls, onb_id: p.onb_id || '' }); r.results.forEach(x => { state[x.url] = x; }); } catch (e) { urls.forEach(u => { state[u] = { ok: false, note: e.message }; }); }
+    drawLinks(true); };
+  const openUrl = async (u) => { if (u === tok) { if (!pack.made) return toast('The personal link is made when you send – or click "Make the link now".', true);
+      if (!(await sure('Open the employee\'s personal link yourself? CRUX Policy may then show it as opened. "Check" tests it without opening it.', 'Open it'))) return; u = pack.sign_url; }
+    if (!/^(https?:|mailto:)/i.test(u)) return toast('Not a web address.', true); window.open(u, '_blank', 'noopener'); };
+  const drawLinks = keep => { const ls = found(); linkBox.innerHTML = '';
+    if (!ls.length) { linkBox.appendChild(h('div', { class: 'small muted' }, 'No links in the message.')); return; }
+    linkBox.appendChild(h('div', { class: 'row', style: 'gap:8px;align-items:center;margin-bottom:4px' }, h('span', { class: 'small muted grow' }, ls.length + ' link' + (ls.length > 1 ? 's' : '') + ' and pictures in the message'),
+      h('button', { type: 'button', class: 'sm', onclick: () => runCheck(ls.map(x => x.url)) }, 'Check all')));
+    ls.forEach(x => { const isTok = x.url === tok, st = state[x.url];
+      linkBox.appendChild(h('div', { class: 'mw-lrow' },
+        h('div', { class: 'grow' }, h('div', { class: 'small' }, h('b', {}, isTok ? (tokens[0].label || 'Personal link').replace(/^the /, '').replace(/^./, c => c.toUpperCase()) : (x.kind === 'image' ? '🖼 ' : '') + (x.text || x.url)),
+          h('span', { class: 'muted' }, ' · ' + (isTok ? (pack.made ? pack.sign_url : 'made when you send') : x.url))), chip(st)),
+        h('div', { class: 'row', style: 'gap:4px' }, isTok && !pack.made && o.makeLink ? h('button', { type: 'button', class: 'sm primary', onclick: e => act(e.target, async () => {
+            const T = toIn.value.trim(); if (badOf(T).length || !T || T.split(/[,;\s]+/).filter(Boolean).length !== 1) throw new Error('Give the employee\'s one e-mail address in To first.');
+            const r = await o.makeLink(T); pack.made = true; pack.sign_url = r.sign_url; state[tok] = r.check; drawLinks(true); }, 'Link made in CRUX Policy') }, 'Make the link now') : null,
+          h('button', { type: 'button', class: 'sm', onclick: () => runCheck([x.url]) }, 'Check'),
+          (!isTok || pack.made) ? h('button', { type: 'button', class: 'sm ghost', onclick: () => openUrl(x.url) }, 'Open') : null))); }); };
+  const row = (k, v) => h('tr', {}, h('td', { class: 'mw-k' }, k), h('td', {}, v));
+  const body = h('div', { class: 'mw' },
     !p.route_ok ? h('div', { class: 'alert bad' }, 'Cannot send yet – ' + (p.route_note || 'no sending route')) : null,
     p.already_sent ? h('div', { class: 'alert warn small' }, 'This was already sent once – sending again needs the reason you gave.') : null,
     p.note ? h('div', { class: 'alert info small' }, p.note) : null,
-    h('table', { style: 'width:100%;border-collapse:collapse;font-size:13px' },
-      row('From', h('b', {}, p.from)),
-      row('To', o.editTo === false ? h('span', {}, [].concat(p.to).join(', ')) : toIn),
-      row('CC', o.editCc === false ? h('span', {}, (p.cc || []).join(', ') || '—') : ccIn),
-      (p.bcc || []).length ? row('BCC', h('details', {}, h('summary', {}, p.bcc.length + ' people (hidden from each other)'), h('div', { class: 'small' }, p.bcc.join(', ')))) : null,
-      row('Reply-to', p.reply_to || p.from), row('Subject', h('b', {}, p.subject)),
-      row('Attached', atts.length ? h('div', {}, atts) : '—')),
-    h('div', { class: 'small muted', style: 'margin:8px 0 4px' }, 'The message, exactly as the recipient will see it (with the signature):'), frame,
-    h('div', { class: 'small muted', style: 'margin-top:6px' }, 'Sent from ' + p.from + ' – the copy stays in its Sent folder. Nothing goes until you press Send.'));
+    h('table', { class: 'mw-head' },
+      row('From', h('span', {}, h('b', {}, p.from), h('span', { class: 'small muted' }, ' · replies go to ' + (p.reply_to || p.from)))),
+      row('To', h('div', {}, toIn, toNote)),
+      row('CC', h('div', { class: 'row', style: 'gap:8px;align-items:flex-start' }, h('div', { class: 'grow' }, ccIn), (p.bcc || []).length ? null : showBcc)),
+      bccRow,
+      row('Subject', subIn)),
+    h('div', { class: 'mw-sec' }, 'Message'), toolbar, frame,
+    tok ? h('div', { class: 'small muted', style: 'margin-top:4px' }, tok + ' is replaced by the employee\'s own link when the e-mail goes – keep it in the message.') : null,
+    h('div', { class: 'mw-sec' }, 'Attachments', h('button', { type: 'button', class: 'sm', style: 'margin-left:10px', onclick: () => upIn.click() }, '+ Add files'), h('span', { class: 'small muted', style: 'margin-left:8px;font-weight:normal' }, 'up to 10 MB a file, 15 MB in all')), upIn, attBox,
+    h('div', { class: 'mw-sec' }, 'Links'), linkBox,
+    h('div', { class: 'small muted', style: 'margin-top:10px' }, 'Sent from ' + p.from + ' – the copy stays in its Sent folder. Nothing goes until you press Send.'));
   wideModal(o.title || 'Check the e-mail before sending', body, [{ label: 'Cancel – do not send', fn: (e, c) => c() },
     { label: o.sendLabel || 'Send now', cls: 'primary', fn: (e, c) => act(e.target, async () => { if (!p.route_ok) throw new Error(p.route_note || 'No sending route.');
-      const to = toIn.value.trim(); if (o.editTo !== false && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(to)) throw new Error('Give one valid To address.');
-      await o.send({ to: o.editTo === false ? undefined : to, cc: o.editCc === false ? undefined : ccIn.value }); c(); }) }]);
+      [toIn, ccIn, bccIn].forEach(checkAddr); const bad = badOf(toIn.value).concat(badOf(ccIn.value), badOf(bccIn.value));
+      if (bad.length) throw new Error('Not an e-mail address: ' + bad.slice(0, 4).join(', ') + ' – correct it or remove it.');
+      const to = toIn.value.split(/[,;\s]+/).filter(Boolean); if (!to.length) throw new Error('Give the To address.');
+      if (p.single_to && to.length > 1) throw new Error('The pack goes to the employee only – one To address. Put others in CC.');
+      if (!subIn.value.trim()) throw new Error('Write a subject.');
+      const html = ed(); tokens.forEach(t => { if (html.indexOf(t.token) < 0) throw new Error('The e-mail must keep ' + t.label + ' – put it back, or click "Reset to the original".'); });
+      if (p.min_attach && atts.filter(x => x.on).length < p.min_attach) throw new Error('Tick at least one letter – this e-mail sends the letters.');
+      await o.send({ to: to.join(', '), cc: ccIn.value.trim(), bcc: bccIn.value.trim(), subject: subIn.value.trim(), html: html, keep: atts.filter(x => x.on).map(x => x.a.ref), uploads: ups.map(u => ({ name: u.name, mime: u.mime, b64: u.b64 })) });
+      c(); }).catch(() => null) }]);
 }
 /** A photo or scan of a signature → a PNG with a clear background, cropped to the ink (done here, before upload). */
 function signatureToPng(f) {

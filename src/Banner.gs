@@ -59,15 +59,20 @@ function bannerMail_(ctx, o, a) {
 function bannerPreview_(ctx, onbId, a) {
   govReq_(ctx); const o = onbRow_(onbId), m = bannerMail_(ctx, o, a || {}), rt = hrRoute_();
   return { from: hrAddr_(), route_ok: rt.ok, route_note: rt.ok ? '' : rt.note, to: m.r.to, cc: [], bcc: m.r.bcc, reply_to: m.hrm, subject: m.subj, body: m.txt + '\n\n' + m.sign, html: m.html,
-    attachments: [{ label: 'Welcome banner (also shown inside the e-mail)', name: 'Welcome_' + o.subject_name.replace(/[^\w]+/g, '_') + '.png', inline: 'welcome' }] };
+    attachments: [{ ref: 'banner', label: 'Welcome banner as a file (it is also shown inside the e-mail)', name: 'Welcome_' + o.subject_name.replace(/[^\w]+/g, '_') + '.png' }], inline: ['welcome'] };
 }
 function bannerSend_(ctx, onbId, a) {
   govReq_(ctx);
   const o = onbRow_(onbId), m = bannerMail_(ctx, o, a), r = m.r;
-  if (!r.bcc.length && !a.allow_no_bcc) throw new Error('Add the BCC list (who should receive the announcement).');
+  if (!a.png || !/^[A-Za-z0-9+/=]+$/.test(String(a.png).slice(0, 200))) throw new Error('No banner image – draw the banner first.');
+  const fileName = 'Welcome_' + String(o.subject_name).replace(/[^\w]+/g, '_') + '_' + today_() + '.png';
+  // HR's changes from the e-mail window, checked before the banner is saved or anything is sent
+  const comp = mailCompose_({ to: r.to, cc: [], bcc: r.bcc, subject: m.subj, html: m.html, plain: m.txt + '\n\n' + m.sign,
+    attachments: [{ ref: 'banner', name: fileName, blob: () => Utilities.newBlob(Utilities.base64Decode(a.png), 'image/png', fileName) }] }, a.compose);
+  if (!comp.bcc.length && !a.allow_no_bcc) throw new Error('Add the BCC list (who should receive the announcement).');
   const saved = bannerSave_(ctx, onbId, a.png), png = DriveApp.getFileById(saved.file_id).getBlob().setName('welcome.png');
-  hrSend_(r.to, m.subj, m.txt + '\n\n' + m.sign, { html: m.html, bcc: r.bcc, replyTo: m.hrm, inline: { welcome: png }, attachments: [png.copyBlob().setName(saved.name)] });
+  hrSend_(comp.to, comp.subject, comp.plain, { html: comp.html, cc: comp.cc, bcc: comp.bcc, replyTo: m.hrm, inline: comp.html.indexOf('cid:welcome') >= 0 ? { welcome: png } : undefined, attachments: comp.attachments });
   if (a.bcc !== undefined && str_(a.bcc) !== String(setting_('WELCOME_BCC'))) putSetting_(ctx, 'WELCOME_BCC', str_(a.bcc, 20000), 'Welcome announcement – BCC list');
-  audit_(ctx, 'WELCOME_SENT', 'Onboarding', onbId, o.req_id, 'welcome', '', r.to.length + ' to, ' + r.bcc.length + ' bcc', 'To: ' + r.to.join(', ') + ' · BCC ' + r.bcc.length + ' recipients');
-  return { to: r.to, bcc_count: r.bcc.length, file: saved.name, sent_at: now_() };
+  audit_(ctx, 'WELCOME_SENT', 'Onboarding', onbId, o.req_id, 'welcome', '', comp.to.length + ' to, ' + comp.bcc.length + ' bcc', 'To: ' + comp.to.join(', ') + ' · BCC ' + comp.bcc.length + ' recipients' + (comp.changes.length ? ' · changed in the e-mail window: ' + comp.changes.join('; ') : ''));
+  return { to: comp.to, bcc_count: comp.bcc.length, file: saved.name, sent_at: now_() };
 }

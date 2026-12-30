@@ -6,7 +6,7 @@ const SRC = path.join(__dirname, '..', 'src');
 const order = ['Config', 'Database', 'Auth', 'DriveService', 'RequestService', 'ApprovalService', 'UndertakingService', 'LifecycleService', 'ReceivableService', 'JDService', 'JDPoster', 'RateCardService',
   'EmailService', 'MailInService', 'NudgeService', 'GovDocs', 'HireCommon', 'Banner', 'PeopleService', 'HireSync', 'Signatures', 'CandidateService', 'DigestService', 'StatutoryService', 'GovernanceService', 'CruxPolicy', 'GovRollout', 'AdminService', 'MigrationService', 'BackupService', 'ReportService', 'AiService', 'DocSeeds', 'DocRender', 'DocCentreService', 'OnboardingService', 'ChargeService', 'Code'];
 const code = order.map(f => fs.readFileSync(path.join(SRC, f + '.gs'), 'utf8')).join('\n') +
-  '\nglobalThis.__x = { cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_, onbTally_, onbRecalc_, DATA_FIXES_ };';
+  '\nglobalThis.__x = { mailClean_, mailText_, cruxMode_, cruxRoleMatch_, cruxTerms_, govDisc_, govLegacy_, govSignatory_, digestItems_, digestSend_, props_, processMailQueue_, staffRekey_, staffKey_, staffStatusOf_, staffLetterMarkup_, bannerSave_, bannerDraft_, reqSyncFromOnb_, kitAddress_, kitEmailProblem_, api, setup, readAll_, DB_, withLock_, append_, now_, API_, findById_, settings_, writeRow_, queueJobs_, finish_, markupToDocx_, chargeStateOn_, salaryCompute_, statSeed_, onbRow_, govApplyPendingOptions_, jdPosterHtml_, cruxFields_, cruxDaily_, cruxPack_, onbTally_, onbRecalc_, DATA_FIXES_ };';
 const ctx = vm.createContext(Object.assign({ console: { log() { }, error() { }, warn() { } }, Buffer, URL }, M.globals));
 vm.runInContext(code, ctx);
 const X = ctx.__x, S = M.state; require('./cov')(X);
@@ -167,7 +167,7 @@ const oth = call(hr, 'staff.send', { case_id: vcase.case_id, types: ['EXPERIENCE
 ok('P19. Ticking another signatory: the letter carries their name and signature (not HR\'s), and the choice stays on the case', othDoc.signed_by === 'Manish Gyan Shukla' && /Manish Gyan Shukla/.test(docxTxt(othDoc.docx)) && !/Shantanu Suravase/.test(docxTxt(othDoc.docx)) && oth.cases.find(c => c.case_id === vcase.case_id).signatory.id === sgA.added);
 // 22-Dec: nothing is e-mailed without a preview – From, To, CC, subject, body with signature, attachments
 const nm0 = S.appMails.length, pvw = call(hr, 'staff.send', { case_id: vcase.case_id, types: ['RELIEVING'], preview: true, to: 'vicky.test@example.com', cc: 'extra.person@example.com' }).preview;
-ok('P20. Preview: nothing is sent; shows from hr@, to, default CC + extra, subject, the body with signature, and each attachment (signed + stamped)', S.appMails.length === nm0 && pvw.from === 'hr@cruxindia.co.in' && pvw.to === 'vicky.test@example.com' &&
+ok('P20. Preview: nothing is sent; shows from hr@, to, default CC + extra, subject, the body with signature, and each attachment (signed + stamped)', S.appMails.length === nm0 && pvw.from === 'hr@cruxindia.co.in' && pvw.to[0] === 'vicky.test@example.com' && pvw.min_attach === 1 && /<div style="font-family:Arial/.test(pvw.html) &&
   pvw.cc.indexOf('extra.person@example.com') >= 0 && /Relieving letter/.test(pvw.subject) && /Dear /.test(pvw.body) && pvw.body.length > 200 && pvw.attachments.length === 1 && pvw.attachments[0].signed && /\.pdf$/.test(pvw.attachments[0].name));
 const sv = call(hr, 'staff.send', { case_id: vcase.case_id, types: ['RELIEVING'], email: true, to: 'vicky.test@example.com', cc_exact: 'only.this@example.com', refs: pvw.attachments.map(x => x.ref) }), sm = S.appMails.slice(nm0);
 ok('P21. Send after preview: the same letter (same ref) goes, with exactly the CC shown/edited in the preview', sm.length === 1 && sv.last.refs[0] === pvw.attachments[0].ref && String(sm[0].opts.cc) === 'only.this@example.com' &&
@@ -185,16 +185,39 @@ ok('C1. Add a candidate in one step (name, mobile, e-mail, source, résumé); ho
   (S.mails || []).length + (S.appMails || []).length === cm0);
 ok('C2. Same mobile again on the same requisition is refused; on another requisition HR is warned first', /already on this requisition/.test(err(hr, 'cand.add', { req_id: cReq.req_id, name: 'Priya Again', mobile: '9876543210' })));
 const cl2 = call(hr, 'cand.update', { cand_id: pc.cand_id, action: 'schedule', type: 'HR', at: '2026-12-01T11:00', mode: 'Phone', interviewer_email: 'sneha.radhe@cruxindia.co.in' }), r1 = cl2.candidates[0].rounds[0];
-ok('C3. Scheduling gives a Gmail draft to the interviewer and to the candidate (from hr@, prefilled) and a Google Calendar invite; nothing is sent by the app', r1.status === 'SCHEDULED' &&
-  /^https:\/\/mail\.google\.com\/mail\/\?authuser=hr%40cruxindia\.co\.in&view=cm/.test(r1.links.interviewer) && /to=priya\.test%40example\.com/.test(r1.links.candidate) && /calendar\.google\.com\/calendar\/render\?action=TEMPLATE/.test(r1.links.calendar) &&
-  /dates=20261201T110000\/20261201T113000/.test(r1.links.calendar) && decodeURIComponent(r1.links.interviewer).indexOf('Points to check') >= 0 && (S.mails || []).length + (S.appMails || []).length === cm0 && cl2.candidates[0].stage === 'SCREENING');
+const ivPv = call(hr, 'cand.mailPreview', { cand_id: pc.cand_id, i: 0, who: 'INTERVIEWER' }), caPv = call(hr, 'cand.mailPreview', { cand_id: pc.cand_id, i: 0, who: 'CANDIDATE' });
+ok('C3. Scheduling sends nothing and leaves no Gmail or Calendar links; the interview e-mails are made in the tool: to the interviewer (points to check, résumé and calendar invitation attached) and to the candidate (invitation attached)',
+  r1.status === 'SCHEDULED' && !r1.links && r1.can_mail.INTERVIEWER && !r1.mailed.INTERVIEWER && !/mail\.google\.com|calendar\.google\.com/.test(JSON.stringify(cl2)) &&
+  (S.mails || []).length + (S.appMails || []).length === cm0 && cl2.candidates[0].stage === 'SCREENING' &&
+  ivPv.to[0] === 'sneha.radhe@cruxindia.co.in' && /^Interview: Priya Test – /.test(ivPv.subject) && /Points to check/.test(ivPv.html) && /Résumé: attached/.test(ivPv.body) &&
+  ivPv.attachments.map(x => x.ref).join() === 'resume,invite' && /\.ics$/.test(ivPv.attachments[1].name) && caPv.to[0] === 'priya.test@example.com' && caPv.attachments.map(x => x.ref).join() === 'invite',
+  JSON.stringify([ivPv.to, ivPv.attachments, caPv.attachments]));
+const rl0 = (S.relay || []).length;
+const cl2b = call(hr, 'cand.mailSend', { cand_id: pc.cand_id, i: 0, who: 'INTERVIEWER', compose: { to: 'sneha.radhe@cruxindia.co.in', cc: 'manish.s@cruxindia.co.in', subject: 'Interview today: Priya Test', html: ivPv.html.replace('Please take the', 'Kindly take the'),
+  keep: ['invite'], uploads: [{ name: 'JD.pdf', mime: 'application/pdf', b64: Buffer.from('%PDF-1.4 jd').toString('base64') }] } });
+const ivM = (S.relay || []).slice(rl0).pop() || { body: {} }, ics = Buffer.from(((ivM.body.attachments || []).find(x => /\.ics$/.test(x.name)) || {}).b64 || '', 'base64').toString('utf8'), r1m = cl2b.candidates[0].rounds[0];
+ok('C3b. The interviewer e-mail goes from the tool with HR\'s changes: CC added, subject and message edited, résumé left out, a file added, the calendar invitation attached (11:00 IST, organiser hr@, both invited); recorded on the round and in the e-mail log',
+  ivM.body.to === 'sneha.radhe@cruxindia.co.in' && ivM.body.cc === 'manish.s@cruxindia.co.in' && ivM.body.subject === 'Interview today: Priya Test' && /Kindly take the/.test(ivM.body.html) && /Kindly take the/.test(ivM.body.plain) &&
+  (ivM.body.attachments || []).map(x => x.name).join() === 'Interview_Priya_Test.ics,JD.pdf' && /^BEGIN:VCALENDAR\r\n/.test(ics) && /METHOD:REQUEST/.test(ics) && /DTSTART:20261201T053000Z/.test(ics) && /DTEND:20261201T060000Z/.test(ics) &&
+  /ORGANIZER;CN=[^:]*:mailto:hr@cruxindia\.co\.in/.test(ics) && /ATTENDEE[^\r]*mailto:sneha\.radhe@cruxindia\.co\.in/.test(ics.replace(/\r\n /g, '')) && /ATTENDEE[^\r]*mailto:priya\.test@example\.com/.test(ics.replace(/\r\n /g, '')) && /SEQUENCE:0/.test(ics) &&
+  ics.split('\r\n').every(l => Buffer.byteLength(l) <= 75) && r1m.mailed.INTERVIEWER && r1m.mailed.INTERVIEWER.current === true &&
+  rows('Email_Log').some(e => e.event === 'CAND_INVITE' && /message edited/.test(e.payload) && /not attached: /.test(e.payload)), JSON.stringify([ivM.body.to, ivM.body.cc, ivM.body.subject, (ivM.body.attachments || []).map(x => x.name), ics.slice(0, 300)]));
+ok('C3c. A candidate with no e-mail address cannot be e-mailed without one; a wrong address is refused; nothing sent', /address to send to/.test(err(hr, 'cand.mailSend', { cand_id: pc.cand_id, i: 0, who: 'CANDIDATE', compose: { to: '', subject: 'x', html: 'x' } })) === false &&
+  /Give at least one To address/.test(err(hr, 'cand.mailSend', { cand_id: pc.cand_id, i: 0, who: 'CANDIDATE', compose: { to: '', subject: 'x', html: '<p>x</p>' } })) &&
+  /Not an e-mail address: priya@/.test(err(hr, 'cand.mailSend', { cand_id: pc.cand_id, i: 0, who: 'CANDIDATE', compose: { to: 'priya@', subject: 'x', html: '<p>x</p>' } })) && (S.relay || []).length === rl0 + 1);
 ok('C4. Only one open round at a time; a different round needs the interviewer', /already scheduled/.test(err(hr, 'cand.update', { cand_id: pc.cand_id, action: 'schedule', type: 'MANAGER', at: '2026-12-02T11:00', interviewer_email: 'x@cruxindia.co.in' })));
 const dg = X.digestItems_ ? null : null;
 const cl3 = call(hr, 'cand.update', { cand_id: pc.cand_id, action: 'feedback', i: 0, checks: [true, true, false, true, true, true], rating: 4, result: 'NEXT', comments: 'Good communication' }), r1b = cl3.candidates[0].rounds[0];
 ok('C5. HR feedback: checklist ticks, rating, result and comments saved; candidate moves to interviews; rejecting needs a comment', r1b.status === 'DONE' && r1b.rating === 4 && r1b.checklist.filter(x => x.ok).length === 5 && cl3.candidates[0].stage === 'INTERVIEW' && /Schedule the next round/.test(cl3.candidates[0].next));
 call(hr, 'cand.update', { cand_id: pc.cand_id, action: 'schedule', type: 'MANAGER', at: '2026-12-03T15:00', mode: 'In person', place: 'Thane office', interviewer_email: 'manish.s@cruxindia.co.in' });
+call(hr, 'cand.mailSend', { cand_id: pc.cand_id, i: 1, who: 'CANDIDATE' });
 const cl4 = call(hr, 'cand.update', { cand_id: pc.cand_id, action: 'round', i: 1, status: 'RESCHEDULE', at: '2026-12-04T15:00' });
-ok('C6. Reschedule keeps the round and updates the links; reject without a reason is refused', cl4.candidates[0].rounds[1].at === '2026-12-04T15:00' && /20261204T150000/.test(cl4.candidates[0].rounds[1].links.calendar) &&
+{ const pvR = call(hr, 'cand.mailPreview', { cand_id: pc.cand_id, i: 1, who: 'CANDIDATE' }), rl1 = (S.relay || []).length; call(hr, 'cand.mailSend', { cand_id: pc.cand_id, i: 1, who: 'CANDIDATE', compose: { to: pvR.to.join(), subject: pvR.subject, html: pvR.html, keep: ['invite'] } });
+  const m2 = (S.relay || []).slice(rl1).pop(), ics2 = Buffer.from(((m2.body.attachments || [])[0] || {}).b64 || '', 'base64').toString('utf8'), uid = (ics2.match(/UID:([^\r]+)/) || [])[1];
+  ok('C6b. After a reschedule the round shows the e-mail was for the earlier time; sending again carries the new time with the same calendar entry (same UID, higher sequence)',
+    cl4.candidates[0].rounds[1].mailed.CANDIDATE.current === false && /for the earlier time/.test(pvR.note) && /DTSTART:20261204T093000Z/.test(ics2) && /SEQUENCE:1/.test(ics2) && uid === 'crux-' + pc.cand_id + '-1@cruxindia.co.in' && /Thane office/.test(ics2),
+    JSON.stringify([pvR.note, ics2.slice(0, 400)])); }
+ok('C6. Reschedule keeps the round; reject without a reason is refused', cl4.candidates[0].rounds[1].at === '2026-12-04T15:00' &&
   /comment/.test(err(hr, 'cand.update', { cand_id: pc.cand_id, action: 'feedback', i: 1, result: 'REJECT', comments: '' })));
 const cl5 = call(hr, 'cand.update', { cand_id: pc.cand_id, action: 'feedback', i: 1, checks: [true, true, true, true, true], rating: 5, result: 'SELECT', comments: 'Strong' });
 ok('C7. Selected: the requisition lists the selected name; "Start onboarding" is the next step', cl5.candidates[0].stage === 'SELECTED' && /Start onboarding/.test(cl5.candidates[0].next) && rows('Requests').find(r => r.req_id === cReq.req_id).candidate_name.indexOf('Priya Test') >= 0);
@@ -370,8 +393,10 @@ ok('Y5. The pack fields in the letter\'s own formats: monthly pay heads add up t
   !('work_days' in fx) && !('office_start' in fx) && !('lunch' in fx) && pfc1.fields.some(f => f.key === 'ctc' && f.value === fx.ctc) && shownX('probation') === '3 months (90 days in HR-042)' && shownX('notice') === '90 days' &&
   shownX('join_date') === '05 January 2027' && /HR-005/.test(shownX('hours')) && pfc1.level.current === 'Team leaders, managers and Branch Managers' && pfc1.level.how === 'suggested' && pfc1.level.options.length === 3, JSON.stringify([fx, pfc1.level]));
 const pvX = call(hr, 'gov.mailPreview', { id: CX });
-ok('Y6. The preview: from hr@, no attachments, the button to the pack, and a note that the link is made when HR sends', pvX.attachments.length === 0 && /Open my joining pack/.test(pvX.html) && /created when HR sends/.test(pvX.body) &&
-  /when you click Send/.test(pvX.note) && pvX.to === 'crux.hire.personal@example.com' && /zm\.test@cruxindia\.co\.in/.test(pvX.cc.join(',')));
+ok('Y6. The preview: from hr@, no attachments, the button to the pack with the personal-link marker (filled in when it goes), one To address; the note says the link is made by "Make the link now" or Send',
+  pvX.attachments.length === 0 && /Open my joining pack/.test(pvX.html) && pvX.html.indexOf('href="[[personal-link]]"') >= 0 && /\[\[personal-link\]\]/.test(pvX.body) &&
+  /"Make the link now".*or Send/.test(pvX.note) && pvX.to[0] === 'crux.hire.personal@example.com' && pvX.single_to === true && pvX.tokens[0].token === '[[personal-link]]' && pvX.pack.made === false &&
+  /zm\.test@cruxindia\.co\.in/.test(pvX.cc.join(',')), JSON.stringify([pvX.to, pvX.note, pvX.pack]));
 const mX0 = (S.relay || []).length;
 call(hr, 'gov.send', { id: CX });
 const posts = (S.cruxCalls || []).filter(c => c.path === '/onboarding'), mX = (S.relay || []).slice(mX0).pop(), oX = X.onbRow_(CX), cpX = X.cruxPack_(oX), pkgX = rows('Doc_Packages').filter(p => p.onb_id === CX);
@@ -544,6 +569,73 @@ ok('L4. Every CRUX Policy role can be looked at: KRAs and KPIs, the documents re
   call(hr, 'gov.finalise', { id: NM, evidence: 'TEST', decisions: [{ key: 'COMP_MISSING', value: 'CTC', amount: 25000, per: 'MONTH' }] });
   ok('SC7. The salary question in the joining-details form: "a month" is multiplied by 12; ₹25,000 "a year" is refused as a likely monthly figure',
     /if ₹25,000 is the monthly figure, choose "a month"/.test(eM) && num(X.onbRow_(NM).comp_amount) === 300000 && X.onbRow_(NM).comp_basis === 'CTC', eM + ' ' + X.onbRow_(NM).comp_amount); }
+}
+
+// 30-Dec (v7.9): one e-mail window inside the tool – To / CC / BCC, subject, message, attachments, link checks; the pack link made before sending
+{ const mw = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'Branch opening', employee: { name: 'Test Mail Window', designation: 'Branch Manager', department: 'Operations', location: 'Pune, Maharashtra',
+    personal_email: 'mail.window@example.com', joining_date: '2027-01-20', comp_basis: 'CTC', comp_amount: 480000, comp_per: 'YEAR', state: 'MH', gender: 'M', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
+  const MW = mw.record.onb_id;
+  call(hr, 'gov.finalise', { id: MW, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876500000', curr_address: 'Flat 4, Lane 2, Baner, Pune 411045' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+  const pv1 = call(hr, 'gov.mailPreview', { id: MW }), n0 = S.cruxOnbN || 0, rl0 = (S.relay || []).length;
+  const ck0 = call(hr, 'mail.checkLinks', { urls: ['[[personal-link]]'], onb_id: MW }).results[0];
+  ok('M1. The pack e-mail opens in the window with the personal-link marker; checking it before it exists says how to make it', pv1.pack.made === false && pv1.html.indexOf('href="[[personal-link]]"') >= 0 && ck0.ok === null && /Make the link now/.test(ck0.note), JSON.stringify(ck0));
+  const lk = call(hr, 'gov.packLink', { id: MW }), lk2 = call(hr, 'gov.packLink', { id: MW }), pv2 = call(hr, 'gov.mailPreview', { id: MW });
+  ok('M2. "Make the link now": CRUX Policy makes the pack once (nothing e-mailed); the check asks CRUX Policy and the signing site without opening the personal link; the window then shows the real link',
+    /^https:\/\/crux-policy\.test\/sign\/#t=OB-\d+-tok$/.test(lk.sign_url) && lk2.sign_url === lk.sign_url && (S.cruxOnbN || 0) === n0 + 1 && lk.check.ok === true && /CRUX Policy has this pack – ready, not e-mailed yet · the signing site answers/.test(lk.check.note) &&
+    (S.signSiteFetches || []).slice(-1)[0] === 'https://crux-policy.test/sign/' && !(S.signSiteFetches || []).some(u => /#|tok/.test(u)) && (S.relay || []).length === rl0 && pv2.pack.made === true && pv2.pack.sign_url === lk.sign_url,
+    JSON.stringify([lk, (S.signSiteFetches || []).slice(-2)]));
+  S.signDown = true; const ckD = call(hr, 'mail.checkLinks', { urls: ['[[personal-link]]'], onb_id: MW }).results[0]; S.signDown = false;
+  ok('M2b. If the signing site does not answer, the check says so', ckD.ok === false && /signing site did not answer \(503\)/.test(ckD.note), ckD.note);
+  const base = { to: 'mail.window@example.com', cc: pv1.cc.join(', '), subject: pv2.subject, html: pv2.html };
+  const e1 = err(hr, 'gov.send', { id: MW, compose: Object.assign({}, base, { html: pv2.html.split('[[personal-link]]').join('#') }) });
+  const e2 = err(hr, 'gov.send', { id: MW, compose: Object.assign({}, base, { to: 'mail.window@example.com, other@example.com' }) });
+  const e3 = err(hr, 'gov.send', { id: MW, compose: Object.assign({}, base, { cc: 'zm.test@cruxindia, ok@example.com' }) });
+  const e4 = err(hr, 'gov.send', { id: MW, compose: Object.assign({}, base, { subject: '  ' }) });
+  const e5 = err(hr, 'gov.send', { id: MW, compose: Object.assign({}, base, { uploads: [{ name: 'run.exe', mime: 'application/octet-stream', b64: Buffer.from('MZ').toString('base64') }] }) });
+  ok('M3. Refused with nothing sent or changed: the personal link removed, two To addresses, a broken CC address, no subject, a program attached',
+    /must keep the employee's personal link/.test(e1) && /one To address/.test(e2) && /Not an e-mail address: zm\.test@cruxindia/.test(e3) && /Write a subject/.test(e4) && /programs and scripts are blocked/.test(e5) &&
+    (S.relay || []).length === rl0 && (S.cruxOnbN || 0) === n0 + 1 && !X.cruxPack_(X.onbRow_(MW)).sent_at, [e1, e2, e3, e4, e5].join(' | '));
+  const evil = pv2.html.replace('We look forward to working with you.', 'We look forward to working with you. Please bring two photographs.<script>alert(1)</script><a href="javascript:alert(2)">x</a><img src="x" onerror="alert(3)">');
+  call(hr, 'gov.send', { id: MW, compose: { to: 'mail.window@example.com', cc: 'zm.test@cruxindia.co.in', bcc: 'records@cruxindia.co.in', subject: 'Welcome to Crux – your joining pack (please read)', html: evil,
+    uploads: [{ name: 'Joining checklist.pdf', mime: 'application/pdf', b64: Buffer.from('%PDF-1.4 list').toString('base64') }] } });
+  const pm = (S.relay || []).slice(rl0).pop() || { body: {} }, pkS = X.cruxPack_(X.onbRow_(MW)), lg = rows('Activity_Log').filter(l => l.action === 'CRUX_PACK_SENT' && l.entity_id === MW).pop() || {};
+  ok('M4. Sent with HR\'s changes: the edited subject and message, CC and BCC as typed, the added file; the marker became the real link (same pack, not made again); scripts and script links cleaned out; the changes are in the history',
+    pm.body.to === 'mail.window@example.com' && pm.body.cc === 'zm.test@cruxindia.co.in' && pm.body.bcc === 'records@cruxindia.co.in' && pm.body.subject === 'Welcome to Crux – your joining pack (please read)' &&
+    /Please bring two photographs/.test(pm.body.html) && pm.body.html.indexOf('href="' + lk.sign_url + '"') >= 0 && pm.body.html.indexOf('[[personal-link]]') < 0 && pm.body.plain.indexOf(lk.sign_url) >= 0 &&
+    !/<script|onerror|javascript:/i.test(pm.body.html) && (pm.body.attachments || []).map(a => a.name).join() === 'Joining checklist.pdf' && (S.cruxOnbN || 0) === n0 + 1 && pkS.id === 'OB-' + (n0 + 1) &&
+    pkS.sent_bcc === 'records@cruxindia.co.in' && /changed in the e-mail window: .*CC changed.*BCC added.*subject changed.*message edited.*added: Joining checklist\.pdf/.test(lg.details || ''), JSON.stringify([pm.body.to, pm.body.cc, pm.body.bcc, pm.body.subject, lg.details]));
+  const n1 = S.cruxOnbN || 0, rl1 = (S.relay || []).length, pv3 = call(hr, 'gov.mailPreview', { id: MW });
+  call(hr, 'gov.send', { id: MW, resend_reason: 'Employee gave a new address', compose: { to: 'new.address@example.com', cc: '', subject: pv3.subject, html: pv3.html } });
+  const pm2 = (S.relay || []).slice(rl1).pop() || { body: {} }, o2 = X.onbRow_(MW), pk2 = X.cruxPack_(o2);
+  ok('M5. Changing To on the pack e-mail changes the employee\'s e-mail on the record (logged); CRUX Policy makes a new link for the new address; the e-mail goes as shown in the window, with the new link',
+    o2.issue_email === 'new.address@example.com' && rows('Activity_Log').some(l => l.action === 'ISSUE_EMAIL_CHANGED' && l.entity_id === MW && /new\.address@example\.com/.test(l.new_value)) &&
+    (S.cruxOnbN || 0) === n1 + 1 && S.cruxOnb['OB-' + (n1 + 1)].body.contact === 'new.address@example.com' && pm2.body.to === 'new.address@example.com' && pm2.body.html.indexOf(pk2.sign_url) >= 0 &&
+    pm2.body.subject === pv3.subject && pm2.body.html.indexOf('[[personal-link]]') < 0 && !pm2.body.cc && pk2.sent_to === 'new.address@example.com', JSON.stringify([o2.issue_email, pm2.body.subject, pm2.body.cc]));
+  // link checks for any message
+  putFile('DRV_PRIVATE_FILE_0001_xxxxx', 'cv.pdf', [1], 'application/pdf'); putFile('DRV_PUBLIC_FILE_0001_xxxxxx', 'jd.pdf', [1], 'application/pdf'); S.drive['DRV_PUBLIC_FILE_0001_xxxxxx'].sharing = 'ANYONE_WITH_LINK';
+  const lc = call(hr, 'mail.checkLinks', { urls: ['https://links.test/ok', 'https://links.test/gone', 'https://links.test/private', 'https://links.test/moved', 'https://links.test/google-login', 'mailto:hr@cruxindia.co.in', '#', 'www.nothing', 
+    'https://drive.google.com/file/d/DRV_PRIVATE_FILE_0001_xxxxx/view', 'https://drive.google.com/file/d/DRV_PUBLIC_FILE_0001_xxxxxx/view'] }).results, rs = i => lc[i] || {};
+  ok('M6. "Check" reports each link: works, broken (404), needs permission (403), redirect followed, Google sign-in, e-mail address, empty, not a web address, Drive private / shared',
+    rs(0).ok === true && /Works \(200\)/.test(rs(0).note) && rs(1).ok === false && /Not found \(404\)/.test(rs(1).note) && rs(2).ok === false && /permission \(403\)/.test(rs(2).note) &&
+    rs(3).ok === true && /goes on to links\.test\/ok/.test(rs(3).note) && rs(4).ok === false && /Google sign-in/.test(rs(4).note) && rs(5).ok === true && /E-mail address/.test(rs(5).note) &&
+    rs(6).ok === false && /Empty link/.test(rs(6).note) && rs(7).ok === false && /Not a web address/.test(rs(7).note) && rs(8).ok === false && /private/.test(rs(8).note) && rs(9).ok === true && /anyone with the link/.test(rs(9).note) &&
+    /permission/.test(err(bm, 'mail.checkLinks', { urls: ['https://links.test/ok'] })), JSON.stringify(lc.map(x => [x.ok, x.note])));
+  // staff letters: an unticked letter is not sent and stays unsent on the case
+  const pvL = call(hr, 'staff.send', { case_id: vcase.case_id, types: ['RELIEVING', 'EXPERIENCE'], preview: true, fresh: true, to: 'vicky.test@example.com' }).preview, rl2 = (S.relay || []).length, am2 = S.appMails.length;
+  const eL = err(hr, 'staff.send', { case_id: vcase.case_id, types: ['RELIEVING', 'EXPERIENCE'], email: true, refs: pvL.attachments.map(a => a.ref), compose: { to: 'vicky.test@example.com', subject: pvL.subject, html: pvL.html, keep: [] } });
+  call(hr, 'staff.send', { case_id: vcase.case_id, types: ['RELIEVING', 'EXPERIENCE'], email: true, refs: pvL.attachments.map(a => a.ref), compose: { to: 'vicky.test@example.com, vicky.alt@example.com', cc: '', subject: 'Your relieving letter', html: pvL.html, keep: [pvL.attachments[0].ref] } });
+  const lm = S.appMails.slice(am2).pop() || { opts: {} }, docs = JSON.parse(rows('Staff_Cases').find(c => c.case_id === vcase.case_id).docs), d0 = docs.find(d => d.ref === pvL.attachments[0].ref), d1 = docs.find(d => d.ref === pvL.attachments[1].ref);
+  ok('M7. Letters: at least one letter must be ticked; an unticked letter is not attached and stays unsent on the case; two To addresses and the edited subject go as typed',
+    /Tick at least one letter/.test(eL) && lm.to === 'vicky.test@example.com,vicky.alt@example.com' && lm.subject === 'Your relieving letter' && (lm.opts.attachments || []).length === 1 && !!d0.emailed_to && !d1.emailed_to, JSON.stringify([eL, lm.to, (lm.opts.attachments || []).map(a => a.name)]));
+  // welcome announcement: BCC edited and the attached copy of the banner unticked (the banner stays inside the e-mail)
+  const wpv = call(hr, 'banner.preview', { id: B.onb_id, bcc: 'a.one@cruxindia.co.in, b.two@cruxindia.co.in', official_email: 'test.avp@cruxindia.co.in' }), am3 = S.appMails.length;
+  call(hr, 'banner.send', { id: B.onb_id, png: Buffer.from('png').toString('base64'), bcc: 'a.one@cruxindia.co.in, b.two@cruxindia.co.in', official_email: 'test.avp@cruxindia.co.in',
+    compose: { to: wpv.to.join(', '), bcc: 'a.one@cruxindia.co.in', subject: 'A warm welcome', html: wpv.html, keep: [] } });
+  const wm2 = S.appMails.slice(am3).pop() || { opts: {} };
+  ok('M8. Welcome announcement: BCC and subject as edited; the banner file left out but still shown inside the e-mail', wpv.attachments[0].ref === 'banner' && wm2.subject === 'A warm welcome' && String(wm2.opts.bcc) === 'a.one@cruxindia.co.in' &&
+    !(wm2.opts.attachments || []).length && wm2.opts.inlineImages && /cid:welcome/.test(wm2.opts.htmlBody), JSON.stringify([wm2.subject, wm2.opts.bcc, (wm2.opts.attachments || []).length]));
+  ok('M9. The cleaner keeps the e-mail\'s own formatting and pictures', X.mailClean_('<p style="color:#123">Hi <b>there</b></p><img src="data:image/png;base64,AAA" alt="x"><a href="https://x.test/a?b=1&amp;c=2">link</a>') === '<p style="color:#123">Hi <b>there</b></p><img src="data:image/png;base64,AAA" alt="x"><a href="https://x.test/a?b=1&amp;c=2">link</a>' &&
+    X.mailText_('<p>Hi&nbsp;<b>there</b></p><ul><li>one</li><li>two</li></ul><a href="https://x.test">site</a>') === 'Hi there\n\n• one\n• two\nsite (https://x.test)', X.mailText_('<p>Hi&nbsp;<b>there</b></p><ul><li>one</li><li>two</li></ul><a href="https://x.test">site</a>'));
 }
 
 console.log(results.join('\n'));

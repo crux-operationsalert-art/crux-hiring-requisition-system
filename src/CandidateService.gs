@@ -1,8 +1,8 @@
 /**
  * Candidates and interviews (v5.8) – part of the hire page, not a separate tab.
- * Add candidate → schedule a round (Gmail draft to the interviewer / candidate + Google Calendar invite, opened in HR's own
- * Gmail, nothing sent by the app) → record feedback (checklist, rating, result, comments) → select → start onboarding.
- * The requisition status follows silently (Finding candidates → Shortlisting → Interviews); no e-mails are sent by these steps.
+ * Add candidate → schedule a round → e-mail the interviewer and the candidate from the tool's e-mail window (checked and changed
+ * there, sent from hr@, with the résumé and a calendar invitation attached – no Gmail drafts) → record feedback (checklist, rating,
+ * result, comments) → select → start onboarding. The requisition status follows silently (Finding candidates → Shortlisting → Interviews).
  */
 var CAND_ROUNDS_ = [
   ['HR', 'HR screening', 30, ['Contact details and identity confirmed', 'Current and expected salary noted', 'Notice period / earliest joining noted', 'Location / relocation agreed', 'Communication is clear', 'Résumé checked – gaps explained']],
@@ -21,21 +21,74 @@ function candReq_(ctx, reqId) {
 }
 function candRoundDef_(type) { const d = CAND_ROUNDS_.find(x => x[0] === type) || CAND_ROUNDS_[0]; return { type: d[0], label: d[1], minutes: d[2], checklist: d[3] }; }
 function candHr_() { return emails_(setting_('HR_EMAIL'))[0] || hrAddr_(); }
-/** Gmail compose / Google Calendar links – opened in HR's own Gmail (hr@), so HR sees the message and presses Send. */
-function candLinks_(c, rd, r) {
-  const hr = candHr_(), when = rd.at ? new Date(rd.at + ':00+05:30') : null, end = when ? new Date(when.getTime() + num_(rd.minutes || 30) * 60000) : null;
-  const fmt = d => Utilities.formatDate(d, 'Asia/Kolkata', "yyyyMMdd'T'HHmmss"), nice = when ? Utilities.formatDate(when, 'Asia/Kolkata', 'EEE, dd MMM yyyy, h:mm a') + ' IST' : 'time to be confirmed';
-  const role = r.designation + (r.location ? ', ' + r.location : ''), where = rd.mode + (rd.place ? ' – ' + rd.place : '');
-  const resume = c.resume_file_id ? 'https://drive.google.com/file/d/' + c.resume_file_id + '/view' : '';
-  const enc = encodeURIComponent, gm = (to, su, body) => 'https://mail.google.com/mail/?authuser=' + enc(hr) + '&view=cm&fs=1&to=' + enc(to) + '&su=' + enc(su) + '&body=' + enc(body);
-  const sign = signaturePlain_(signer_());
-  const toInterviewer = 'Dear ' + (rd.interviewer_name || 'Sir/Madam') + ',\n\nPlease take the ' + rd.label.toLowerCase() + ' interview of ' + c.name + ' for ' + role + ' (' + r.req_id + ').\n\n' +
-    'When: ' + nice + ' (' + num_(rd.minutes || 30) + ' minutes)\nMode: ' + where + '\nCandidate: ' + c.name + (c.mobile ? ', mobile ' + c.mobile : '') + (c.email ? ', ' + c.email : '') + '\n' + (resume ? 'Résumé: ' + resume + '\n' : '') +
-    '\nPoints to check:\n' + rd.checklist.map(x => '- ' + x).join('\n') + '\n\nAfter the interview, please reply to this e-mail with: rating out of 5, strengths, concerns, and your recommendation (select / next round / not selected).\n\n' + sign;
-  const toCandidate = 'Dear ' + c.name + ',\n\nThank you for your interest in the ' + r.designation + ' role at Crux.\n\nYour ' + rd.label.toLowerCase() + ' interview is scheduled:\nWhen: ' + nice + '\nMode: ' + where + '\n\nPlease reply to confirm. Keep your updated résumé and a photo ID ready.\n\n' + sign;
-  const cal = when ? 'https://calendar.google.com/calendar/render?action=TEMPLATE&authuser=' + enc(hr) + '&text=' + enc('Interview: ' + c.name + ' – ' + r.designation + ' (' + rd.label + ')') + '&dates=' + fmt(when) + '/' + fmt(end) + '&ctz=Asia%2FKolkata' +
-    '&details=' + enc(r.req_id + ' · ' + role + '\nCandidate: ' + c.name + (c.mobile ? ', ' + c.mobile : '') + (resume ? '\nRésumé: ' + resume : '')) + '&location=' + enc(rd.place || rd.mode) + '&add=' + enc([rd.interviewer_email, c.email].filter(Boolean).join(',')) : '';
-  return { interviewer: rd.interviewer_email && rd.interviewer_email !== hr ? gm(rd.interviewer_email, 'Interview: ' + c.name + ' – ' + r.designation + ' – ' + nice, toInterviewer) : '', candidate: c.email ? gm(c.email, 'Interview for ' + r.designation + ' at Crux – ' + nice, toCandidate) : '', calendar: cal };
+/** An interview e-mail – to the interviewer or the candidate – as the e-mail window shows it (sent from hr@ by the tool). */
+function candMailParts_(c, rd, r, who, i) {
+  const when = rd.at ? new Date(rd.at + ':00+05:30') : null, nice = when ? Utilities.formatDate(when, 'Asia/Kolkata', 'EEE, dd MMM yyyy, h:mm a') + ' IST' : 'time to be confirmed';
+  const role = r.designation + (r.location ? ', ' + r.location : ''), where = rd.mode + (rd.place ? ' – ' + rd.place : ''), mins = num_(rd.minutes || 30), sg = signer_();
+  const lc = t => /^[A-Z]{2,}\b/.test(String(t)) ? String(t) : String(t).charAt(0).toLowerCase() + String(t).slice(1);   // "HR screening" stays, "Reporting manager" → "reporting manager"
+  let to = '', subject = '', text = '';
+  if (who === 'INTERVIEWER') {
+    to = rd.interviewer_email || ''; subject = 'Interview: ' + c.name + ' – ' + r.designation + ' – ' + nice;
+    text = 'Dear ' + (rd.interviewer_name || 'Sir/Madam') + ',\n\nPlease take the ' + lc(rd.label) + ' interview of ' + c.name + ' for ' + role + ' (' + r.req_id + ').\n\n' +
+      'When: ' + nice + ' (' + mins + ' minutes)\nMode: ' + where + '\nCandidate: ' + c.name + (c.mobile ? ', mobile ' + c.mobile : '') + (c.email ? ', ' + c.email : '') + '\n' + (c.resume_file_id ? 'Résumé: attached\n' : '') +
+      '\nPoints to check:\n' + candRoundDef_(rd.type).checklist.map(x => '- ' + x).join('\n') + '\n\nAfter the interview, please reply to this e-mail with: rating out of 5, strengths, concerns, and your recommendation (select / next round / not selected).';
+  } else {
+    to = c.email || ''; subject = 'Interview for ' + r.designation + ' at Crux – ' + nice;
+    text = 'Dear ' + c.name + ',\n\nThank you for your interest in the ' + r.designation + ' role at Crux.\n\nYour ' + lc(rd.label) + ' interview is scheduled:\nWhen: ' + nice + '\nMode: ' + where + '\n\nPlease reply to confirm. Keep your updated résumé and a photo ID ready.';
+  }
+  const atts = [], base = String(c.name).replace(/[^\w]+/g, '_');
+  if (who === 'INTERVIEWER' && c.resume_file_id) { let nm = 'Resume_' + base; try { nm = DriveApp.getFileById(c.resume_file_id).getName(); } catch (e) { /* name only */ }
+    atts.push({ ref: 'resume', label: 'Résumé of ' + c.name, name: nm, blob: () => DriveApp.getFileById(c.resume_file_id).getBlob().setName(nm) }); }
+  if (when) atts.push({ ref: 'invite', label: 'Calendar invitation – adds the interview to their calendar' + (num_(rd.seq) ? ' (updates the earlier entry)' : ''), name: 'Interview_' + base + '.ics',
+    blob: () => Utilities.newBlob(candIcs_(c, rd, r, i), 'text/calendar', 'Interview_' + base + '.ics') });
+  return { to: to ? [to.toLowerCase()] : [], subject: subject, html: '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1d2433">' + esc_(text).replace(/\n/g, '<br>') + '</div>' + signatureHtml_(sg),
+    plain: text + '\n\n' + signaturePlain_(sg), attachments: atts };
+}
+/** The calendar invitation (iCalendar, RFC 5545): one entry per interview round; a reschedule sends the same entry with a higher sequence. */
+function candIcs_(c, rd, r, i) {
+  const hr = candHr_(), start = new Date(rd.at + ':00+05:30'), end = new Date(start.getTime() + num_(rd.minutes || 30) * 60000), z = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '');
+  const t = v => String(v || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+  const fold = line => { const out = []; let cur = '', n = 0; for (const ch of line) { const b = encodeURIComponent(ch).replace(/%[0-9A-F]{2}/g, 'x').length; if (n + b > 73) { out.push(cur); cur = ' ' + ch; n = 1 + b; } else { cur += ch; n += b; } } out.push(cur); return out.join('\r\n'); };
+  const who = [[rd.interviewer_name || rd.interviewer_email, rd.interviewer_email], [c.name, c.email]].filter(x => isEmail_(x[1]));
+  const lines = ['BEGIN:VCALENDAR', 'PRODID:-//Crux India//HR tool//EN', 'VERSION:2.0', 'CALSCALE:GREGORIAN', 'METHOD:REQUEST', 'BEGIN:VEVENT',
+    'UID:crux-' + c.cand_id + '-' + num_(i) + '@' + (hr.split('@')[1] || 'cruxindia.co.in'), 'SEQUENCE:' + num_(rd.seq), 'DTSTAMP:' + z(new Date()), 'DTSTART:' + z(start), 'DTEND:' + z(end),
+    'SUMMARY:' + t('Interview: ' + c.name + ' – ' + r.designation + ' (' + rd.label + ')'), 'LOCATION:' + t(rd.place || rd.mode),
+    'DESCRIPTION:' + t(r.req_id + ' · ' + r.designation + (r.location ? ', ' + r.location : '') + '\nMode: ' + rd.mode + (rd.place ? ' – ' + rd.place : '') + '\nCandidate: ' + c.name + (c.mobile ? ', ' + c.mobile : '')),
+    'ORGANIZER;CN=' + t(setting_('EMAIL_SENDER_NAME', 'Crux India HR')) + ':mailto:' + hr]
+    .concat(who.map(x => 'ATTENDEE;CN=' + t(x[0]) + ';ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:' + x[1]))
+    .concat(['STATUS:CONFIRMED', 'TRANSP:OPAQUE', 'BEGIN:VALARM', 'TRIGGER:-PT30M', 'ACTION:DISPLAY', 'DESCRIPTION:Interview in 30 minutes', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR']);
+  return lines.map(fold).join('\r\n') + '\r\n';
+}
+/** The scheduled round an interview e-mail is about. a: { cand_id, i, who: INTERVIEWER | CANDIDATE } */
+function candMailRound_(ctx, a) {
+  const c = findById_('Candidates', a.cand_id); if (!c) throw new Error('Candidate not found.');
+  const r = candReq_(ctx, c.req_id), rounds = J_(c.rounds, []), i = num_(a.i), rd = rounds[i];
+  if (!rd || rd.status !== 'SCHEDULED') throw new Error('Choose the scheduled interview.');
+  return { c: c, r: r, i: i, rd: Object.assign(candRoundDef_(rd.type), rd), who: a.who === 'CANDIDATE' ? 'CANDIDATE' : 'INTERVIEWER' };
+}
+function candMailPreview_(ctx, a) {
+  const x = candMailRound_(ctx, a), m = candMailParts_(x.c, x.rd, x.r, x.who, x.i), rt = hrRoute_(), last = (x.rd.mails || []).filter(z => z.who === x.who).pop();
+  if (x.who === 'INTERVIEWER' && !m.to.length && x.rd.type === 'HR') m.to = [candHr_()];
+  return { from: hrAddr_(), route_ok: rt.ok, route_note: rt.ok ? '' : rt.note, to: m.to, cc: [], bcc: [], reply_to: hrAddr_(), subject: m.subject, body: m.plain, html: m.html,
+    attachments: m.attachments.map(z => ({ ref: z.ref, label: z.label, name: z.name })),
+    note: [!m.to.length ? 'No e-mail address on record – type it in To.' : '', last ? 'Already e-mailed to ' + last.to + ' on ' + d_(last.at) + (last.for_at !== x.rd.at ? ' – for the earlier time. Send again with the new time; the invitation updates the same calendar entry.' : '.') : ''].filter(Boolean).join(' ') };
+}
+/** Send an interview e-mail from hr@ with HR's changes from the e-mail window; recorded on the round and in the e-mail log. */
+function candMailSend_(ctx, a) {
+  const x = candMailRound_(ctx, a), m = candMailParts_(x.c, x.rd, x.r, x.who, x.i);
+  const comp = mailCompose_({ to: m.to, cc: [], bcc: [], subject: m.subject, html: m.html, plain: m.plain, attachments: m.attachments }, a.compose);
+  if (!comp.to.length) throw new Error('Give the e-mail address to send to.');
+  const sent = hrSend_(comp.to, comp.subject, comp.plain, { html: comp.html, cc: comp.cc, bcc: comp.bcc, attachments: comp.attachments });
+  withLock_(() => {
+    const c = findById_('Candidates', a.cand_id), rounds = J_(c.rounds, []), rd = rounds[x.i], h = J_(c.history, []);
+    if (rd) rd.mails = (rd.mails || []).concat([{ who: x.who, to: comp.to.join(', '), at: now_(), by: ctx.email, for_at: rd.at, seq: num_(rd.seq) }]).slice(-12);
+    h.push({ at: now_(), by: ctx.email, action: 'INVITE_SENT', note: x.rd.label + ' – e-mail to the ' + (x.who === 'CANDIDATE' ? 'candidate' : 'interviewer') + ' (' + comp.to.join(', ') + ')' + (comp.changes.length ? ' · ' + comp.changes.join('; ') : '') });
+    writeRow_('Candidates', c, { rounds: JSON.stringify(rounds), history: JSON.stringify(h), updated_at: now_() });
+    append_('Email_Log', { email_id: uid_('E'), at: now_(), event: 'CAND_INVITE', req_id: c.req_id, to: comp.to.join(','), cc: comp.cc.join(','), subject: comp.subject, status: 'SENT', error: '', message_id: sent.id || '', thread_id: sent.thread || '', attempts: 1,
+      payload: JSON.stringify({ cand: c.cand_id, round: x.i, who: x.who, from: sent.from + ' (' + sent.via + ')', attached: comp.kept, changes: comp.changes }) });
+    audit_(ctx, 'CAND_INVITE_SENT', 'Candidates', c.cand_id, c.req_id, 'email', '', comp.to.join(', '), x.rd.label + ' – ' + (x.who === 'CANDIDATE' ? 'candidate' : 'interviewer') + (comp.changes.length ? ' · changed in the e-mail window: ' + comp.changes.join('; ') : ''));
+  });
+  return candList_(ctx, x.c.req_id);
 }
 function candView_(c, r) {
   const rounds = J_(c.rounds, []), last = rounds[rounds.length - 1], due = rounds.find(x => x.status === 'SCHEDULED');
@@ -43,7 +96,8 @@ function candView_(c, r) {
     due ? (due.at && due.at <= nowLocal_() ? 'Record feedback – ' + due.label : due.label + ' on ' + candNice_(due.at)) : !rounds.length ? 'Schedule HR screening' : last && last.result === 'NEXT' ? 'Schedule the next round' : c.stage === 'ON_HOLD' ? 'On hold' : 'Schedule a round';
   return { cand_id: c.cand_id, req_id: c.req_id, name: c.name, mobile: c.mobile, email: c.email, source: c.source, resume: !!c.resume_file_id, resume_file_id: c.resume_file_id || '', stage: c.stage, stage_label: CAND_STAGE_[c.stage] || c.stage,
     reason: c.reason || '', notes: c.notes || '', onb_id: c.onb_id || '', next: next, created_at: c.created_at,
-    rounds: rounds.map((x, i) => Object.assign({ i: i, links: x.status === 'SCHEDULED' && r ? candLinks_(c, Object.assign(candRoundDef_(x.type), x), r) : null }, x)) };
+    rounds: rounds.map((x, i) => { const last = w => (x.mails || []).filter(m => m.who === w).pop() || null, mk = m => m ? { to: m.to, at: m.at, current: m.for_at === x.at } : null;
+      return Object.assign({ i: i }, x, { mailed: { INTERVIEWER: mk(last('INTERVIEWER')), CANDIDATE: mk(last('CANDIDATE')) }, can_mail: { INTERVIEWER: !!(x.interviewer_email || x.type === 'HR'), CANDIDATE: true } }); }) };
 }
 function nowLocal_() { return Utilities.formatDate(new Date(), 'Asia/Kolkata', "yyyy-MM-dd'T'HH:mm"); }
 function candNice_(at) { if (!at) return 'date to be fixed'; try { return Utilities.formatDate(new Date(at + ':00+05:30'), 'Asia/Kolkata', 'dd MMM, h:mm a'); } catch (e) { return at; } }
@@ -152,7 +206,7 @@ function candUpdate_(ctx, a) {
       log('FEEDBACK', rd.label + ' – ' + { NEXT: 'move to next round', SELECT: 'selected', REJECT: 'not selected', HOLD: 'on hold' }[result] + (rd.rating ? ' · ' + rd.rating + '/5' : ''));
     } else if (a.action === 'round') {
       const rd = rounds[num_(a.i)]; if (!rd || rd.status !== 'SCHEDULED') throw new Error('Choose the scheduled round.');
-      if (a.status === 'RESCHEDULE') { const at = str_(a.at, 16); if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(at)) throw new Error('Choose the new date and time.'); log('RESCHEDULED', rd.label + ': ' + candNice_(rd.at) + ' → ' + candNice_(at)); rd.at = at; }
+      if (a.status === 'RESCHEDULE') { const at = str_(a.at, 16); if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(at)) throw new Error('Choose the new date and time.'); log('RESCHEDULED', rd.label + ': ' + candNice_(rd.at) + ' → ' + candNice_(at)); rd.at = at; rd.seq = num_(rd.seq) + 1; }
       else if (a.status === 'NO_SHOW' || a.status === 'CANCELLED') { rd.status = a.status; rd.comments = str_(a.comments, 500); log(a.status, rd.label + (rd.comments ? ' – ' + rd.comments : '')); }
       else throw new Error('Unknown change.');
     } else if (a.action === 'stage') {

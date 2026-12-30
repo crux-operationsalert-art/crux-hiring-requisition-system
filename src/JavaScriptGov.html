@@ -101,8 +101,8 @@ async function bannerDialog(o) {
       const n = new Set((bccIn.value.match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(x => x.toLowerCase())).size;
       if (!n) throw new Error('Add the BCC list (who should receive the announcement).');
       const args = { id: o.onb_id, bcc: bccIn.value, official_email: offIn.value.trim(), message: msg.value }, img = png(), pv = await call('banner.preview', args);
-      mailPreview(pv, { title: 'Welcome announcement – check before sending', editTo: false, editCc: false, inline: { welcome: 'data:image/png;base64,' + img }, sendLabel: 'Send to ' + (pv.to.length + pv.bcc.length) + ' people',
-        send: async () => { const r = await call('banner.send', Object.assign({ png: img }, args)); c(); toast('Welcome announcement sent – To ' + r.to.join(', ') + ', BCC ' + r.bcc_count); } }); }, 'Preview ready') }]);
+      mailPreview(pv, { title: 'Welcome announcement – check before sending', inline: { welcome: 'data:image/png;base64,' + img }, sendLabel: 'Send the announcement', canOpen: () => false,
+        send: async v => { const r = await call('banner.send', Object.assign({ png: img, compose: v }, args)); c(); toast('Welcome announcement sent – To ' + r.to.join(', ') + ', BCC ' + r.bcc_count); } }); }, 'E-mail ready') }]);
   setTimeout(redraw, 50);
 }
 /** On the hire page only one step's section shows at a time: open the section holding this element first. */
@@ -480,9 +480,9 @@ function govSendDialog(o, pf, done) {
     if (dirty.size) throw new Error('You changed something above – click "' + (cx ? 'Save changes' : 'Apply changes and regenerate') + '" first, then send.');
     if (pf.status === 'ALREADY_SENT' && !reason.value.trim()) throw new Error('Give the reason for sending again.');
     const pv = await call('gov.mailPreview', { id: o.onb_id });
-    mailPreview(pv, { title: (cx ? 'Joining pack e-mail to ' : 'Joining kit e-mail to ') + pf.employee + ' – check before sending', editTo: false, sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail',
-      open: x => x.doc_id ? call('gov.download', { doc_id: x.doc_id }) : Promise.reject(new Error('The company policy is attached from the policy library.')),
-      send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, cc_exact: v.cc }); toast('Sent to ' + pf.recipient); c(); done(); } }); }, 'Preview ready') });
+    mailPreview(pv, { title: (cx ? 'Joining pack e-mail to ' : 'Joining kit e-mail to ') + pf.employee + ' – check before sending', sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail', canOpen: () => false,
+      makeLink: cx ? to => call('gov.packLink', { id: o.onb_id, to: to }) : null,
+      send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, compose: v }); toast('Sent to ' + v.to); c(); done(); } }); }, 'E-mail ready') });
   modal((cx ? 'Joining pack (CRUX Policy) – ' : 'Issue onboarding documents – ') + pf.employee, body, buttons);
 }
 const COMP_WORD = { NET: 'Take-home', GROSS: 'Gross', CTC: 'CTC' }, SAL_ST = { APPROVED: 'Approved', DRAFT: 'Draft – not approved', SUPERSEDED: 'Replaced' };
@@ -637,7 +637,7 @@ VIEWS.hiring = async p => {
     h('div', { class: 'toolbar' }, chips), h('div', { class: 'toolbar' }, h('div', { class: 'q' }, icon('search'), q)), tbl);
 };
 
-/* ================= Candidates and interviews – part of the hire page (add → schedule → Gmail / Calendar → feedback → select → onboarding) ================= */
+/* ================= Candidates and interviews – part of the hire page (add → schedule → e-mail the invitations from the tool → feedback → select → onboarding) ================= */
 const CAND_TONE = { NEW: '', SCREENING: 'warn', INTERVIEW: 'warn', SELECTED: 'ok', JOINED: 'ok', REJECTED: 'grey', WITHDRAWN: 'grey', ON_HOLD: 'grey' };
 const CAND_SOURCES = ['Naukri', 'LinkedIn', 'Indeed', 'Referral', 'Walk-in', 'Consultant', 'Company website', 'Other'];
 async function candSection(reqId, req) {
@@ -657,12 +657,11 @@ async function candSection(reqId, req) {
 function candRow(c, d, draw) {
   const up = (a, msg) => call('cand.update', Object.assign({ cand_id: c.cand_id }, a)).then(x => { draw(x); if (msg) toast(msg); return x; });
   const sch = c.rounds.find(r => r.status === 'SCHEDULED'), live = ['NEW', 'SCREENING', 'INTERVIEW', 'ON_HOLD'].indexOf(c.stage) >= 0;
-  const link = (href, label, cls) => href ? h('a', { class: 'btn sm ' + (cls || ''), href: href, target: '_blank', rel: 'noopener', style: 'text-decoration:none' }, label) : null;
   const acts = h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;margin-top:6px' },
     live && !sch ? h('button', { class: 'sm primary', onclick: () => candScheduleDlg(c, d, draw) }, c.rounds.some(r => r.status === 'DONE') ? 'Schedule next round' : 'Schedule interview') : null,
-    sch ? [link(sch.links.interviewer, '✉ Gmail to interviewer', 'primary'), link(sch.links.candidate, '✉ Gmail to candidate'), link(sch.links.calendar, '📅 Calendar invite (+ Meet)'),
+    sch ? [candMailBtn(c, sch, 'INTERVIEWER', d, draw), candMailBtn(c, sch, 'CANDIDATE', d, draw),
       h('button', { class: 'sm primary', onclick: () => candFeedbackDlg(c, sch, d, draw) }, 'Record feedback'),
-      h('button', { class: 'sm', onclick: async () => { const at = await ask('Reschedule – ' + c.name, 'New date and time', { input: true, type: 'datetime-local', value: sch.at }); if (at) act(null, () => up({ action: 'round', i: sch.i, status: 'RESCHEDULE', at: at }, 'Rescheduled – send the new time with the Gmail buttons')); } }, 'Reschedule'),
+      h('button', { class: 'sm', onclick: async () => { const at = await ask('Reschedule – ' + c.name, 'New date and time', { input: true, type: 'datetime-local', value: sch.at }); if (at) act(null, () => up({ action: 'round', i: sch.i, status: 'RESCHEDULE', at: at }, 'Rescheduled – e-mail the new time to the interviewer and the candidate (the calendar entry updates)')); } }, 'Reschedule'),
       h('button', { class: 'sm', onclick: async () => { const why = await ask('No-show / cancel – ' + c.name, 'What happened? (start with "no-show" if they did not come)', { input: true }); if (why) act(null, () => up({ action: 'round', i: sch.i, status: /no.?show/i.test(why) ? 'NO_SHOW' : 'CANCELLED', comments: why })); } }, 'No-show / cancel')] : null,
     live ? h('button', { class: 'sm', onclick: () => act(null, () => up({ action: 'select' }, c.name + ' selected – start onboarding next')) }, '✓ Select') : null,
     live ? h('button', { class: 'sm', onclick: async () => { const why = await ask('Not selected – ' + c.name, 'Reason (kept on record)', { input: true }); if (why) act(null, () => up({ action: 'stage', stage: 'REJECTED', reason: why })); } }, 'Not selected') : null,
@@ -702,16 +701,39 @@ function candScheduleDlg(c, d, draw) {
     body.appendChild(h('div', { class: 'grid' }, field({ k: 'at', l: 'Date and time (IST)', t: 'datetime-local' }, m), field({ k: 'mode', l: 'Mode', t: 'select', o: ['In person', 'Phone', 'Video call'] }, m),
       field({ k: 'interviewer_email', l: 'Interviewer e-mail', t: 'email', o: d.interviewers.map(x => x.email) }, m), field({ k: 'place', l: m.mode === 'In person' ? 'Venue (branch / address)' : 'Meeting details (optional)' }, m)));
     body.appendChild(h('div', { class: 'small muted' }, 'Checklist for this round: ' + rd.checklist.join(' · ')));
-    body.appendChild(h('div', { class: 'alert info small' }, 'After saving you get one-click Gmail drafts (to the interviewer and the candidate) and a Google Calendar invite – they open in hr@\'s Gmail / Calendar, you check and press Send. In Calendar, click "Add Google Meet" for a video call.')); };
+    body.appendChild(h('div', { class: 'alert info small' }, 'After saving, e-mail the interviewer and the candidate from here: you check and change each e-mail in the tool, the résumé and a calendar invitation are attached, and it goes from hr@. For a video call, put the meeting link in "Meeting details".')); };
   redraw();
-  modal('Schedule interview – ' + c.name, body, [{ label: 'Cancel', fn: (e, cl) => cl() }, { label: 'Save and get the e-mail links', cls: 'primary', fn: (e, cl) => act(e.target, async () => {
+  modal('Schedule interview – ' + c.name, body, [{ label: 'Cancel', fn: (e, cl) => cl() }, { label: 'Save', cls: 'primary', fn: (e, cl) => act(e.target, async () => {
     const x = await call('cand.update', Object.assign({ cand_id: c.cand_id, action: 'schedule' }, m)); cl(); draw(x);
-    const c2 = x.candidates.find(y => y.cand_id === c.cand_id), s2 = c2 && c2.rounds.find(r => r.status === 'SCHEDULED'); if (!s2) return;
-    const a = (href, t, cls) => href ? h('a', { class: 'btn ' + (cls || ''), href: href, target: '_blank', rel: 'noopener', style: 'display:block;margin:6px 0;text-decoration:none;text-align:center' }, t) : null;
-    modal('Scheduled – now send the invitations', h('div', {}, h('p', {}, s2.label + ' · ' + fmtDT(s2.at) + (s2.interviewer_email ? ' · ' + s2.interviewer_email : '')),
-      a(s2.links.interviewer, '✉ Open Gmail – e-mail to the interviewer', 'primary'), a(s2.links.candidate, '✉ Open Gmail – e-mail to the candidate'), a(s2.links.calendar, '📅 Open Google Calendar – invite both (add Meet there)'),
-      h('div', { class: 'small muted' }, 'Each opens a ready draft in hr@cruxindia.co.in. Nothing is sent until you press Send there. The buttons stay on the candidate until feedback is recorded.')), [{ label: 'Done', cls: 'primary', fn: (e2, c3) => c3() }]);
+    candInvitesDlg(c.cand_id, x, draw);
   }) }]);
+}
+/** "E-mail the interviewer" / "E-mail the candidate": the interview e-mail in the tool's e-mail window (sent from hr@, nothing in Gmail). */
+function candMailBtn(c, rd, who, d, after, big) {
+  const m = (rd.mailed || {})[who], lbl = who === 'CANDIDATE' ? 'the candidate' : 'the interviewer';
+  if (who === 'INTERVIEWER' && rd.can_mail && !rd.can_mail.INTERVIEWER) return null;
+  const text = !m ? '✉ E-mail ' + lbl : m.current ? '✓ E-mailed ' + lbl + ' – send again' : '↻ E-mail ' + lbl + ' the new time';
+  return h('button', { class: (big ? '' : 'sm ') + (!m || !m.current ? 'primary' : ''), title: m ? 'Sent to ' + m.to + ' on ' + fmtDT(m.at) : '', onclick: e => candMail(e, c, rd, who, after) }, text);
+}
+async function candMail(e, c, rd, who, after) {
+  await act(e && e.target, async () => {
+    const pv = await call('cand.mailPreview', { cand_id: c.cand_id, i: rd.i, who: who });
+    mailPreview(pv, { title: 'Interview e-mail to ' + (who === 'CANDIDATE' ? c.name : 'the interviewer – ' + c.name) + ' – check before sending', sendLabel: 'Send this e-mail',
+      open: a => call('cand.resume', { cand_id: c.cand_id }), canOpen: a => a.ref === 'resume',
+      send: async v => { const x = await call('cand.mailSend', { cand_id: c.cand_id, i: rd.i, who: who, compose: v }); toast('Interview e-mail sent to ' + v.to); after(x); } });
+  });
+}
+/** Right after scheduling: both invitation e-mails in one place; it comes back after each send until both are sent. */
+function candInvitesDlg(candId, x, draw) {
+  const c = x.candidates.find(y => y.cand_id === candId), s = c && c.rounds.find(r => r.status === 'SCHEDULED'); if (!s) return;
+  const both = ['INTERVIEWER', 'CANDIDATE'].every(w => (s.can_mail && !s.can_mail[w]) || (s.mailed && s.mailed[w] && s.mailed[w].current));
+  if (both) return;
+  let close = null;
+  const after = y => { draw(y); if (close) close(); candInvitesDlg(candId, y, draw); };
+  close = modal('Scheduled – now e-mail the invitations', h('div', {}, h('p', {}, s.label + ' · ' + fmtDT(s.at) + (s.interviewer_email ? ' · ' + s.interviewer_email : '')),
+    h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' }, candMailBtn(c, s, 'INTERVIEWER', x, after, true), candMailBtn(c, s, 'CANDIDATE', x, after, true)),
+    h('div', { class: 'small muted', style: 'margin-top:8px' }, 'Each opens the e-mail in the tool: check or change it, then Send – it goes from hr@ with the calendar invitation. The buttons stay on the candidate until feedback is recorded.')),
+    [{ label: 'Done', cls: 'primary', fn: (e2, c3) => c3() }]);
 }
 function candFeedbackDlg(c, rd, d, draw) {
   const def = d.rounds.find(r => r.type === rd.type), m = { rating: '', result: '', comments: '' }, checks = def.checklist.map(() => false);

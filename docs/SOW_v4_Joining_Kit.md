@@ -369,3 +369,36 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 **Decision log.** The yearly figure stays the stored unit (all existing records and the salary engine use it); "a month" is converted at entry. The ₹36,000 floor applies where amounts are typed, not to the engine, so older records still load. The correct salary of the affected hire is HR's to enter – not guessed.
 
 **Status (30-Dec 16:50 IST).** Live: Version 54 (v7.8, commit 45d214c) on the same web-app deployment; updateFromGitHub and setup() ran; the live sign-in page loads with no script errors and serves the new salary window. Next: HR enters the affected hire's correct salary with "Change" (the pack stays held until then).
+
+## v7.9 – 30-Dec-2026 (17:00 IST): one e-mail window inside the tool
+**Request.** "No option to add/edit the To and CC, subject, body etc. while sending e-mail, or add attachment or not; check if the link is working properly – all this inside the tool itself and not in the Gmail draft or so."
+
+**Objective.** Every e-mail HR sends from the tool is checked and changed in one window inside the tool, then sent from hr@ – no Gmail drafts.
+
+**Scope.** The joining-pack e-mail (CRUX Policy link), staff letters and exit letters, the welcome announcement, and interview e-mails to the interviewer and the candidate (today Gmail compose links and a Google Calendar link). Out of scope: automatic e-mails (approvals, daily digest, reminders) – they have no send step.
+
+**Requirements.**
+1. To, CC and BCC can be edited; the subject can be edited; the message can be edited as it will look (bold, italic, list, link; "Reset to the original").
+2. Each attachment can be ticked or unticked; files can be added from the computer (size and type limits; nothing executable).
+3. Every link in the message is listed with Open and Check. Check fetches web links from the server and reports whether they work; the joining-pack link is checked through CRUX Policy (the pack exists and is live, the signing site answers) without opening the employee's link.
+4. The joining-pack link can be made before sending ("Make the link now"), so HR checks it first; sending reuses the same pack. The e-mail must keep the personal link; it is filled in when the e-mail goes.
+5. The joining pack goes to one address only. Changing it changes the employee's e-mail on the record and in CRUX Policy (a new link is made if one was made for the old address).
+6. Interview e-mails: written in the tool, the résumé attached for the interviewer, a calendar invitation (.ics) attached to both, sending recorded on the interview round; resend after a reschedule (the invitation updates the same calendar entry).
+7. What was changed from the generated e-mail (recipients, subject, message, attachments) is kept in the history; the edited message is cleaned of scripts before it goes.
+
+**Acceptance.** Each e-mail type: edits reach the sent mail (relay payload), unticked attachments are not sent, added files are, invalid addresses and missing personal link are refused with nothing sent; link check reports working/broken links; the pack link made early is the one sent; no Gmail or Calendar links remain; all suites pass; live copy crawl clean.
+
+**Delivered (v7.9).**
+| Requirement | Change |
+|---|---|
+| 1. Edit To / CC / BCC, subject, message | One e-mail window replaces the old read-only preview for the joining pack, staff and exit letters, the welcome announcement and interview e-mails. The message is edited as it will look (bold, italic, underline, lists, add or remove a link, "Reset to the original"); addresses are checked as they are typed. |
+| 2. Attachments or not | Every attachment has a tick; files can be added from the computer (10 MB a file, 15 MB added, 20 MB and 20 files in all; programs and scripts refused). Letter e-mails need at least one letter; an unticked letter stays unsent on the case. |
+| 3. Check the links | Every link and picture in the message is listed with Check and Open; "Check all". Web links are fetched from the server (works / broken / needs permission / Google sign-in / redirect); Drive files are checked by their sharing; e-mail links are read as addresses. |
+| 4. The joining-pack link | "Make the link now" makes the pack in CRUX Policy without e-mailing it; Check asks CRUX Policy whether the pack is live and whether the signing site answers – the employee's link is never opened by the check. Send reuses the same pack. The message keeps a [[personal-link]] marker, filled in when it goes; an e-mail without it is refused. |
+| 5. One address for the pack | The pack goes to one To address; changing it changes the employee's e-mail on the record (logged) and a new link is made for it. |
+| 6. Interviews inside the tool | Gmail drafts and the Google Calendar link are gone. "E-mail the interviewer" / "E-mail the candidate" open the window with the résumé (interviewer) and a calendar invitation (.ics, organiser hr@, both invited) attached; sending is recorded on the round; after a reschedule the button asks to send the new time and the invitation updates the same calendar entry. |
+| 7. History | The changes from the generated e-mail are written to the activity log, the pack history and the e-mail log; the edited message is cleaned of scripts, frames, forms, event handlers and script links. |
+
+**Verification.** Unit 176 / 222 / 136 (new M1–M9: pack link made and checked, refusals with nothing sent, edits and cleaning reach the sent mail, address change, link checks, letters, welcome; C3–C3c and C6b: interview e-mails with invitation and reschedule), UI 58 / 42 / 43 (U14c letter window, U18–U18c interview e-mails end to end) / CRUX 28 (C24–C27 pack window: link made, checked, marker required, reset, sent), route sweep 0 crude errors, live-data copy: the window opens for a real staff letter, 16 users crawled with 0 errors.
+
+**Decision log (v7.9).** The window sends exactly what HR sees; the server only fills in the personal link. Link checks never open the employee's own link (a check could otherwise show the pack as opened). The calendar invitation is an attached .ics, so no Calendar access is needed and nothing leaves the tool unseen. Automatic e-mails (approvals, digest, reminders) keep their fixed text – they have no send step.

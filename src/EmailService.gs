@@ -364,3 +364,128 @@ function templateSave_(ctx, event, t) {
   return templatesGet_(ctx);
 }
 
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * The e-mail window (v7.9): every e-mail HR sends is checked and changed inside the tool before it goes.
+ * The server makes the e-mail; HR may change To / CC / BCC, the subject and the message, untick attachments and add files.
+ * mailCompose_ applies those changes – checked first, so nothing is sent or written when something is wrong.
+ * ------------------------------------------------------------------------------------------------------------------ */
+var MAIL_PACK_TOKEN_ = '[[personal-link]]';
+var MAIL_UP_MAX_ = 10 * 1024 * 1024, MAIL_UP_TOTAL_ = 15 * 1024 * 1024, MAIL_RCPT_MAX_ = 500;
+var MAIL_UP_BLOCK_ = /\.(exe|bat|cmd|com|scr|pif|msi|msp|jar|js|jse|vbs|vbe|wsf|wsh|ps1|psm1|hta|cpl|lnk|reg|dll|apk|app|dmg|iso|sh|bin)$/i;
+
+/** A message written in the e-mail window made safe to send: no scripts, frames, forms, event handlers or script links. */
+function mailClean_(html) {
+  let s = String(html || '').replace(/<!--[\s\S]*?-->/g, '');
+  s = s.replace(/<(script|style|iframe|object|embed|form|textarea|select|button|frameset|applet|svg|math|template|noscript|title|head)\b[\s\S]*?<\/\1\s*>/gi, '');
+  s = s.replace(/<\/?(script|style|iframe|object|embed|form|textarea|select|button|frameset|frame|applet|svg|math|template|noscript|input|meta|link|base|html|body|head|title)\b[^>]*>/gi, '');
+  s = s.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  s = s.replace(/\s(href|src|action|formaction|xlink:href)\s*=\s*("|')\s*(javascript|vbscript|data(?!:image\/(?:png|jpe?g|gif);base64,))[\s\S]*?\2/gi, ' $1="#"');
+  s = s.replace(/\s(href|src)\s*=\s*(javascript|vbscript|data):[^\s>]*/gi, ' $1="#"');
+  s = s.replace(/\sstyle\s*=\s*("[^"]*(expression\(|javascript:|behavior:|-moz-binding)[^"]*"|'[^']*(expression\(|javascript:|behavior:|-moz-binding)[^']*')/gi, '');
+  return s.trim();
+}
+/** The plain-text part of a message (for mail apps that do not show HTML). */
+function mailText_(html) {
+  const ent = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ', apos: "'" };
+  let s = String(html || '').replace(/\r/g, '');
+  s = s.replace(/<a\b[^>]*href\s*=\s*"([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (m, u, t) => { const tt = t.replace(/<[^>]+>/g, '').trim(); return /^mailto:/i.test(u) || !u || u === '#' || tt === u ? tt : tt + ' (' + u + ')'; });
+  s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<li[^>]*>/gi, '\n• ').replace(/<\/li>/gi, '').replace(/<\/(p|div|tr|h[1-6]|table|ol|ul|blockquote)>/gi, '\n').replace(/<td[^>]*>/gi, ' ').replace(/<[^>]+>/g, '');
+  s = s.replace(/&(amp|lt|gt|quot|#39|nbsp|apos);/g, (m, k) => ent[k]).replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n)));
+  return s.split('\n').map(x => x.replace(/[ \t]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+/** Addresses typed in a To / CC / BCC box: the valid ones, and what could not be read as an address. */
+function mailAddrList_(v) {
+  const parts = String(Array.isArray(v) ? v.join(',') : v === undefined || v === null ? '' : v).split(/[,;\s]+/).map(x => x.trim().replace(/^<|>$/g, '')).filter(Boolean);
+  return { ok: uniq_(parts.filter(isEmail_).map(x => x.toLowerCase())), bad: parts.filter(x => !isEmail_(x)) };
+}
+/**
+ * HR's changes from the e-mail window applied to a generated e-mail. Checked before anything is sent.
+ * gen: { to, cc, bcc, subject, html, plain, attachments: [{ ref, name, label, blob: () => Blob }] }
+ * c (from the window; absent → the e-mail as generated): { to, cc, bcc, subject, html, keep: [refs], uploads: [{ name, mime, b64 }] }
+ * rules: { singleTo, tokens: [{ token, label }] (must stay in the message), minAttach: n, attachLabel }
+ * → { to, cc, bcc, subject, html, plain, attachments: [Blob], kept: [refs], changes: [text], edited }
+ */
+function mailCompose_(gen, c, rules) {
+  rules = rules || {};
+  const gAtt = gen.attachments || [], gTo = [].concat(gen.to || []).map(x => String(x).toLowerCase()), gCc = [].concat(gen.cc || []), gBcc = [].concat(gen.bcc || []);
+  if (!c) return { to: gTo, cc: gCc, bcc: gBcc, subject: gen.subject, html: gen.html, plain: gen.plain || mailText_(gen.html), attachments: gAtt.map(a => a.blob()), kept: gAtt.map(a => a.ref), changes: [], edited: false };
+  const T = mailAddrList_(c.to), C = mailAddrList_(c.cc), B = mailAddrList_(c.bcc);
+  const bad = T.bad.concat(C.bad, B.bad); if (bad.length) throw new Error('Not an e-mail address: ' + bad.slice(0, 5).join(', ') + ' – correct it or remove it.');
+  if (!T.ok.length) throw new Error('Give at least one To address.');
+  if (rules.singleTo && T.ok.length > 1) throw new Error(rules.singleToNote || 'This e-mail goes to one address only.');
+  const to = T.ok, cc = C.ok.filter(x => to.indexOf(x) < 0), bcc = B.ok.filter(x => to.indexOf(x) < 0 && cc.indexOf(x) < 0);
+  if (to.length + cc.length + bcc.length > MAIL_RCPT_MAX_) throw new Error('Too many recipients (' + (to.length + cc.length + bcc.length) + ') – at most ' + MAIL_RCPT_MAX_ + ' in one e-mail.');
+  const typo = to.concat(cc).map(x => [x, kitEmailProblem_(x)]).find(x => x[1]); if (typo) throw new Error(typo[0] + ': ' + typo[1] + '.');
+  const subject = str_(c.subject, 400).replace(/[\r\n]+/g, ' ');
+  if (!subject) throw new Error('Write a subject.'); if (subject.length > 250) throw new Error('The subject is too long (at most 250 characters).');
+  const html = mailClean_(c.html === undefined ? gen.html : String(c.html).slice(0, 500000)), plain = mailText_(html);
+  if (!plain.replace(/\s/g, '') && !/<img\b/i.test(html)) throw new Error('The message is empty.');
+  (rules.tokens || []).forEach(t => { if (html.indexOf(t.token) < 0) throw new Error('The e-mail must keep ' + t.label + '. Put it back, or click "Reset to the original".'); });
+  // attachments: the generated ones HR kept ticked, then the files HR added
+  const keep = Array.isArray(c.keep) ? c.keep.map(String) : gAtt.map(a => a.ref), kept = gAtt.filter(a => keep.indexOf(String(a.ref)) >= 0);
+  const ups = (Array.isArray(c.uploads) ? c.uploads : []).slice(0, 10).map(u => {
+    const name = str_(u.name, 150).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_') || 'attachment';
+    if (MAIL_UP_BLOCK_.test(name)) throw new Error(name + ': this kind of file cannot be attached (programs and scripts are blocked).');
+    if (!/^[A-Za-z0-9+/=\s]+$/.test(String(u.b64 || '').slice(0, 400))) throw new Error(name + ': the file could not be read – add it again.');
+    const bytes = Utilities.base64Decode(String(u.b64 || '').replace(/\s/g, ''));
+    if (!bytes.length) throw new Error(name + ' is empty.'); if (bytes.length > MAIL_UP_MAX_) throw new Error(name + ' is larger than 10 MB.');
+    return Utilities.newBlob(bytes, str_(u.mime, 120) || 'application/octet-stream', name);
+  });
+  const total = ups.reduce((n, b) => n + b.getBytes().length, 0); if (total > MAIL_UP_TOTAL_) throw new Error('Added files come to ' + Math.round(total / 1048576) + ' MB – at most 15 MB in all.');
+  if (rules.minAttach && kept.length < rules.minAttach) throw new Error(rules.attachLabel || 'Tick at least one attachment.');
+  const changes = [];
+  const same = (a, b) => a.slice().sort().join(',') === b.slice().sort().join(',');
+  if (!same(to, gTo)) changes.push('To: ' + gTo.join(', ') + ' → ' + to.join(', '));
+  if (!same(cc, gCc.map(x => String(x).toLowerCase()))) changes.push('CC changed (' + cc.length + ')');
+  if (!same(bcc, gBcc.map(x => String(x).toLowerCase()))) changes.push('BCC ' + (gBcc.length ? 'changed' : 'added') + ' (' + bcc.length + ')');
+  if (subject !== String(gen.subject || '')) changes.push('subject changed');
+  if (mailText_(html).replace(/\s+/g, ' ') !== mailText_(gen.html).replace(/\s+/g, ' ')) changes.push('message edited');
+  const dropped = gAtt.filter(a => kept.indexOf(a) < 0); if (dropped.length) changes.push('not attached: ' + dropped.map(a => a.name).join(', '));
+  if (ups.length) changes.push('added: ' + ups.map(b => b.getName() + ' (' + Math.max(1, Math.round(b.getBytes().length / 1024)) + ' KB)').join(', '));
+  const blobs = kept.map(a => a.blob()).concat(ups), all = blobs.reduce((n, b) => n + b.getBytes().length, 0);
+  if (blobs.length > 20) throw new Error('Too many attachments (' + blobs.length + ') – at most 20 in one e-mail.');
+  if (all > 20 * 1024 * 1024) throw new Error('Attachments come to ' + (all / 1048576).toFixed(1) + ' MB – at most 20 MB in one e-mail. Untick or remove something.');
+  return { to: to, cc: cc, bcc: bcc, subject: subject, html: html, plain: plain, attachments: blobs, kept: kept.map(a => a.ref), changes: changes, edited: changes.length > 0 };
+}
+
+/**
+ * Check the links and pictures of a message from the server (Check / Check all in the e-mail window). items: [{ url }] – at most 15.
+ * Web links are fetched; Google Drive files are checked by their sharing; the joining-pack link is checked through CRUX Policy
+ * (the pack exists and is live, the signing site answers) – the employee's own link is never opened.
+ */
+function mailCheckLinks_(ctx, a) {
+  if (!govCan_(ctx) && !isStaff_(ctx)) throw new Error('You do not have permission for this action.');
+  a = a || {};
+  const items = (Array.isArray(a.urls) ? a.urls : []).slice(0, 15).map(u => str_(u && u.url !== undefined ? u.url : u, 2000)).filter(Boolean);
+  return { checked_at: now_(), results: items.map(url => { try { return Object.assign({}, mailCheckOne_(ctx, url, a), { url: url }); } catch (e) { return { url: url, ok: false, note: 'Could not be checked – ' + String(e.message || e).slice(0, 150) }; } }) };
+}
+function mailCheckOne_(ctx, url, a) {
+  if (url === MAIL_PACK_TOKEN_ || (a.pack_url && url === a.pack_url)) return a.onb_id ? cruxLinkCheck_(ctx, a.onb_id) : { ok: null, note: 'Filled in when the e-mail goes' };
+  if (/^mailto:/i.test(url)) { const e = decodeURIComponent(url.slice(7).split('?')[0]); return isEmail_(e) ? { ok: true, note: 'E-mail address – opens a new e-mail to ' + e } : { ok: false, note: 'Not a valid e-mail address' }; }
+  if (/^tel:/i.test(url)) return { ok: true, note: 'Phone number' };
+  if (/^(cid:|data:image\/)/i.test(url)) return { ok: true, note: 'Picture inside the e-mail' };
+  if (url === '#' || !url) return { ok: false, note: 'Empty link – it goes nowhere' };
+  if (!/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(url)) return { ok: false, note: 'Not a web address (it must start with https://)' };
+  const drive = url.match(/^https:\/\/(?:drive|docs)\.google\.com\/.*?(?:\/d\/|[?&]id=)([A-Za-z0-9_-]{20,})/);
+  if (drive) {
+    let f; try { f = DriveApp.getFileById(drive[1]); } catch (e) { return { ok: false, note: 'This Google Drive file cannot be found, or the app has no access to check it' }; }
+    if (f.isTrashed && f.isTrashed()) return { ok: false, note: 'The Drive file is in the bin' };
+    let acc = ''; try { acc = String(f.getSharingAccess()); } catch (e) { acc = ''; }
+    return /ANYONE/.test(acc) ? { ok: true, note: 'Google Drive – anyone with the link can open it' } : /DOMAIN/.test(acc) ? { ok: true, note: 'Google Drive – opens for people signed in with a company account only', warn: true }
+      : { ok: false, note: 'Google Drive – private: only people it is shared with can open it. Share it, or attach the file instead.' };
+  }
+  let u = url, code = 0;
+  for (let hop = 0; hop < 5; hop++) {
+    const res = UrlFetchApp.fetch(u, { method: 'get', muteHttpExceptions: true, followRedirects: false, validateHttpsCertificates: true, headers: { 'User-Agent': 'Crux-HR-link-check/1.0' } });
+    code = res.getResponseCode();
+    if (code >= 300 && code < 400) { const hd = res.getHeaders ? res.getHeaders() : {}, loc = hd.Location || hd.location || '';
+      if (!loc) break; if (/accounts\.google\.com\/(ServiceLogin|v3\/signin|signin)/.test(loc)) return { ok: false, code: code, note: 'Asks for a Google sign-in – the recipient may not be able to open it' };
+      u = /^https?:/i.test(loc) ? loc : u.replace(/^(https?:\/\/[^/]+).*$/, '$1') + (loc.charAt(0) === '/' ? '' : '/') + loc; continue; }
+    break;
+  }
+  return code >= 200 && code < 300 ? { ok: true, code: code, note: 'Works (' + code + ')' + (u !== url ? ' – goes on to ' + u.replace(/^https?:\/\//, '').slice(0, 60) : '') }
+    : code === 401 || code === 403 ? { ok: false, code: code, note: 'Needs a sign-in or permission (' + code + ') – the recipient may not be able to open it' }
+    : code === 404 || code === 410 ? { ok: false, code: code, note: 'Not found (' + code + ') – the link is broken' }
+    : { ok: false, code: code, note: code ? 'Did not work (' + code + ')' : 'No answer' };
+}

@@ -477,7 +477,7 @@ function cruxPreflight_(ctx, onbId) {
 /** The welcome e-mail with the personal link. link: the real link, or null for the preview (the link is created when HR sends). */
 function cruxMail_(o, link, pk, role) {
   const hr = emails_(setting_('HR_EMAIL'))[0] || 'hr@cruxindia.co.in', sal = salut_(o), dojL = longDate_(o.joining_date), place = kitPlaceFull_(o) || govPlace_(o), company = setting_('COMPANY_NAME') || 'Crux';
-  const past = !!o.joining_date && String(o.joining_date).slice(0, 10) <= today_(), again = num_(pk.version) > 1 && !!link;
+  const past = !!o.joining_date && String(o.joining_date).slice(0, 10) <= today_(), again = !!link && (pk.again !== undefined ? !!pk.again : (pk.previous || []).some(p => p.sent_at));
   const rows = [['Designation', o.designation], ['Department', o.department], ['Place of work', place], ['Reporting authority', o.reporting_to], ['Date of joining', dojL], ['HR contact', hr]].filter(r => r[1]);
   const items = (pk.items || []).map(x => x.title).filter(Boolean), rv = pk.role || role || {}, rj = rv.joining || {};
   const signDocs = items.length ? items : (rj.sign_docs || []).concat(rj.instruments || []).map(cruxDocName_).filter(Boolean);
@@ -501,12 +501,89 @@ function cruxMail_(o, link, pk, role) {
 }
 function cruxMailPreview_(ctx, onbId) {
   const pf = cruxPreflight_(ctx, onbId); if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; '));
+  const o = onbRow_(onbId), pp = cruxPreviewParts_(o, pf), pk = pp.pk, keep = pp.keep, mail = pp.mail;
+  return { from: hrAddr_(), route_ok: pf.from_ok, route_note: pf.from_ok ? '' : pf.from_note, to: [pf.recipient], cc: pf.cc, bcc: [], reply_to: emails_(setting_('HR_EMAIL'))[0] || hrAddr_(), subject: mail.subject, body: mail.plain, html: mail.html,
+    attachments: [], already_sent: pf.status === 'ALREADY_SENT', single_to: true, onb_id: onbId,
+    tokens: [{ token: MAIL_PACK_TOKEN_, label: 'the employee\'s personal link ("Open my joining pack")' }],
+    pack: { made: !!keep, sign_url: keep ? pk.sign_url : '', made_at: keep ? pk.created_at || '' : '', sent_before: !!pk.sent_at },
+    note: (keep ? (pk.sent_at ? 'The same personal link as before is sent again.' : 'The personal link was made in CRUX Policy on ' + d_(pk.created_at) + ' – the same link goes in this e-mail.') : pk.sent_at ? 'The joining details changed since the last pack, so CRUX Policy makes a new pack and link (when you click "Make the link now" or Send). The e-mail tells the employee to use only the new link.' : 'CRUX Policy makes the pack and the personal link when you click "Make the link now" (to check it first) or Send.') +
+'' };
+}
+/** The joining-pack e-mail as the e-mail window shows it: the personal link as a marker (filled in when it goes). */
+function cruxPreviewParts_(o, pf) {
+  const pk = cruxPack_(o), role = cruxRoleFor_(o); let rv = null;
+  try { rv = role ? cruxRoleView_(cruxRoleDetail_(role.role_id)) : null; } catch (e) { rv = null; }
+  const keep = cruxPackLive_(o, pk, role, pf.recipient);
+  return { pk: pk, role: role, keep: keep, mail: cruxMail_(o, MAIL_PACK_TOKEN_, keep ? pk : { version: num_(pk.version) + 1, again: !!pk.sent_at || (pk.previous || []).some(p => p.sent_at) }, rv) };
+}
+/** The pack already made in CRUX Policy is the one to send: same role, name, address and details, and not withdrawn. */
+function cruxPackLive_(o, pk, role, to) { return !!(pk && pk.id && role && pk.fields_hash === cruxHash_(role.role_id, o.subject_name, to, cruxFields_(o)) && pk.status !== 'revoked'); }
+/** The joining pack goes to one address: changing it in the e-mail window changes the employee's e-mail on the record (and so the pack's contact). */
+function cruxRecipientSet_(ctx, onbId, to) {
+  to = String(to || '').trim().toLowerCase(); const prob = kitEmailProblem_(to); if (prob) throw new Error('The employee\'s e-mail ' + (to ? to + ' ' : '') + 'is ' + prob + '.');
+  const o = onbRow_(onbId), was = String(o.issue_email || o.personal_email || '').toLowerCase(); if (to === was) return false;
+  withLock_(() => { writeRow_('Onboarding', onbRow_(onbId), { issue_email: to, updated_at: now_() });
+    audit_(ctx, 'ISSUE_EMAIL_CHANGED', 'Onboarding', onbId, o.req_id, 'issue_email', was, to, 'Changed in the joining-pack e-mail window'); });
+  return true;
+}
+/**
+ * The pack and its personal link in CRUX Policy (POST /onboarding), made once per set of joining details and reused –
+ * by "Make the link now" (so HR checks it before sending) and by Send. Nothing is e-mailed here.
+ */
+function cruxPackEnsure_(ctx, onbId) {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(30000)) throw new Error('Busy – try again in a moment.');
+  try {
+    DB_.cache = {}; const o0 = onbRow_(onbId), p0 = cruxPack_(o0), r0 = cruxRoleFor_(o0);
+    if (cruxPackLive_(o0, p0, r0, o0.issue_email || o0.personal_email)) return p0;
+    if (p0.making_at && Date.now() - new Date(p0.making_at).getTime() < 90000) throw new Error('The personal link is being made right now – try again in a moment.');
+    writeRow_('Onboarding', o0, { crux_pack: JSON.stringify(Object.assign({}, p0, { making_at: now_() })) }); finish_();
+  } finally { lock.releaseLock(); }
+  const o = onbRow_(onbId), role = cruxRoleFor_(o), to = o.issue_email || o.personal_email, fields = cruxFields_(o), hash = cruxHash_(role.role_id, o.subject_name, to, fields);
+  let pk = cruxPack_(o);
+  try {
+    const res = cruxCall_('post', '/onboarding', { designation: role.role_id, name: o.subject_name, contact: to, fields: fields });
+    if (!res.id || !res.sign_url) throw new Error('CRUX Policy did not return a signing link.');
+    cruxRememberTitles_(res.items);
+    let snap = null; try { snap = cruxRoleView_(cruxRoleDetail_(role.role_id)); } catch (e) { snap = { id: role.role_id, title: role.title }; }
+    pk = Object.assign({}, pk, { id: String(res.id), sign_url: String(res.sign_url), pack: res.pack || '', pack_title: str_(res.pack_title, 300), training: res.training === undefined ? null : res.training,
+      items: (Array.isArray(res.items) ? res.items : []).slice(0, 60).map(x => ({ type: str_(x.type, 40), id: str_(x.id, 60), title: str_(x.title, 300), version: str_(x.version, 20) })), status_url: str_(res.status_url, 500),
+      fields_hash: hash, fields: fields, level: cruxLevelFor_(o).label, role: snap, role_id: role.role_id, status: 'sent', opened_at: '', signed_at: '', training_passed: null, created_at: now_(), created_by: ctx.email, version: num_(pk.version) + 1,
+      previous: pk.id ? (pk.previous || []).concat([{ id: pk.id, sent_at: pk.sent_at || '', replaced_at: now_() }]) : (pk.previous || []), sent_at: pk.sent_at || '', making_at: '' });
+    withLock_(() => {   // keep the pack id at once: if only the e-mail fails, the retry reuses this pack
+      const o2 = onbRow_(onbId); writeRow_('Onboarding', o2, { crux_pack: JSON.stringify(Object.assign({}, pk, { sending_at: cruxPack_(o2).sending_at || '' })) });
+      audit_(ctx, 'CRUX_PACK_CREATED', 'Onboarding', onbId, o.req_id, 'crux_pack', '', pk.id, (pk.pack_title || 'Joining pack') + ' for role ' + role.role_id + ' (' + pk.items.length + ' items)');
+    });
+    return cruxPack_(onbRow_(onbId));
+  } catch (e) {
+    try { withLock_(() => { const o2 = onbRow_(onbId); writeRow_('Onboarding', o2, { crux_pack: JSON.stringify(Object.assign({}, cruxPack_(o2), { making_at: '' })) }); }); } catch (e2) { console.error(e2); }
+    throw e;
+  }
+}
+/** "Make the link now" in the e-mail window: the pack is made in CRUX Policy (not e-mailed) and checked, so HR sees the real link before sending. a: { id, to } */
+function cruxPackLink_(ctx, a) {
+  govReq_(ctx); a = a || {};
+  if (!cruxMode_(onbRow_(a.id))) throw new Error('This hire\'s joining kit came from the HR tool – there is no CRUX Policy link.');
+  const pf = cruxPreflight_(ctx, a.id); if (pf.status === 'BLOCKED') throw new Error('Not ready: ' + pf.missing.join('; '));
+  if (str_(a.to)) { const T = mailAddrList_(a.to); if (T.bad.length || T.ok.length !== 1) throw new Error('The joining pack goes to one e-mail address – correct To first.'); cruxRecipientSet_(ctx, a.id, T.ok[0]); }
+  const pk = cruxPackEnsure_(ctx, a.id);
+  return { sign_url: pk.sign_url, made_at: pk.created_at, pack_title: pk.pack_title || '', check: Object.assign({ url: pk.sign_url }, cruxLinkCheck_(ctx, a.id)) };
+}
+/** Is the personal link working? Asked of CRUX Policy (the pack exists and is not withdrawn or replaced) and the signing site – the link itself is not opened. */
+function cruxLinkCheck_(ctx, onbId) {
   const o = onbRow_(onbId), pk = cruxPack_(o), role = cruxRoleFor_(o);
-  let rv = null; try { rv = role ? cruxRoleView_(cruxRoleDetail_(role.role_id)) : null; } catch (e) { rv = null; }
-  const keep = pk.id && pk.fields_hash === cruxHash_(role.role_id, o.subject_name, pf.recipient, cruxFields_(o)) && pk.status !== 'revoked';
-  const mail = cruxMail_(o, keep ? pk.sign_url : null, keep ? pk : { version: num_(pk.version) + (pk.sent_at ? 1 : 0) }, rv);
-  return { from: hrAddr_(), route_ok: pf.from_ok, route_note: pf.from_ok ? '' : pf.from_note, to: pf.recipient, cc: pf.cc, bcc: [], reply_to: emails_(setting_('HR_EMAIL'))[0] || hrAddr_(), subject: mail.subject, body: mail.plain, html: mail.html,
-    attachments: [], already_sent: pf.status === 'ALREADY_SENT', note: keep ? 'The same personal link as before is sent again.' : pk.sent_at ? 'The joining details changed since the last pack, so CRUX Policy makes a new pack and link when you click Send. The e-mail tells the employee to use only the new link.' : 'CRUX Policy makes the pack and the personal link when you click Send.' };
+  if (!cruxPackLive_(o, pk, role, o.issue_email || o.personal_email)) return { ok: null, kind: 'pack', note: 'Not made yet – CRUX Policy makes it when you send. Click "Make the link now" to check it first.' };
+  let st; try { st = cruxCall_('get', '/onboarding/' + encodeURIComponent(pk.id)); } catch (e) { return { ok: false, kind: 'pack', note: 'CRUX Policy did not answer – ' + String(e.message || e).slice(0, 120) }; }
+  const status = String(st.status || '').toLowerCase(), live = ['revoked', 'withdrawn', 'expired', 'deleted'].indexOf(status) < 0 && !st.superseded_by;
+  const site = cruxSignSite_(pk.sign_url); let code = 0;
+  if (site) { try { code = UrlFetchApp.fetch(site, { method: 'get', muteHttpExceptions: true, followRedirects: true }).getResponseCode(); } catch (e) { code = 0; } }
+  const siteOk = code >= 200 && code < 400, mailed = (pk.history || []).some(x => /SENT/.test(x.action) && String(x.note || '').indexOf('pack ' + pk.id) >= 0);
+  return { ok: live && siteOk, kind: 'pack', url: pk.sign_url, status: status, code: code,
+    note: (live ? 'CRUX Policy has this pack – ' + (status === 'sent' && !mailed ? 'ready, not e-mailed yet' : CRUX_ST_LABEL_[status] || status || 'live') : 'CRUX Policy says this link is ' + (st.superseded_by ? 'replaced by a newer pack' : status)) + ' · the signing site ' + (siteOk ? 'answers' : 'did not answer' + (code ? ' (' + code + ')' : '')) };
+}
+/** The signing site without the personal part of the link (a token after # never reaches the server; one in the path or query is left out). */
+function cruxSignSite_(u) {
+  const base = String(u || '').split('#')[0], m = base.match(/^(https?:\/\/[^\/?#]+)(\/[^?]*)?/); if (!m) return '';
+  const path = m[2] || '/'; return /[A-Za-z0-9_-]{20,}/.test(path) || base.indexOf('?') >= 0 ? m[1] + '/' : m[1] + path;
 }
 
 /**
@@ -515,45 +592,41 @@ function cruxMailPreview_(ctx, onbId) {
  */
 function cruxSend_(ctx, onbId, a) {
   govReq_(ctx); a = a || {};
-  const pf = cruxPreflight_(ctx, onbId);
+  let pf = cruxPreflight_(ctx, onbId);
   if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; '));
   if (pf.status === 'ALREADY_SENT' && !str_(a.resend_reason)) throw new Error('The joining pack was already sent on ' + d_(pf.package.sent_at) + '. Give a reason to send it again.');
   if (!pf.from_ok) throw new Error(pf.from_note);
+  // HR's changes from the e-mail window: checked before anything is written or made in CRUX Policy
+  let comp = null;
+  if (a.compose) {
+    const pp = cruxPreviewParts_(onbRow_(onbId), pf);
+    comp = mailCompose_({ to: [pf.recipient], cc: pf.cc, bcc: [], subject: pp.mail.subject, html: pp.mail.html, attachments: [] }, a.compose,
+      { singleTo: true, singleToNote: 'The joining pack goes to the employee only – one To address. Put others in CC.', tokens: [{ token: MAIL_PACK_TOKEN_, label: 'the employee\'s personal link ("Open my joining pack")' }] });
+    if (comp.to[0] !== String(pf.recipient || '').toLowerCase()) { cruxRecipientSet_(ctx, onbId, comp.to[0]); pf = cruxPreflight_(ctx, onbId); if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; ')); }
+  }
   const lock = LockService.getScriptLock(); if (!lock.tryLock(30000)) throw new Error('Another send is in progress – try again in a moment.');
   try {
     DB_.cache = {}; const o0 = onbRow_(onbId), p0 = cruxPack_(o0);
     if (p0.sending_at && Date.now() - new Date(p0.sending_at).getTime() < 120000) throw new Error('This pack is being sent right now.');
     writeRow_('Onboarding', o0, { crux_pack: JSON.stringify(Object.assign({}, p0, { sending_at: now_() })) }); finish_();
   } finally { lock.releaseLock(); }
-  const o = onbRow_(onbId), role = cruxRoleFor_(o), to = pf.recipient, fields = cruxFields_(o), hash = cruxHash_(role.role_id, o.subject_name, to, fields);
-  const cc = a.cc_exact !== undefined ? emails_(str_(a.cc_exact, 2000)).filter(e => e !== to) : pf.cc;
-  let pk = cruxPack_(o);
+  const o = onbRow_(onbId), to = pf.recipient;
+  const cc = comp ? comp.cc : a.cc_exact !== undefined ? emails_(str_(a.cc_exact, 2000)).filter(e => e !== to) : pf.cc, bcc = comp ? comp.bcc : [];
   try {
-    if (!pk.id || pk.fields_hash !== hash || pk.status === 'revoked') {
-      const res = cruxCall_('post', '/onboarding', { designation: role.role_id, name: o.subject_name, contact: to, fields: fields });
-      if (!res.id || !res.sign_url) throw new Error('CRUX Policy did not return a signing link.');
-      cruxRememberTitles_(res.items);
-      let snap = null; try { snap = cruxRoleView_(cruxRoleDetail_(role.role_id)); } catch (e) { snap = { id: role.role_id, title: role.title }; }
-      pk = Object.assign({}, pk, { id: String(res.id), sign_url: String(res.sign_url), pack: res.pack || '', pack_title: str_(res.pack_title, 300), training: res.training === undefined ? null : res.training,
-        items: (Array.isArray(res.items) ? res.items : []).slice(0, 60).map(x => ({ type: str_(x.type, 40), id: str_(x.id, 60), title: str_(x.title, 300), version: str_(x.version, 20) })), status_url: str_(res.status_url, 500),
-        fields_hash: hash, fields: fields, level: cruxLevelFor_(o).label, role: snap, role_id: role.role_id, status: 'sent', opened_at: '', signed_at: '', training_passed: null, created_at: now_(), created_by: ctx.email, version: num_(pk.version) + 1,
-        previous: pk.id ? (pk.previous || []).concat([{ id: pk.id, sent_at: pk.sent_at || '', replaced_at: now_() }]) : (pk.previous || []), sent_at: pk.sent_at || '' });
-      withLock_(() => {   // keep the pack id at once: if only the e-mail fails, the retry reuses this pack
-        const o2 = onbRow_(onbId); writeRow_('Onboarding', o2, { crux_pack: JSON.stringify(Object.assign({}, pk, { sending_at: cruxPack_(o2).sending_at || '' })) });
-        audit_(ctx, 'CRUX_PACK_CREATED', 'Onboarding', onbId, o.req_id, 'crux_pack', '', pk.id, (pk.pack_title || 'Joining pack') + ' for role ' + role.role_id + ' (' + pk.items.length + ' items)');
-      });
-    }
-    const mail = cruxMail_(o, pk.sign_url, pk, pk.role);
-    const sent = hrSend_(to, mail.subject, mail.plain, { html: mail.html, cc: cc, name: setting_('EMAIL_SENDER_NAME', 'Crux India HR') }), from = sent.from + ' (' + sent.via + ')';
+    const pk = cruxPackEnsure_(ctx, onbId), mail = cruxMail_(o, pk.sign_url, pk, pk.role);
+    let subject = mail.subject, html = mail.html, plain = mail.plain;
+    if (comp) { html = comp.html.split(MAIL_PACK_TOKEN_).join(esc_(pk.sign_url)); plain = mailText_(html); subject = comp.subject; }
+    const sent = hrSend_(to, subject, plain, { html: html, cc: cc, bcc: bcc, attachments: comp ? comp.attachments : [], name: setting_('EMAIL_SENDER_NAME', 'Crux India HR') }), from = sent.from + ' (' + sent.via + ')';
+    const edits = comp && comp.changes.length ? ' · changed in the e-mail window: ' + comp.changes.join('; ') : '';
     withLock_(() => {
-      const o2 = onbRow_(onbId), cur = cruxPack_(o2), h = (cur.history || []).concat([{ at: now_(), by: ctx.email, action: a.resend_reason ? 'RESENT' : 'SENT', note: str_(a.resend_reason, 300) + ' · pack ' + cur.id + ' · from ' + from }]).slice(-30);
-      writeRow_('Onboarding', o2, { crux_pack: JSON.stringify(Object.assign({}, cur, { sent_at: now_(), sent_by: ctx.email, sent_to: to, sent_cc: cc.join(','), sent_from: from, email_ref: sent.id || '', sending_at: '', last_error: '', history: h })), stage_docs_issued: 'ISSUED', updated_at: now_() });
+      const o2 = onbRow_(onbId), cur = cruxPack_(o2), h = (cur.history || []).concat([{ at: now_(), by: ctx.email, action: a.resend_reason ? 'RESENT' : 'SENT', note: str_(a.resend_reason, 300) + ' · pack ' + cur.id + ' · from ' + from + edits.slice(0, 400) }]).slice(-30);
+      writeRow_('Onboarding', o2, { crux_pack: JSON.stringify(Object.assign({}, cur, { sent_at: now_(), sent_by: ctx.email, sent_to: to, sent_cc: cc.join(','), sent_bcc: bcc.join(','), sent_from: from, email_ref: sent.id || '', sending_at: '', last_error: '', history: h })), stage_docs_issued: 'ISSUED', updated_at: now_() });
       const ver = readAll_('Doc_Packages').filter(p => p.onb_id === onbId && p.audience === 'EMPLOYEE').reduce((m, p) => Math.max(m, num_(p.version)), 0) + 1;
       append_('Doc_Packages', { pkg_id: uid_('PKG'), onb_id: onbId, audience: 'EMPLOYEE', version: ver, doc_ids: '[]', zip_file_id: '', folder_id: '', status: 'FINAL',
         readiness: JSON.stringify({ source: 'CRUX_POLICY', crux_id: cur.id, pack_title: cur.pack_title, role_id: cur.role_id, items: cur.items }), email_to: to, email_cc: cc.join(','), email_from: from, email_status: 'SENT',
-        email_ref: sent.id || '', email_error: '', sent_at: now_(), send_key: uid_('SK'), created_by: ctx.email, created_at: now_(), history: JSON.stringify([{ at: now_(), by: ctx.email, action: a.resend_reason ? 'RESENT' : 'SENT', note: 'CRUX Policy pack ' + cur.id + (a.resend_reason ? ' – ' + str_(a.resend_reason, 300) : '') }]) });
-      audit_(ctx, a.resend_reason ? 'CRUX_PACK_RESENT' : 'CRUX_PACK_SENT', 'Onboarding', onbId, o.req_id, 'email', '', to, 'CRUX Policy pack ' + cur.id + ' (role ' + cur.role_id + ') from ' + from + (a.resend_reason ? ' – reason: ' + str_(a.resend_reason, 300) : ''));
-      append_('Email_Log', { email_id: uid_('E'), at: now_(), event: 'ONB_CRUX_PACK', req_id: o.req_id, to: to, cc: cc.join(','), subject: mail.subject, status: 'SENT', error: '', message_id: sent.id || '', thread_id: '', attempts: 1, payload: JSON.stringify({ crux: cur.id, from: from }) });
+        email_ref: sent.id || '', email_error: '', sent_at: now_(), send_key: uid_('SK'), created_by: ctx.email, created_at: now_(), history: JSON.stringify([{ at: now_(), by: ctx.email, action: a.resend_reason ? 'RESENT' : 'SENT', note: 'CRUX Policy pack ' + cur.id + (a.resend_reason ? ' – ' + str_(a.resend_reason, 300) : '') + edits.slice(0, 400) }]) });
+      audit_(ctx, a.resend_reason ? 'CRUX_PACK_RESENT' : 'CRUX_PACK_SENT', 'Onboarding', onbId, o.req_id, 'email', '', to, 'CRUX Policy pack ' + cur.id + ' (role ' + cur.role_id + ') from ' + from + (a.resend_reason ? ' – reason: ' + str_(a.resend_reason, 300) : '') + edits.slice(0, 600));
+      append_('Email_Log', { email_id: uid_('E'), at: now_(), event: 'ONB_CRUX_PACK', req_id: o.req_id, to: to, cc: cc.join(','), subject: subject, status: 'SENT', error: '', message_id: sent.id || '', thread_id: '', attempts: 1, payload: JSON.stringify({ crux: cur.id, from: from, bcc: bcc.length, changes: comp ? comp.changes : [] }) });
     });
     try { withLock_(() => { staffFromOnb_(ctx, onbId); reqSyncFromOnb_(ctx, o.req_id); }); } catch (e3) { console.error('sync after send', e3); }
     try { onbRecalc_(ctx, onbId); } catch (e4) { console.error('checklist after send', e4); }

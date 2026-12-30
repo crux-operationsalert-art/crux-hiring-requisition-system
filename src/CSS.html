@@ -440,4 +440,29 @@ a.crux-doc-link{cursor:pointer}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @media print{.top,.side,button,.jr-next,#progress{display:none!important}.shell{display:block}.main{padding:0}.card{box-shadow:none}.jr-tabs .jr-sec{display:block}}
+/* the e-mail window (v7.9): change the e-mail inside the tool before it goes */
+.mw-head{width:100%;border-collapse:collapse;font-size:13px}
+.mw-head td{padding:5px 0;vertical-align:top}
+.mw-head td.mw-k{width:78px;padding:11px 10px 0 0;color:var(--muted);font-weight:600}
+.mw-in{width:100%;font-size:13px;resize:vertical}
+textarea.mw-in{min-height:38px;height:38px;line-height:1.45;overflow-y:hidden}
+.mw-in.bad{border-color:var(--risk);background:var(--risk-l)}
+.mw-sub{font-weight:600}
+.mw-note{color:var(--wait);margin-top:3px}
+.mw-note:empty{display:none}
+.mw-link{white-space:nowrap;margin-top:9px}
+.mw-sec{margin:16px 0 6px;font-size:12.5px;font-weight:650;color:var(--ink-2);display:flex;align-items:center}
+.mw-bar{gap:2px;align-items:center;padding:4px;border:1px solid var(--rule);border-bottom:0;border-radius:var(--r-s) var(--r-s) 0 0;background:var(--sunken)}
+.mw-tb{min-width:30px;padding:3px 8px}
+.mw-ed{width:100%;height:44vh;border:1px solid var(--rule);border-radius:0 0 var(--r-s) var(--r-s);background:#fff;display:block}
+.mw-ed:focus-within{outline:2px solid var(--info-b)}
+.mw-att{gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--rule-2);cursor:pointer}
+.mw-att input[type=checkbox]{width:auto;margin:0}
+.mw-off{opacity:.55;text-decoration:line-through;text-decoration-color:var(--faint)}
+.mw-warn{color:var(--risk);margin-top:4px}
+.mw-lrow{display:flex;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--rule-2);word-break:break-all}
+.mw-chip{display:inline-block;margin-top:3px;font-size:12px;padding:1px 8px;border-radius:10px;border:1px solid var(--rule);background:var(--sunken);color:var(--muted);word-break:normal}
+.mw-chip.ok{background:var(--ok-l);border-color:var(--ok-b);color:var(--ok)}
+.mw-chip.warn{background:var(--wait-l);border-color:var(--wait-b);color:var(--wait)}
+.mw-chip.bad{background:var(--risk-l);border-color:var(--risk-b);color:var(--risk)}
 </style>

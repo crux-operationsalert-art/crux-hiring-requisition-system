@@ -111,6 +111,18 @@ with sync_playwright() as p:
     m = page.inner_text('.modal'); ok('U14. Letter dialog offers bonafide with police verification as a purpose', 'Bonafide certificate' in m and 'Police verification' in m)
     page.locator('.modal button', has_text='Create PDF').click(); idle(page); page.wait_for_timeout(800); t = text(page)
     ok('U14b. Bonafide created – person page shows it with its reference, PDF and Word', 'Bonafide certificate' in t and 'CRUX/HR/BON/' in t and page.locator('button', has_text='Word').count() >= 1)
+    # the letter e-mail in the e-mail window: the letter attached and ticked, View opens it, unticking warns (at least one letter)
+    open_as(page, 'hr', 'people'); page.locator('tr', has_text='Test Staff One').locator('button', has_text='Letter').click(); page.wait_for_timeout(400)
+    page.locator('.modal input[type=email]').fill('staff.one@example.com'); page.locator('.modal button', has_text='Create and e-mail').click(); idle(page); page.wait_for_timeout(900)
+    lw = page.locator('.modal').last; lt = lw.inner_text(); att = lw.locator('.mw-att').first
+    att.locator('button', has_text='View').click(); page.wait_for_timeout(1500); viewer = 'Attachment –' in page.locator('.modal').last.inner_text()
+    page.locator('.modal').last.locator('button', has_text='Close').first.click() if page.locator('.modal').last.locator('button', has_text='Close').count() else page.locator('.modal').last.locator('button.ghost').first.click()
+    page.wait_for_timeout(300); lw = page.locator('.modal').last; lw.locator('.mw-att input[type=checkbox]').first.uncheck(); page.wait_for_timeout(200); warn = 'Tick at least one letter' in lw.inner_text()
+    lw.locator('button', has_text='Send this e-mail').click(); page.wait_for_timeout(700); t2 = page.inner_text('#toast-root')
+    ok('U14c. The letter e-mail opens in the e-mail window with the letter attached and ticked; View opens the letter; unticking it warns and Send is refused',
+       'E-mail the bonafide certificate to Test Staff One' in lt and att.locator('input[type=checkbox]').is_checked() is False and viewer and warn and 'Tick at least one letter' in t2, json.dumps([lt[:200], viewer, warn, t2]))
+    page.locator('.modal').last.locator('button', has_text='Cancel – do not send').click(); page.wait_for_timeout(300)
+    open_as(page, 'hr', 'people'); page.locator('tr', has_text='Test Staff One').locator('td').first.click(); idle(page)
     page.get_by_role('button', name='Start exit').click(); page.wait_for_timeout(400)
     page.locator('.modal .opt', has_text='Absconded').click(); page.wait_for_timeout(200)
     page.locator('.modal input[type=date]').first.fill('2026-12-01'); page.locator('.modal button', has_text='Start exit').click(); idle(page); page.wait_for_timeout(500); t = text(page)
@@ -127,9 +139,26 @@ with sync_playwright() as p:
     md.locator('button', has_text='Add').click(); idle(page); page.wait_for_timeout(500)
     ok('U17. Candidate added in one dialog; the row shows the stage and "Schedule interview"', 'Neha Uitest' in page.inner_text('#jr-cand') and page.locator('#jr-cand button', has_text='Schedule interview').count() >= 1)
     page.locator('#jr-cand button', has_text='Schedule interview').first.click(); page.wait_for_timeout(300)
-    page.locator('.modal').last.locator('button', has_text='Save and get the e-mail links').click(); idle(page); page.wait_for_timeout(600)
-    mt = page.locator('.modal').last.inner_text(); page.screenshot(path=f'{SHOTS}/12_interview_links.png')
-    ok('U18. After scheduling: one-click Gmail drafts (interviewer, candidate) and a Calendar invite, opening in hr@ – nothing sent by the app', 'Open Gmail' in mt and 'Google Calendar' in mt and page.locator('.modal a[href*="mail.google.com/mail/?authuser=hr%40cruxindia.co.in"]').count() >= 1 and page.locator('.modal a[href*="calendar.google.com"]').count() == 1)
+    page.locator('.modal').last.locator('button', has_text='Save').click(); idle(page); page.wait_for_timeout(600)
+    mt = page.locator('.modal').last.inner_text(); page.screenshot(path=f'{SHOTS}/12_interview_invites.png')
+    ok('U18. After scheduling: e-mail the interviewer and the candidate from the tool – no Gmail drafts or Calendar links', 'Scheduled – now e-mail the invitations' in mt and
+       page.locator('.modal').last.locator('button', has_text='E-mail the interviewer').count() == 1 and page.locator('.modal').last.locator('button', has_text='E-mail the candidate').count() == 1 and
+       page.locator('.modal a[href*="mail.google.com"], .modal a[href*="calendar.google.com"]').count() == 0, mt[:300])
+    page.locator('.modal').last.locator('button', has_text='E-mail the interviewer').click(); idle(page); page.wait_for_timeout(900)
+    mw = page.locator('.modal').last; t = mw.inner_text(); page.screenshot(path=f'{SHOTS}/12b_interview_mail.png')
+    ok('U18b. The interviewer e-mail opens in the e-mail window: From hr@, To, CC, subject and message to change, the calendar invitation attached, files can be added, the links listed',
+       'Interview e-mail to the interviewer – Neha Uitest' in t and 'hr@cruxindia.co.in' in t and mw.locator('input.mw-sub').input_value().startswith('Interview: Neha Uitest') and 'Calendar invitation' in t and '.ics' in t and
+       mw.locator('button', has_text='+ Add files').count() == 1 and 'links and pictures in the message' in t, t[:900])
+    mw.locator('input.mw-sub').fill('Interview today: Neha Uitest'); mw.locator('textarea.mw-in').first.fill('manager.ui@cruxindia.co.in')
+    ed = mw.frame_locator('iframe.mw-ed').locator('body'); ed.click(); ed.press('Control+End'); page.keyboard.type(' Please carry the JD.')
+    mw.locator('input[type=file]').set_input_files({'name': 'JD.pdf', 'mimeType': 'application/pdf', 'buffer': b'%PDF-1.4 jd'}); page.wait_for_timeout(500)
+    added = 'JD.pdf' in mw.inner_text()
+    mw.locator('button', has_text='Send this e-mail').click(); idle(page); page.wait_for_timeout(900)
+    mails = json.loads(urllib.request.urlopen(BASE + '/mails').read()); lm = mails[-1] if mails else {}; lo = lm.get('opts', {})
+    names = [a.get('name') for a in (lo.get('attachments') or [])]
+    ok('U18c. Sent from the window with the changes: subject, CC, the typed sentence, the added file and the invitation; the invitations window comes back with the interviewer marked as e-mailed',
+       added and lm.get('subject') == 'Interview today: Neha Uitest' and lo.get('cc') == 'manager.ui@cruxindia.co.in' and 'Please carry the JD.' in (lo.get('htmlBody') or '') and any(n.endswith('.ics') for n in names) and 'JD.pdf' in names and
+       'E-mailed the interviewer' in page.locator('.modal').last.inner_text(), json.dumps([lm.get('subject'), lo.get('cc'), names]))
     page.locator('.modal').last.locator('button', has_text='Done').click(); page.wait_for_timeout(300)
     page.locator('#jr-cand button', has_text='Record feedback').first.click(); page.wait_for_timeout(300)
     md = page.locator('.modal').last; md.locator('input[type=checkbox]').first.check(); md.locator('.opt', has_text='4').first.click(); md.locator('.opt').get_by_text('Select', exact=True).click(); md.locator('button', has_text='Save feedback').click(); idle(page); page.wait_for_timeout(500)

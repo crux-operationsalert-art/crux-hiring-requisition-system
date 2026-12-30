@@ -12,7 +12,7 @@ function wrapFile(f) {
   if (!f || f.trashed && false) throw new Error('not found');
   const w = {
     getId: () => f.id, getName: () => f.name, setName: n => { f.name = n; return w; }, getUrl: () => 'https://drive/' + f.id, getSize: () => (f.bytes || []).length,
-    setTrashed: t => { f.trashed = t; }, isTrashed: () => f.trashed, getOwner: () => ({ getEmail: () => f.owner }), setOwner: e => { if (!/cruxindia\.co\.in$/.test(e)) throw new Error('Ownership transfer not permitted'); f.owner = e; },
+    setTrashed: t => { f.trashed = t; }, isTrashed: () => f.trashed, getSharingAccess: () => f.sharing || 'PRIVATE', getOwner: () => ({ getEmail: () => f.owner }), setOwner: e => { if (!/cruxindia\.co\.in$/.test(e)) throw new Error('Ownership transfer not permitted'); f.owner = e; },
     addEditor: e => { f.editors.push(e); return w; }, addViewer: e => { f.editors.push(e); return w; }, setSharing: () => w, getDateCreated: () => f.created,
     moveTo: folder => { f.parents = [folder.getId()]; return w; }, getParents: () => iter(f.parents.map(p => wrapFolder(state.drive[p]))),
     getBlob: () => blob(f.bytes || [], f.mime, f.name),
@@ -190,6 +190,11 @@ function cruxMock_(url, opt) {
 }
 const UrlFetchApp = { fetch: (url, opt) => { opt = opt || {};
   if (/^https:\/\/crux-policy\.test\/api/.test(url)) return cruxMock_(url, opt);
+  // link checks from the e-mail window (v7.9)
+  if (/^https:\/\/crux-policy\.test\/sign/.test(url)) { state.signSiteFetches = (state.signSiteFetches || []).concat([url]); return { getResponseCode: () => state.signDown ? 503 : 200, getContentText: () => '<html>sign</html>', getHeaders: () => ({}) }; }
+  if (/^https:\/\/links\.test\//.test(url)) { state.linkFetches = (state.linkFetches || []).concat([url]);
+    const L = { '/ok': [200], '/gone': [404], '/private': [403], '/moved': [301, 'https://links.test/ok'], '/google-login': [302, 'https://accounts.google.com/ServiceLogin?continue=x'] }[url.replace(/^https:\/\/links\.test/, '').split('?')[0]] || [404];
+    return { getResponseCode: () => L[0], getContentText: () => '', getHeaders: () => (L[1] ? { Location: L[1] } : {}) }; }
   if (/github\.io\/.*\.png$/.test(url)) { state.logoFetches = (state.logoFetches || 0) + 1; return resp(200, require('fs').readFileSync(require('path').join(__dirname, '..', 'docs', 'assets', 'crux-logo.png')), 'image/png'); }
   if (/upload\/drive\/v3\/files/.test(url)) { if (state.driveConvertFail) return resp(500, Buffer.from('err')); const id = nid('GDOC'); state.converted = (state.converted || []).concat([{ id: id, bytes: opt.payload.length }]); mkFile({ id: id, type: 'file', name: 'tmp', parents: [] }); state.drive[id] = Object.assign(state.drive[id] || {}, { id: id, type: 'file', trashed: false, parents: [], name: 'tmp' }); return resp(200, Buffer.from(JSON.stringify({ id: id }))); }
   if (/drive\/v3\/files\/[^/]+\/export/.test(url)) return resp(200, Buffer.from('%PDF-1.4 converted'), 'application/pdf');
