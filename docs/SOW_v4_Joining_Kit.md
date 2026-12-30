@@ -454,3 +454,5 @@ Found in the final audit of v7.11 (both would have hit HR at send time):
 | Files added from the computer beyond the tenth were dropped without a word. | The window refuses the eleventh with a message; the server refuses more than 10 added files with the count. The 20-file limit is checked before any file is made, and the window warns when ticked + added files pass 20. |
 
 **Verification.** Unit 176 / 222 / 145 (M16 bundle, M17 limits), UI 58 / 42 / 44 (U18d) / CRUX 31, route sweep 0 crude errors, live-data copy crawl 16 users / 0 errors.
+
+**Status (30-Dec 18:53 IST).** Live: Version 59 (v7.11.1, commit 7bd035e); updateFromGitHub and setup() ran; the live page serves the new limits text and the editor source has the bundling.
