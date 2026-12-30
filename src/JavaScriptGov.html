@@ -471,14 +471,15 @@ function govSendDialog(o, pf, done) {
     if (dirty.size) throw new Error('You changed something above – click "' + (cx ? 'Save changes' : 'Apply changes and regenerate') + '" first, then open the e-mail.');
     if (pf.status === 'ALREADY_SENT' && !reason.value.trim()) throw new Error('Give the reason for sending again.');
     const pv = await call('gov.mailPreview', { id: o.onb_id });
-    mailPreview(pv, { title: (cx ? 'Joining pack e-mail to ' : 'Joining kit e-mail to ') + pf.employee + ' – check before sending', sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail', canOpen: () => false,
-      makeLink: cx ? to => call('gov.packLink', { id: o.onb_id, to: to }) : null,
+    mailPreview(pv, { title: (cx ? 'Joining pack e-mail to ' : 'Joining kit e-mail to ') + pf.employee + ' – check before sending', sendLabel: pf.status === 'ALREADY_SENT' ? 'Send again' : 'Send this e-mail',
+      open: a => call('gov.mailFile', { id: o.onb_id, ref: a.ref }), canOpen: a => !!a.ref,
+      makeLink: cx ? to => call('gov.packLink', { id: o.onb_id, to: to }) : null, refresh: () => call('gov.mailPreview', { id: o.onb_id }),
       send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, compose: v }); toast('Sent to ' + v.to); if (closeForm) closeForm(); done(); } }); }, 'E-mail ready').catch(() => null);
   const mail = [h('h3', {}, 'E-mail to the employee'),
     h('div', { class: 'mw-pick' + (canMail ? '' : ' off') },
       h('div', { class: 'grow' },
-        h('div', {}, h('b', {}, 'To '), pf.recipient || '—', pf.cc.length ? h('span', { class: 'muted' }, ' · copy to ' + pf.cc.length + (pf.cc.length === 1 ? ' person' : ' people')) : null, h('span', { class: 'muted' }, ' · ' + (cx ? 'carries the personal link to the pack' : pf.attached.length + ' attached'))),
-        h('div', { class: 'small muted', style: 'margin-top:2px' }, canMail ? 'Opens the e-mail here: change To, CC, BCC, the subject and the message, add or remove attachments and check the links' + (cx ? ' (make the personal link first if you want to test it)' : '') + ' – then send.'
+        h('div', {}, h('b', {}, 'To '), pf.recipient || '—', pf.cc.length ? h('span', { class: 'muted' }, ' · copy to ' + pf.cc.length + (pf.cc.length === 1 ? ' person' : ' people')) : null, h('span', { class: 'muted' }, ' · ' + (cx ? 'carries the personal link; the salary structure is suggested' : pf.attached.length + ' attached'))),
+        h('div', { class: 'small muted', style: 'margin-top:2px' }, canMail ? 'Opens the e-mail here: change To, CC, BCC, the subject and the message, review the suggested attachments (in step with the pack) or add your own, and check the links' + (cx ? ' (make the personal link first if you want to test it)' : '') + ' – then send.'
           : 'The e-mail opens for editing once the items above are done.')),
       h('button', { class: 'primary', type: 'button', id: 'gov-mail-edit', disabled: canMail ? null : true, onclick: e => openMail(e.target) }, mailLbl)),
     !pf.from_ok ? h('div', { class: 'alert bad small', style: 'margin-top:8px' }, 'Cannot send yet – ' + pf.from_note) : h('div', { class: 'small muted', style: 'margin-top:6px' }, 'From ' + pf.sender + ' (' + pf.sent_via + ')'),

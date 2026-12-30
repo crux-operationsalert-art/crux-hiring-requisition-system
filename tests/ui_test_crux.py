@@ -115,9 +115,16 @@ with sync_playwright() as p:
     ok('C24. The pack e-mail opens in the e-mail window: one To address (said so), CC, subject, the message with the personal-link marker, and "Make the link now"',
        'Joining pack e-mail to Test Crux Hire' in t and mw.locator('input.mw-in').first.input_value() == 'crux.hire.personal@example.com' and 'one address' in t and '[[personal-link]]' in edb.inner_html() and
        mw.locator('button', has_text='Make the link now').count() == 1, t[:600])
+    sal = mw.locator('.mw-att', has_text='Salary structure – Test Crux Hire.pdf'); gov = mw.locator('.mw-att', has_text='GOV-006')
+    ok('C24b. Attachments are suggested in step with the pack: the salary structure and a copy of the code of conduct (ticked, marked "suggested"); the confidential policy and the letters are listed as staying in the link',
+       sal.count() == 1 and sal.locator('input[type=checkbox]').is_checked() and 'suggested' in sal.inner_text() and gov.count() == 1 and gov.locator('input[type=checkbox]').is_checked() and
+       'In the pack and read in the link – not attached' in t and 'CONFIDENTIAL – INTERNAL, so no copy is e-mailed' in t and 'signed online in the link' in t, t[t.find('Attachments'):t.find('Attachments') + 900])
+    sal.locator('button', has_text='View').click(); page.wait_for_timeout(1500); vw = page.locator('.modal').last.inner_text()
+    ok('C24c. "View" opens the suggested salary structure before sending', 'Attachment – Salary structure – Test Crux Hire.pdf' in vw, vw[:200])
+    page.locator('.modal').last.locator('button', has_text='Close').first.click(); page.wait_for_timeout(400); mw = page.locator('.modal').last
     mw.locator('button', has_text='Make the link now').click(); idle(page); page.wait_for_timeout(800); lk = mw.inner_text()
     ok('C25. "Make the link now" makes the link in CRUX Policy and checks it: the real link shows; CRUX Policy has the pack; the signing site answers',
-       'https://crux-policy.test/sign/#t=' in lk and 'CRUX Policy has this pack – ready, not e-mailed yet · the signing site answers' in lk, lk[-900:])
+       'https://crux-policy.test/sign/#t=' in lk and 'CRUX Policy has this pack – ready, not e-mailed yet · the signing site answers' in lk and 'In step with the link: the pack holds 4 item(s)' in lk, lk[-900:])
     edb.evaluate("b => { b.innerHTML = b.innerHTML.split('[[personal-link]]').join('#'); }")
     mw.locator('button', has_text='Send this e-mail').click(); page.wait_for_timeout(900); tt = page.inner_text('#toast-root')
     ok('C26. Without the personal link the e-mail is not sent', 'must keep the employee' in tt and 'Joining pack e-mail to Test Crux Hire' in page.locator('.modal').last.inner_text(), tt)
@@ -126,10 +133,10 @@ with sync_playwright() as p:
     mw = page.locator('.modal').last; back = '[[personal-link]]' in mw.frame_locator('iframe.mw-ed').locator('body').inner_html()
     mw.locator('input.mw-sub').fill('Welcome to Crux – your joining pack (UI test)')
     mw.locator('button', has_text='Send this e-mail').click(); idle(page); page.wait_for_timeout(1200)
-    mails = json.loads(urllib.request.urlopen(BASE + '/mails').read()); lm = mails[-1] if mails else {}; hb = (lm.get('opts') or {}).get('htmlBody') or ''
+    mails = json.loads(urllib.request.urlopen(BASE + '/mails').read()); lm = mails[-1] if mails else {}; hb = (lm.get('opts') or {}).get('htmlBody') or ''; an = [a.get('name') for a in ((lm.get('opts') or {}).get('attachments') or [])]
     ok('C27. "Reset to the original" puts the link back; sent from the window with the edited subject and the real personal link in place of the marker',
-       back and lm.get('subject') == 'Welcome to Crux – your joining pack (UI test)' and 'https://crux-policy.test/sign/#t=' in hb and '[[personal-link]]' not in hb and lm.get('to') == 'crux.hire.personal@example.com',
-       json.dumps([back, lm.get('subject'), lm.get('to')]))
+       back and lm.get('subject') == 'Welcome to Crux – your joining pack (UI test)' and 'https://crux-policy.test/sign/#t=' in hb and '[[personal-link]]' not in hb and lm.get('to') == 'crux.hire.personal@example.com' and
+       'Salary structure – Test Crux Hire.pdf' in an and any(n.startswith('GOV-006') for n in an), json.dumps([back, lm.get('subject'), lm.get('to'), an]))
     ok('C7. No script errors in the browser', not errors, errors[:5])
     b.close()
 print('\n'.join(results)); print(f"\n{sum(r.startswith('PASS') for r in results)} passed, {sum(r.startswith('FAIL') for r in results)} failed")

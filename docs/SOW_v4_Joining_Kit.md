@@ -406,3 +406,17 @@ Evidence (operations.alert inbox + Email_Log): per-task "TAT BREACHED" mails sto
 **Status (30-Dec 17:45 IST).** Live: Version 55 (v7.9, commit 99d7f13) on the same web-app deployment; updateFromGitHub and setup() ran; the live page loads with no script errors and serves the e-mail window (no Gmail links left). The hr@ relay already accepts BCC and any attachment type (up to 20 files / 20 MB), so it needed no change.
 
 **v7.9.1 (30-Dec 17:52 IST, Version 56, commit 67bf68e).** Feedback: "I don't think it's deployed" – the joining-pack form still showed the e-mail as a read-only To / Copy / Carries table, and the editable window opened only from "Send now" at the foot of the form. The form's e-mail section now has **Edit and send the e-mail** (also in the footer); when the pack is ready it sits right under the checks with "Ready to send – edit and send the e-mail below"; when not ready the button is greyed with the reason. UI CRUX 29 (C23c), v3 43; live page checked.
+
+## v7.10 – 30-Dec-2026 (18:10 IST): attachments suggested in step with the pack
+**Request.** "Shouldn't the attachments be automatically suggested based on the e-mail, to review and attach, as the tool is generating the personalised documents already – and in sync with what they see in the link?"
+
+**Finding.** Since v7.6 the personalised joining documents (appointment letter, undertakings) are filled in by CRUX Policy, and its API cannot return a filled copy (asked for: "Preview" and "Signed copies" in the CRUX Policy list). The HR tool's own document for the pack is the salary structure – the approved figures the appointment letter prints. CRUX Policy documents carry a classification; the policies in the pack are CONFIDENTIAL – INTERNAL, and internal documents are not e-mailed to employees.
+
+**Delivered.**
+| Need | Change |
+|---|---|
+| Suggested attachments | The joining-pack e-mail now lists, ticked and marked "suggested": the salary structure (PDF from the approved structure – the same figures as the appointment letter) and a copy of each pack document whose CRUX Policy classification allows e-mail. Each has View (made the same way as when sent). |
+| In step with the link | Once the link is made the list follows the pack exactly (its items and versions, "In step with the link: the pack holds N item(s)"); before that it follows the role's joining set. "Make the link now" refreshes the list. A document CRUX Policy changed after the pack was made is not offered (its copy would not match the link). |
+| What stays in the link | Listed under "In the pack and read in the link – not attached", each with the reason: confidential/internal or unclassified documents, and letters (filled in and signed online – CRUX Policy cannot send a filled copy yet). |
+
+**Verification.** Unit 176 / 222 / 141 (M10–M13), UI 58 / 42 / 43 / CRUX 31 (C24b, C24c, C25 and C27 extended), route sweep 0 crude errors, live-data copy crawl 16 users / 0 errors.

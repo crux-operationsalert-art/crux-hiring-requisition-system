@@ -177,16 +177,22 @@ function mailPreview(p, o) {
     tb('Reset to the original', 'Put back the message as it was made', async () => { if (edited && !(await sure('Put back the original message? Your changes to the message are lost.', 'Yes, reset'))) return;
       if (doc) doc.body.innerHTML = show(orig); subIn.value = p.subject || ''; edited = false; drawLinks(); }));
   // attachments: tick or untick; add files
-  const atts = (p.attachments || []).map(a => ({ a: a, on: true })), ups = [];
+  // attachments: the e-mail's own, the suggested ones (ticked or not by default) and – for the joining pack – what stays in the link
+  const atts = (p.attachments || []).filter(a => a.group !== 'info').map(a => ({ a: a, on: a.on !== false })), ups = [];
+  let info = (p.attachments || []).filter(a => a.group === 'info');
   const attBox = h('div', {}), upIn = h('input', { type: 'file', multiple: true, style: 'display:none', onchange: e => addFiles(e.target.files) });
   const kb = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
   const drawAtts = () => { attBox.innerHTML = '';
+    if (p.attach_note) attBox.appendChild(h('div', { class: 'small muted', style: 'margin-bottom:4px' }, p.attach_note));
     atts.forEach(x => attBox.appendChild(h('label', { class: 'row mw-att' }, h('input', { type: 'checkbox', checked: x.on || null, onchange: e => { x.on = e.target.checked; drawAtts(); } }),
-      h('span', { class: 'grow' + (x.on ? '' : ' mw-off') }, '📎 ', h('b', {}, x.a.name), h('span', { class: 'small muted' }, ' – ' + (x.a.label || '') + (x.a.signed_by ? ' · signed ' + x.a.signed_by + (x.a.signed ? ' (signature + stamp)' : ' (no signature image)') : '') + (x.on ? '' : ' · not attached'))),
+      h('span', { class: 'grow' + (x.on ? '' : ' mw-off') }, '📎 ', h('b', {}, x.a.name), x.a.group === 'suggested' ? h('span', { class: 'mw-tag' }, 'suggested') : null,
+        h('span', { class: 'small muted' }, ' – ' + (x.a.label || '') + (x.a.signed_by ? ' · signed ' + x.a.signed_by + (x.a.signed ? ' (signature + stamp)' : ' (no signature image)') : '') + (x.on ? '' : ' · not attached'))),
       o.open && (o.canOpen ? o.canOpen(x.a) : true) ? h('button', { type: 'button', class: 'sm', onclick: e => { e.preventDefault(); docViewer('Attachment – ' + x.a.name, [{ label: x.a.label || x.a.name, get: () => o.open(x.a) }]); } }, 'View') : null)));
     ups.forEach((u, i) => attBox.appendChild(h('div', { class: 'row mw-att' }, h('span', { class: 'grow' }, '📎 ', h('b', {}, u.name), h('span', { class: 'small muted' }, ' – added from your computer · ' + kb(u.size))),
       h('button', { type: 'button', class: 'sm ghost', title: 'Remove', onclick: () => { ups.splice(i, 1); drawAtts(); } }, '✕ Remove'))));
     if (!atts.length && !ups.length) attBox.appendChild(h('div', { class: 'small muted' }, 'No attachments.'));
+    if (info.length) attBox.appendChild(h('div', { class: 'mw-info' }, h('div', { class: 'small', style: 'font-weight:600;margin:10px 0 2px' }, 'In the pack and read in the link – not attached'),
+      info.map(i => h('div', { class: 'small mw-irow' }, '📄 ', h('b', {}, i.name), h('span', { class: 'muted' }, ' – ' + (i.note || ''))))));
     if (p.min_attach && atts.filter(x => x.on).length < p.min_attach) attBox.appendChild(h('div', { class: 'small mw-warn' }, 'Tick at least one letter – this e-mail sends the letters.')); };
   const addFiles = files => { Array.from(files || []).forEach(f => {
       if (MAIL_BLOCK_RE.test(f.name)) return toast(f.name + ': programs and scripts cannot be attached.', true);
@@ -220,7 +226,10 @@ function mailPreview(p, o) {
           h('span', { class: 'muted' }, ' · ' + (isTok ? (pack.made ? pack.sign_url : 'made when you send') : x.url))), chip(st)),
         h('div', { class: 'row', style: 'gap:4px' }, isTok && !pack.made && o.makeLink ? h('button', { type: 'button', class: 'sm primary', onclick: e => act(e.target, async () => {
             const T = toIn.value.trim(); if (badOf(T).length || !T || T.split(/[,;\s]+/).filter(Boolean).length !== 1) throw new Error('Give the employee\'s one e-mail address in To first.');
-            const r = await o.makeLink(T); pack.made = true; pack.sign_url = r.sign_url; state[tok] = r.check; drawLinks(true); }, 'Link made in CRUX Policy') }, 'Make the link now') : null,
+            const r = await o.makeLink(T); pack.made = true; pack.sign_url = r.sign_url; state[tok] = r.check; drawLinks(true);
+            if (o.refresh) { try { const np = await o.refresh(), prev = {}; atts.forEach(z => { prev[z.a.ref] = z.on; }); atts.length = 0;
+              (np.attachments || []).filter(a => a.group !== 'info').forEach(a => atts.push({ a: a, on: prev[a.ref] !== undefined ? prev[a.ref] : a.on !== false }));
+              info = (np.attachments || []).filter(a => a.group === 'info'); p.attach_note = np.attach_note || ''; drawAtts(); } catch (e2) { /* the list stays as it was */ } } }, 'Link made in CRUX Policy') }, 'Make the link now') : null,
           h('button', { type: 'button', class: 'sm', onclick: () => runCheck([x.url]) }, 'Check'),
           (!isTok || pack.made) ? h('button', { type: 'button', class: 'sm ghost', onclick: () => openUrl(x.url) }, 'Open') : null))); }); };
   const row = (k, v) => h('tr', {}, h('td', { class: 'mw-k' }, k), h('td', {}, v));

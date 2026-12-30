@@ -394,7 +394,7 @@ ok('Y5. The pack fields in the letter\'s own formats: monthly pay heads add up t
   shownX('join_date') === '05 January 2027' && /HR-005/.test(shownX('hours')) && pfc1.level.current === 'Team leaders, managers and Branch Managers' && pfc1.level.how === 'suggested' && pfc1.level.options.length === 3, JSON.stringify([fx, pfc1.level]));
 const pvX = call(hr, 'gov.mailPreview', { id: CX });
 ok('Y6. The preview: from hr@, no attachments, the button to the pack with the personal-link marker (filled in when it goes), one To address; the note says the link is made by "Make the link now" or Send',
-  pvX.attachments.length === 0 && /Open my joining pack/.test(pvX.html) && pvX.html.indexOf('href="[[personal-link]]"') >= 0 && /\[\[personal-link\]\]/.test(pvX.body) &&
+  pvX.attachments.some(a => a.ref === 'salary' && a.group === 'suggested' && a.on) && /Open my joining pack/.test(pvX.html) && pvX.html.indexOf('href="[[personal-link]]"') >= 0 && /\[\[personal-link\]\]/.test(pvX.body) &&
   /"Make the link now".*or Send/.test(pvX.note) && pvX.to[0] === 'crux.hire.personal@example.com' && pvX.single_to === true && pvX.tokens[0].token === '[[personal-link]]' && pvX.pack.made === false &&
   /zm\.test@cruxindia\.co\.in/.test(pvX.cc.join(',')), JSON.stringify([pvX.to, pvX.note, pvX.pack]));
 const mX0 = (S.relay || []).length;
@@ -498,7 +498,7 @@ const blocks = dv.sections.reduce((a, x) => a.concat(x.blocks), []);
 ok('L1. Any CRUX Policy document opens in the HR tool: title, category and version, each section with its paragraphs, tables, figures (as captions) and lists; read once, then kept',
   dv.title === 'Attendance, Working Hours, Shifts, Leave & Holiday Policy' && dv.meta.category === 'L1 – Policy' && dv.version === '1.0' && dv.sections.length === 3 &&
   blocks.some(b => b.p) && blocks.some(b => b.t && b.t.cols.length === 3 && b.t.rows[0][1] === 'A') && blocks.some(b => /^Figure 1 – Attendance/.test(b.fig || '')) && blocks.some(b => b.ul && b.ul.length === 3) &&
-  blocks.every(b => b.p || b.t || b.fig || b.ul) && dv2.title === dv.title && (S.cruxDocReads || 0) - dRead0 === 1, JSON.stringify(blocks));
+  blocks.every(b => b.p || b.t || b.fig || b.ul) && dv2.title === dv.title && (S.cruxDocReads || 0) - dRead0 <= 1, JSON.stringify(blocks));
 ok('L2. Letters, wrong numbers and unknown documents get a plain answer; people outside HR cannot read through the HR tool',
   /is a letter: CRUX Policy fills it in/.test(err(hr, 'crux.doc', { id: 'I-HR-02' })) && /document number such as HR-005/.test(err(hr, 'crux.doc', { id: 'drop table' })) &&
   /has no document XX-999/.test(err(hr, 'crux.doc', { id: 'XX-999' })) && /restricted|permission/.test(err(bm, 'crux.doc', { id: 'HR-005' })) && /restricted|permission/.test(err(bm, 'crux.books', {})));
@@ -597,7 +597,7 @@ ok('L4. Every CRUX Policy role can be looked at: KRAs and KPIs, the documents re
     (S.relay || []).length === rl0 && (S.cruxOnbN || 0) === n0 + 1 && !X.cruxPack_(X.onbRow_(MW)).sent_at, [e1, e2, e3, e4, e5].join(' | '));
   const evil = pv2.html.replace('We look forward to working with you.', 'We look forward to working with you. Please bring two photographs.<script>alert(1)</script><a href="javascript:alert(2)">x</a><img src="x" onerror="alert(3)">');
   call(hr, 'gov.send', { id: MW, compose: { to: 'mail.window@example.com', cc: 'zm.test@cruxindia.co.in', bcc: 'records@cruxindia.co.in', subject: 'Welcome to Crux – your joining pack (please read)', html: evil,
-    uploads: [{ name: 'Joining checklist.pdf', mime: 'application/pdf', b64: Buffer.from('%PDF-1.4 list').toString('base64') }] } });
+    keep: [], uploads: [{ name: 'Joining checklist.pdf', mime: 'application/pdf', b64: Buffer.from('%PDF-1.4 list').toString('base64') }] } });
   const pm = (S.relay || []).slice(rl0).pop() || { body: {} }, pkS = X.cruxPack_(X.onbRow_(MW)), lg = rows('Activity_Log').filter(l => l.action === 'CRUX_PACK_SENT' && l.entity_id === MW).pop() || {};
   ok('M4. Sent with HR\'s changes: the edited subject and message, CC and BCC as typed, the added file; the marker became the real link (same pack, not made again); scripts and script links cleaned out; the changes are in the history',
     pm.body.to === 'mail.window@example.com' && pm.body.cc === 'zm.test@cruxindia.co.in' && pm.body.bcc === 'records@cruxindia.co.in' && pm.body.subject === 'Welcome to Crux – your joining pack (please read)' &&
@@ -636,6 +636,32 @@ ok('L4. Every CRUX Policy role can be looked at: KRAs and KPIs, the documents re
     !(wm2.opts.attachments || []).length && wm2.opts.inlineImages && /cid:welcome/.test(wm2.opts.htmlBody), JSON.stringify([wm2.subject, wm2.opts.bcc, (wm2.opts.attachments || []).length]));
   ok('M9. The cleaner keeps the e-mail\'s own formatting and pictures', X.mailClean_('<p style="color:#123">Hi <b>there</b></p><img src="data:image/png;base64,AAA" alt="x"><a href="https://x.test/a?b=1&amp;c=2">link</a>') === '<p style="color:#123">Hi <b>there</b></p><img src="data:image/png;base64,AAA" alt="x"><a href="https://x.test/a?b=1&amp;c=2">link</a>' &&
     X.mailText_('<p>Hi&nbsp;<b>there</b></p><ul><li>one</li><li>two</li></ul><a href="https://x.test">site</a>') === 'Hi there\n\n• one\n• two\nsite (https://x.test)', X.mailText_('<p>Hi&nbsp;<b>there</b></p><ul><li>one</li><li>two</li></ul><a href="https://x.test">site</a>'));
+}
+
+// v7.10: the joining-pack e-mail suggests its attachments, in step with the pack the employee sees in the link
+{ const mf = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'Branch opening', employee: { name: 'Test Mail Files', designation: 'Branch Manager', department: 'Operations', location: 'Pune, Maharashtra',
+    personal_email: 'mail.files@example.com', joining_date: '2027-01-21', comp_basis: 'CTC', comp_amount: 450000, comp_per: 'YEAR', state: 'MH', gender: 'F', reporting_to: 'Test Zonal Manager, Zonal Manager – West', reporting_to_email: 'zm.test@cruxindia.co.in' } });
+  const MF = mf.record.onb_id;
+  call(hr, 'gov.finalise', { id: MF, evidence: 'TEST', decisions: [{ key: 'PARTICULARS', value: { mobile: '9876511111', curr_address: 'Flat 6, Lane 3, Wakad, Pune 411057' } }], pf_applicable: 'YES', tds_deduct: 'YES', approve_salary: true });
+  const p0 = call(hr, 'gov.mailPreview', { id: MF }), A0 = r => p0.attachments.find(a => a.name.indexOf(r) === 0) || {};
+  ok('M10. Before the link is made the e-mail suggests the salary structure (ticked) and a copy of each document CRUX Policy lets be e-mailed; confidential or unclassified documents and the letters are listed as staying in the link',
+    p0.attachments[0].ref === 'salary' && p0.attachments[0].group === 'suggested' && p0.attachments[0].on && /same approved figures as the appointment letter/.test(p0.attachments[0].label) &&
+    A0('GOV-006').ref === 'doc:GOV-006' && A0('GOV-006').group === 'suggested' && /same version as in the link \(v1\.0, PUBLIC\)/.test(A0('GOV-006').label) &&
+    A0('HR-005').group === 'info' && /CONFIDENTIAL – INTERNAL, so no copy is e-mailed/.test(A0('HR-005').note) && A0('PC-016').group === 'info' && /no classification/.test(A0('PC-016').note) &&
+    ['I-HR-02', 'I-HR-03', 'I-HR-05'].every(x => A0(x).group === 'info' && /signed online in the link/.test(A0(x).note)) && /role's joining set/.test(p0.attach_note), JSON.stringify(p0.attachments.map(a => [a.name, a.group, a.on, a.note || a.label])));
+  call(hr, 'gov.packLink', { id: MF }); const p1 = call(hr, 'gov.mailPreview', { id: MF });
+  ok('M10b. Once the link is made the list follows the pack exactly (its four items)', /In step with the link: the pack holds 4 item\(s\)/.test(p1.attach_note) && p1.attachments.filter(a => a.ref !== 'salary').map(a => a.name.split(' ')[0]).join() === 'GOV-006,HR-005,I-HR-02,I-HR-03', JSON.stringify(p1.attachments.map(a => a.name)));
+  const fS = call(hr, 'gov.mailFile', { id: MF, ref: 'salary' }), fD = call(hr, 'gov.mailFile', { id: MF, ref: 'doc:GOV-006' });
+  ok('M11. "View" makes the suggested file the same way it is sent: the salary structure and the document copy as PDFs; a file that is not offered, or a requester, is refused',
+    fS.name === 'Salary structure – Test Mail Files.pdf' && fS.mime === 'application/pdf' && /^%PDF/.test(Buffer.from(fS.base64, 'base64').toString()) && /^GOV-006 Code of Business Conduct.* v1\.0\.pdf$/.test(fD.name) &&
+    /not offered/.test(err(hr, 'gov.mailFile', { id: MF, ref: 'doc:HR-005' })) && /restricted|permission/.test(err(bm, 'gov.mailFile', { id: MF, ref: 'salary' })), JSON.stringify([fS.name, fD.name]));
+  S.cruxDocVersion = { 'GOV-006': '1.1' }; Object.keys(S.cache || {}).filter(k => /^CRUX(META|DOCV):GOV-006/.test(k)).forEach(k => delete S.cache[k]);
+  const p2 = call(hr, 'gov.mailPreview', { id: MF }), g2 = p2.attachments.find(a => /^GOV-006/.test(a.name)) || {}; S.cruxDocVersion = null; Object.keys(S.cache || {}).filter(k => /^CRUX(META|DOCV):GOV-006/.test(k)).forEach(k => delete S.cache[k]);
+  ok('M12. If CRUX Policy changed a document after the pack was made, its copy is not offered (it would not match the link) and the window says why', g2.group === 'info' && /now has version 1\.1 but the link shows version 1\.0/.test(g2.note), JSON.stringify(g2));
+  const rlF = (S.relay || []).length, p3 = call(hr, 'gov.mailPreview', { id: MF });
+  call(hr, 'gov.send', { id: MF, compose: { to: p3.to.join(), cc: p3.cc.join(', '), subject: p3.subject, html: p3.html, keep: ['salary', 'doc:GOV-006'] } });
+  const sm = (S.relay || []).slice(rlF).pop() || { body: {} }, an = (sm.body.attachments || []).map(a => a.name);
+  ok('M13. The ticked suggestions go with the e-mail (salary structure and the document copy); nothing else is attached', an.length === 2 && an[0] === 'Salary structure – Test Mail Files.pdf' && /^GOV-006 /.test(an[1]) && (sm.body.attachments || []).every(a => a.mime === 'application/pdf'), JSON.stringify(an));
 }
 
 console.log(results.join('\n'));

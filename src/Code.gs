@@ -42,6 +42,7 @@ const API_ = {
   'gov.send': { w: true, fn: (ctx, a) => govSend_(ctx, a.id, a) },
   'gov.mailPreview': { fn: (ctx, a) => govMailPreview_(ctx, a.id) },
   'gov.packLink': { w: true, fn: (ctx, a) => cruxPackLink_(ctx, a) },
+  'gov.mailFile': { fn: (ctx, a) => cruxMailFile_(ctx, a) },
   'mail.checkLinks': { fn: (ctx, a) => mailCheckLinks_(ctx, a) },
   'gov.finalise': { w: true, fn: (ctx, a) => govFinalise_(ctx, a.id, a) },
   'gov.libraryAudit': { w: true, fn: (ctx, a) => govLibraryAudit_(ctx, !!a.approve, a.note) },

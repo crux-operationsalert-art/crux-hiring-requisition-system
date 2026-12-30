@@ -167,6 +167,8 @@ function cruxMock_(url, opt) {
       sections: [{ h: 'Purpose', blocks: [{ p: 'Set working time, attendance, shifts, leave and holiday standards.' }] },
         { h: 'Process map and responsibilities (RACI)', blocks: [{ fig: 1, caption: 'Attendance, Leave and Payroll Workflow' }, { t: { cols: ['Activity', 'HR Head', 'Employees'], raci: true, rows: [['Maintain Daily Attendance', 'A', 'R']] } }] },
         { h: 'Working hours', blocks: [{ b: ['Monday to Saturday', '10:00 to 19:00', '60-minute lunch'] }, { odd: { x: 1 } }] }], html_url: 'https://crux-policy.test/api/documents/HR-005?format=html' });
+    if (id === 'GOV-006') return J(200, { id: id, title: CRUX_DOC_TITLES_[id], version: (state.cruxDocVersion || {})[id] || '1.0', meta: { category: 'L0 – Code', classification: 'PUBLIC' },
+      sections: [{ h: 'Our standards', blocks: [{ p: 'Act with integrity.' }, { b: ['Be honest', 'Protect client data'] }] }] });
     return CRUX_DOC_TITLES_[id] ? J(200, { id: id, title: CRUX_DOC_TITLES_[id], version: '1.0', sections: [] }) : J(404, { error: 'Unknown route. See GET /v1/ping.' }); }
   if (path === '/books') { state.cruxBookLists = (state.cruxBookLists || 0) + 1; return J(200, { books: [
     { key: 'role_PC-016', title: 'Branch Manager – Role Book', kind: 'role', ref: 'PC-016', file: 'CRUX_Role_Book_PC-016.pdf', pages: 539, bytes: 3682260, built: '2026-12-25 14:45' },

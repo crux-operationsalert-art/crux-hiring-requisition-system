@@ -469,7 +469,7 @@ function cruxPreflight_(ctx, onbId) {
     package: pk.sent_at ? { version: num_(pk.version) || 1, status: 'FINAL', email_status: 'SENT', sent_at: pk.sent_at } : null, pack: cruxPackView_(o),
     role: role, fields: fields ? cruxFieldsShown_(fields, lv) : null,
     level: lv ? { current: lv.label, how: lv.how, doc: terms.doc, version: terms.version, options: terms.levels.map(l => ({ label: l.label, text: 'probation ' + l.probation + ' days · notice ' + l.probation_notice + ' days in probation, ' + l.notice + ' days after' })) } : null,
-    attached: ['No attachments – the e-mail carries the employee\'s personal link to the joining pack in CRUX Policy (training first, then the documents to sign online)'], excluded: [],
+    attached: ['The employee\'s personal link to the joining pack in CRUX Policy (training first, then the documents to sign online); the salary structure is suggested as an attachment – you choose in the e-mail'], excluded: [],
     audit: rd.audit, decisions: rd.decisions, review: rd.review, todo: rd.todo, missing: missing, policies_missing: [], warnings: rd.warnings,
     status: missing.length ? 'BLOCKED' : pk.sent_at ? 'ALREADY_SENT' : 'READY', need_build: false };
 }
@@ -503,7 +503,9 @@ function cruxMailPreview_(ctx, onbId) {
   const pf = cruxPreflight_(ctx, onbId); if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; '));
   const o = onbRow_(onbId), pp = cruxPreviewParts_(o, pf), pk = pp.pk, keep = pp.keep, mail = pp.mail;
   return { from: hrAddr_(), route_ok: pf.from_ok, route_note: pf.from_ok ? '' : pf.from_note, to: [pf.recipient], cc: pf.cc, bcc: [], reply_to: emails_(setting_('HR_EMAIL'))[0] || hrAddr_(), subject: mail.subject, body: mail.plain, html: mail.html,
-    attachments: [], already_sent: pf.status === 'ALREADY_SENT', single_to: true, onb_id: onbId,
+    attachments: cruxMailFiles_(ctx, o, pk, keep, pp.rv).map(a => ({ ref: a.ref || '', name: a.name, label: a.label || '', group: a.group, on: a.on !== false, note: a.note || '' })),
+    attach_note: keep ? 'In step with the link: the pack holds ' + (pk.items || []).length + ' item(s), made ' + d_(pk.created_at) + '.' : 'Until the link is made these follow the role\'s joining set in CRUX Policy; the exact list is fixed when the link is made.',
+    already_sent: pf.status === 'ALREADY_SENT', single_to: true, onb_id: onbId,
     tokens: [{ token: MAIL_PACK_TOKEN_, label: 'the employee\'s personal link ("Open my joining pack")' }],
     pack: { made: !!keep, sign_url: keep ? pk.sign_url : '', made_at: keep ? pk.created_at || '' : '', sent_before: !!pk.sent_at },
     note: (keep ? (pk.sent_at ? 'The same personal link as before is sent again.' : 'The personal link was made in CRUX Policy on ' + d_(pk.created_at) + ' – the same link goes in this e-mail.') : pk.sent_at ? 'The joining details changed since the last pack, so CRUX Policy makes a new pack and link (when you click "Make the link now" or Send). The e-mail tells the employee to use only the new link.' : 'CRUX Policy makes the pack and the personal link when you click "Make the link now" (to check it first) or Send.') +
@@ -514,7 +516,63 @@ function cruxPreviewParts_(o, pf) {
   const pk = cruxPack_(o), role = cruxRoleFor_(o); let rv = null;
   try { rv = role ? cruxRoleView_(cruxRoleDetail_(role.role_id)) : null; } catch (e) { rv = null; }
   const keep = cruxPackLive_(o, pk, role, pf.recipient);
-  return { pk: pk, role: role, keep: keep, mail: cruxMail_(o, MAIL_PACK_TOKEN_, keep ? pk : { version: num_(pk.version) + 1, again: !!pk.sent_at || (pk.previous || []).some(p => p.sent_at) }, rv) };
+  return { pk: pk, role: role, rv: rv, keep: keep, mail: cruxMail_(o, MAIL_PACK_TOKEN_, keep ? pk : { version: num_(pk.version) + 1, again: !!pk.sent_at || (pk.previous || []).some(p => p.sent_at) }, rv) };
+}
+/* ---------------- The joining-pack e-mail's attachments, in step with the pack (v7.10) ---------------- */
+var CRUX_NO_MAIL_RE_ = /confidential|internal|restricted|secret|private|sensitive/i;
+function cruxFileName_(id, title, ver) { return (String(id || '') + ' ' + String(title || '')).replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() + (ver ? ' v' + ver : '') + '.pdf'; }
+/** A document's version and classification (small, kept six hours): enough to say whether a copy may be e-mailed and matches the pack. */
+function cruxDocMeta_(ctx, id) {
+  const c = CacheService.getScriptCache(), key = 'CRUXMETA:' + id, hit = J_(c.get(key) || '', null); if (hit && hit.id) return hit;
+  const d = cruxDocRead_(ctx, { id: id }), out = { id: d.id, title: d.title, version: d.version, classification: (d.meta || {}).classification || '' };
+  try { c.put(key, JSON.stringify(out), 21600); } catch (e) { /* asked again next time */ }
+  return out;
+}
+/**
+ * What the joining-pack e-mail can carry besides the link, in step with what the employee sees in it:
+ * - the salary structure – the HR tool's own document, the approved figures the appointment letter prints – suggested and ticked;
+ * - each document of the pack: a copy is offered only when CRUX Policy's classification lets it be e-mailed and (once the pack is
+ *   made) only in the version the pack holds; letters are filled in and signed online – CRUX Policy cannot send a filled copy yet.
+ * → [{ ref, name, label, group: 'suggested' | 'info', on, note, blob }]
+ */
+function cruxMailFiles_(ctx, o, pk, keep, rv) {
+  const out = [], sal = salCurrent_(o.onb_id); pk = pk || {};
+  if (sal && sal.status === 'APPROVED') out.push({ ref: 'salary', group: 'suggested', on: true, name: 'Salary structure – ' + String(o.subject_name).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.pdf',
+    label: 'Your salary breakup – the same approved figures as the appointment letter in the link (structure v' + num_(sal.version) + ')', blob: () => salPdf_(o, sal) });
+  const rj = (rv && rv.joining) || ((pk.role || {}).joining) || {};
+  const items = keep && (pk.items || []).length ? pk.items.map(x => ({ id: x.id, title: x.title, type: x.type, version: x.version }))
+    : (rj.sign_docs || []).map(x => ({ id: x && x.id || x, title: x && x.title || '', type: 'document' })).concat((rj.instruments || []).map(x => ({ id: x && x.id || x, title: x && x.title || '', type: 'letter' })));
+  items.forEach(x => {
+    const id = String(x.id || '').trim().toUpperCase(), title = x.title || id; if (!id) return;
+    if (x.type === 'letter' || /^I-/.test(id)) return out.push({ group: 'info', name: id + ' ' + title, note: 'Filled in and signed online in the link – CRUX Policy cannot send a filled copy yet' });
+    let m = null; try { m = cruxDocMeta_(ctx, id); } catch (e) { return out.push({ group: 'info', name: id + ' ' + title, note: 'Read in the link – CRUX Policy could not be asked for a copy just now' }); }
+    const nm = id + ' ' + (m.title || title);
+    if (!m.classification) return out.push({ group: 'info', name: nm, note: 'Read and confirmed in the link – CRUX Policy gives it no classification, so no copy is e-mailed' });
+    if (CRUX_NO_MAIL_RE_.test(m.classification)) return out.push({ group: 'info', name: nm, note: 'Read and confirmed in the link – ' + m.classification + ', so no copy is e-mailed' });
+    if (keep && x.version && m.version && String(x.version) !== String(m.version)) return out.push({ group: 'info', name: nm, note: 'CRUX Policy now has version ' + m.version + ' but the link shows version ' + x.version + ' – a copy would not match, so none is attached' });
+    out.push({ ref: 'doc:' + id, group: 'suggested', on: true, name: cruxFileName_(id, m.title || title, m.version), label: 'Copy for reference – the same version as in the link (v' + (m.version || '?') + ', ' + m.classification + ')',
+      blob: () => cruxDocPdf_(ctx, id) });
+  });
+  return out;
+}
+/** A CRUX Policy document as a PDF copy for reference – its sections, tables and lists – marked as a copy (the version to confirm is in the link). */
+function cruxDocPdf_(ctx, id) {
+  const d = cruxDocRead_(ctx, { id: id }), m = d.meta || {};
+  const table = t => '<table>' + ((t.cols || []).length ? '<tr>' + t.cols.map(c => '<th>' + esc_(c) + '</th>').join('') + '</tr>' : '') + (t.rows || []).map(r => '<tr>' + [].concat(r).map(c => '<td>' + esc_(c) + '</td>').join('') + '</tr>').join('') + '</table>';
+  const block = b => b.p ? '<p>' + esc_(b.p) + '</p>' : b.ul ? '<ul>' + b.ul.map(x => '<li>' + esc_(x) + '</li>').join('') + '</ul>' : b.t ? table(b.t) : b.fig ? '<p class="muted">Figure ' + esc_(b.fig) + (b.caption ? ' – ' + esc_(b.caption) : '') + ' (shown in CRUX Policy)</p>' : '';
+  const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:10.5pt;color:#1d2433;margin:28px}h1{font-size:16pt;color:#0b2a5b;margin:2px 0 8px}h2{font-size:12pt;color:#0b2a5b;margin:16px 0 6px}' +
+    'table{border-collapse:collapse;width:100%;margin:6px 0}td,th{border:1px solid #dfe6f1;padding:5px 7px;text-align:left;vertical-align:top}th{background:#f1f5fb}.muted{color:#5b6b85;font-size:9pt}</style></head><body>' +
+    '<div class="muted">CRUX Policy · ' + esc_(d.id) + ' · version ' + esc_(d.version) + (m.classification ? ' · ' + esc_(m.classification) : '') + '</div><h1>' + esc_(d.title) + '</h1>' +
+    '<p class="muted">Copy for reference. The version you read and confirm is in CRUX Policy, through your personal link.</p>' +
+    (d.sections || []).map(x => (x.h ? '<h2>' + esc_(x.h) + '</h2>' : '') + (x.blocks || []).map(block).join('')).join('') + '</body></html>';
+  return Utilities.newBlob(html, 'text/html', 'doc.html').getAs('application/pdf').setName(cruxFileName_(d.id, d.title, d.version));
+}
+/** "View" on a suggested attachment in the e-mail window: made the same way as when the e-mail goes. a: { id, ref } */
+function cruxMailFile_(ctx, a) {
+  govReq_(ctx); a = a || {};
+  const o = onbRow_(a.id), pf = cruxPreflight_(ctx, a.id), pp = cruxPreviewParts_(o, pf);
+  const f = cruxMailFiles_(ctx, o, pp.pk, pp.keep, pp.rv).find(x => x.ref && x.ref === str_(a.ref, 80)); if (!f) throw new Error('That attachment is not offered for this e-mail.');
+  const b = f.blob(); return { name: b.getName(), mime: b.getContentType() || 'application/pdf', base64: Utilities.base64Encode(b.getBytes()) };
 }
 /** The pack already made in CRUX Policy is the one to send: same role, name, address and details, and not withdrawn. */
 function cruxPackLive_(o, pk, role, to) { return !!(pk && pk.id && role && pk.fields_hash === cruxHash_(role.role_id, o.subject_name, to, cruxFields_(o)) && pk.status !== 'revoked'); }
@@ -600,7 +658,8 @@ function cruxSend_(ctx, onbId, a) {
   let comp = null;
   if (a.compose) {
     const pp = cruxPreviewParts_(onbRow_(onbId), pf);
-    comp = mailCompose_({ to: [pf.recipient], cc: pf.cc, bcc: [], subject: pp.mail.subject, html: pp.mail.html, attachments: [] }, a.compose,
+    const files = cruxMailFiles_(ctx, onbRow_(onbId), pp.pk, pp.keep, pp.rv).filter(f => f.ref);
+    comp = mailCompose_({ to: [pf.recipient], cc: pf.cc, bcc: [], subject: pp.mail.subject, html: pp.mail.html, attachments: files }, a.compose,
       { singleTo: true, singleToNote: 'The joining pack goes to the employee only – one To address. Put others in CC.', tokens: [{ token: MAIL_PACK_TOKEN_, label: 'the employee\'s personal link ("Open my joining pack")' }] });
     if (comp.to[0] !== String(pf.recipient || '').toLowerCase()) { cruxRecipientSet_(ctx, onbId, comp.to[0]); pf = cruxPreflight_(ctx, onbId); if (pf.status === 'BLOCKED') throw new Error('Not ready to send: ' + pf.missing.join('; ')); }
   }
