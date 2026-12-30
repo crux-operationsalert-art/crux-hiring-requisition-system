@@ -315,8 +315,11 @@ function cruxChecks_(o) {
   const pin = a => /\b\d{6}\b/.test(String(a || '').replace(/\s(?=\d{3}\b)/g, ''));
   const partM = [em && 'personal e-mail – ' + em, !str_(P.mobile) && 'mobile', !str_(P.curr_address) && 'current address', str_(P.curr_address) && !pin(P.curr_address) && 'current address has no PIN code'].filter(Boolean);
   const posM = [!govPlace_(o) && 'place of work', !(o.joining_date && o.joining_date_status === 'CONFIRMED') && 'confirmed date of joining'].filter(Boolean);
+  const newer = sal ? salLatest_(o.onb_id) : null, waiting = newer && newer.status === 'DRAFT' && num_(newer.version) > num_(sal.version) ? newer : null;
   const compP = !r ? ['no salary structure'] : [sal.status !== 'APPROVED' && 'structure v' + sal.version + ' not approved', o.comp_status === 'CONFLICT' && 'compensation basis not confirmed',
-    !(rc.check_ctc && rc.check_net && rc.check_components) && 'structure does not reconcile', Math.abs(Math.round(num_(r.gross_monthly) * 12) - Math.round(num_(r.gross_annual))) > 1 && 'monthly × 12 ≠ annual'].filter(Boolean);
+    waiting && 'the changed salary (structure v' + waiting.version + ') is not approved yet – the pack would carry v' + sal.version,
+    !(rc.check_ctc && rc.check_net && rc.check_components) && 'structure does not reconcile', Math.abs(Math.round(num_(r.gross_monthly) * 12) - Math.round(num_(r.gross_annual))) > 1 && 'monthly × 12 ≠ annual',
+    num_(r.gross_monthly) > 0 && num_(r.gross_monthly) * 12 < SAL_MIN_ANNUAL_ && 'gross is only ₹' + Math.round(num_(r.gross_monthly)).toLocaleString('en-IN') + ' a month – the salary looks like a monthly figure saved as yearly; change the salary'].filter(Boolean);
   const sug = role ? null : cruxRoleMatch_(o.designation), ready = cruxReady_();
   const C = [
     ['ROLE', 'Role in CRUX Policy (its KRAs and KPIs go into the pack)', !!(role && !role.missing), !ready ? 'the CRUX Policy link is not set up yet (Admin › Settings › CRUX Policy link)' :
@@ -347,13 +350,17 @@ function cruxReadiness_(o) {
     options: [rp && rp.designation ? { value: 'REPORTING', label: rp.name + ', ' + rp.designation, note: 'Reporting authority' } : null, hs && (!rp || hs.name !== rp.name) ? { value: 'HR', label: hs.name + ', ' + hs.designation, note: 'HR authorised signatory' } : null]
       .concat(sigLib_().map(x => ({ value: x.id, label: x.name + ', ' + x.designation, note: 'Saved signatory' }))).filter(Boolean) };
   if (fail('SIGNATORY')) decisions.push(sigD);
+  const latest = sal ? salLatest_(o.onb_id) : null;
   if (sal && sal.status !== 'APPROVED') decisions.push({ key: 'SAL_APPROVE', type: 'sal_approve', text: 'Approve the salary structure (Payroll/HR).', sal_id: sal.sal_id });
+  else if (latest && latest.status === 'DRAFT' && num_(latest.version) > num_(sal.version)) decisions.push({ key: 'SAL_APPROVE', type: 'sal_approve', sal_id: latest.sal_id,
+    text: 'Approve the changed salary – structure v' + latest.version + ': ' + latest.basis + ' ₹' + num_(latest.amount).toLocaleString('en-IN') + ' a year (Payroll/HR). Until then the pack cannot be sent.' });
   if (!(o.joining_date && o.joining_date_status === 'CONFIRMED') && !decisions.some(d => /JOINING_DATE/.test(d.key))) decisions.push({ key: 'POSITION', type: 'position', text: 'Date of joining for the pack.', need: ['joining'], department: o.department || '', joining_date: String(o.joining_date || '').slice(0, 10) });
   if (!recipient && !decisions.some(d => d.key === 'PERSONAL_EMAIL_MISSING' || d.key === 'ISSUE_TO')) decisions.push({ key: 'ISSUE_TO', type: 'email', text: 'E-mail address to send the pack link to.', options: o.official_email ? [{ value: o.official_email, label: 'Official email ' + o.official_email }] : [] });
   const review = [salOpt && decisions.indexOf(salOpt) < 0 ? salOpt : null, decisions.indexOf(sigD) < 0 ? sigD : null, decisions.indexOf(partD) < 0 ? partD : null].filter(Boolean);
   const todo = [];
   if (fail('ROLE')) todo.push({ key: 'ROLE', text: 'Role in CRUX Policy – ' + note('ROLE'), action: cruxReady_() ? 'Choose the role' : '' });
   if (/place of work/.test(note('POSITION'))) todo.push({ key: 'POSITION', text: 'Place of work is not on the record', action: 'Open the record' });
+  if (fail('COMP') && /saved as yearly/.test(note('COMP'))) todo.push({ key: 'COMP', text: 'Salary – ' + note('COMP').split('; ').filter(x => /saved as yearly/.test(x)).join(''), action: 'Change the salary' });
   const fails = audit.checks.filter(c => !c.ok).map(c => c.label.split(' (')[0] + (c.note ? ' – ' + c.note : ''));
   return { crux: true, audit: audit, per_document: { CRUX_PACK: fails }, ready: fails.length ? [] : ['CRUX_PACK'], not_ready: fails.length ? ['CRUX_PACK'] : [],
     send_blockers: (recipient ? [] : ['Recipient email not recorded']).concat(fails), decisions: decisions, todo: todo, review: review, recipient: recipient,

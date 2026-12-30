@@ -249,8 +249,10 @@ function salApprove_(ctx, salId, note) {
     if (!(res.reconciliation || {}).check_ctc || !(res.reconciliation || {}).check_components) throw new Error('The structure does not reconcile – recalculate it.');
     readAll_('Salary_Structures').filter(x => x.onb_id === s.onb_id && x.status === 'APPROVED').forEach(x => writeRow_('Salary_Structures', x, { status: 'SUPERSEDED', superseded_by: s.sal_id }));
     const r = writeRow_('Salary_Structures', findById_('Salary_Structures', salId), { status: 'APPROVED', approved_by: ctx.user.name + ' <' + ctx.email + '>', approved_at: now_() });
-    const o = onbRow_(s.onb_id);
-    writeRow_('Onboarding', o, { comp_status: 'APPROVED', updated_at: now_() });
+    const o = onbRow_(s.onb_id), moved = (s.basis && o.comp_basis !== s.basis) || (num_(s.amount) > 0 && num_(o.comp_amount) !== num_(s.amount));
+    // the approved structure is the agreed salary: the record follows it (a draft saved from the calculator and approved later used to leave the old figure on the record)
+    writeRow_('Onboarding', o, Object.assign({ comp_status: 'APPROVED', updated_at: now_() }, moved ? { comp_basis: s.basis, comp_amount: num_(s.amount) } : {}));
+    if (moved) audit_(ctx, 'COMP_CHANGED', 'Onboarding', o.onb_id, o.req_id, 'comp', o.comp_basis + ' ₹' + num_(o.comp_amount) + ' a year', s.basis + ' ₹' + num_(s.amount) + ' a year', 'From approved salary structure v' + s.version);
     audit_(ctx, 'SALARY_APPROVED', 'Salary_Structures', salId, o.req_id, 'status', 'DRAFT', 'APPROVED', str_(note, 300));
     return salView_(r);
   });
@@ -258,6 +260,8 @@ function salApprove_(ctx, salId, note) {
 function salView_(s) { return { sal_id: s.sal_id, version: num_(s.version), onb_id: s.onb_id, basis: s.basis, amount: num_(s.amount), state: s.state, effective_from: s.effective_from,
   status: s.status, created_by: s.created_by, created_at: s.created_at, approved_by: s.approved_by, approved_at: s.approved_at, result: J_(s.result, {}), inputs: J_(s.inputs, {}) }; }
 function salList_(ctx, onbId) { if (!salCan_(ctx)) throw new Error('Not allowed.'); return readAll_('Salary_Structures').filter(s => s.onb_id === onbId).sort((a, b) => num_(b.version) - num_(a.version)).map(salView_); }
+/** The newest structure version (draft or approved) – a salary changed after approval waits here until it is approved. */
+function salLatest_(onbId) { return readAll_('Salary_Structures').filter(x => x.onb_id === onbId).sort((a, b) => num_(b.version) - num_(a.version))[0] || null; }
 function salCurrent_(onbId) { const s = readAll_('Salary_Structures').filter(x => x.onb_id === onbId).sort((a, b) => num_(b.version) - num_(a.version)); return s.find(x => x.status === 'APPROVED') || s[0] || null; }
 
 /* ---- Statutory rules admin ---- */

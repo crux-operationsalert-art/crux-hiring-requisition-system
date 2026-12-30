@@ -89,8 +89,13 @@ with sync_playwright() as p:
     open_as(page, 'hr', 'gov'); t = text(page); tabs = [x.inner_text().strip() for x in page.locator('#main .tabs a').all()]
     ok('U7. HR setup opens on the CRUX Policy library; salary, statutory rules, MD-directed hire and letter templates stay – no charter library, role design or policy library tabs', tabs[0] == 'CRUX Policy library' and 'Statutory rules' in tabs and 'Letter templates' in tabs and not any(x for x in tabs if x in ('Charters', 'Policies', 'Role design', 'Policy library')) and 'come from CRUX Policy' in t and 'link is not set up yet' in t, tabs)
     open_as(page, 'hr', 'gov', {'tab': 'salary'})
-    page.locator('#main input[type=number]').first.fill('612000'); page.get_by_role('button', name='Calculate').click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/06_salary.png', full_page=True)
+    per = page.locator('#main select', has=page.locator('option', has_text='a month')).first
+    page.locator('#main input[type=number]').first.fill('612000'); page.get_by_role('button', name='Calculate').click(); page.wait_for_timeout(600); tm = page.inner_text('#toast-root')
+    ok('U8a. The calculator asks whether the amount is a month or a year (no guess)', 'month or a year' in tm and 'Rules applied' not in text(page), tm)
+    per.select_option('YEAR'); page.get_by_role('button', name='Calculate').click(); idle(page); t = text(page); page.screenshot(path=f'{SHOTS}/06_salary.png', full_page=True)
     ok('U8. Salary calculator: ₹6,12,000 CTC (KA) reconciles with all checks ticked and shows sources', '6,12,000' in t and '✓ CTC = gross + employer' in t and 'Rules applied' in t)
+    page.locator('#main input[type=number]').first.fill('51000'); per.select_option('MONTH'); page.get_by_role('button', name='Calculate').click(); idle(page); t2 = text(page)
+    ok('U8b. ₹51,000 "a month" is calculated as ₹6,12,000 a year', '6,12,000' in t2 and '✓ CTC = gross + employer' in t2)
     open_as(page, 'hr', 'gov', {'tab': 'rules'}); t = text(page); page.screenshot(path=f'{SHOTS}/07_rules.png', full_page=True)
     ok('U9. Statutory rules show the PF ceiling versions with sources', 'PF_WAGE_CEILING' in t and '5109' in t)
     open_as(page, 'hr', 'gov', {'tab': 'md'}); t = text(page); page.screenshot(path=f'{SHOTS}/08_md_form.png', full_page=True)
@@ -132,6 +137,6 @@ with sync_playwright() as p:
     open_as(page, 'hr', 'hiring'); page.set_viewport_size({'width': 390, 'height': 800}); idle(page); page.screenshot(path=f'{SHOTS}/09_mobile.png', full_page=True)
     ok('U12. Mobile width renders the Hiring list', 'Test Avp Lead' in text(page))
     b.close()
-real = [e for e in errors if 'restricted' not in e.lower() and 'favicon' not in e.lower() and 'evidence' not in e.lower()]
+real = [e for e in errors if 'restricted' not in e.lower() and 'favicon' not in e.lower() and 'evidence' not in e.lower() and 'month or a year' not in e.lower()]
 ok('U13. No JavaScript errors', not real)
 print('\n'.join(results)); print('JS errors:', real[:5]); print(f"\n{sum(r.startswith('PASS') for r in results)} passed, {sum(r.startswith('FAIL') for r in results)} failed")

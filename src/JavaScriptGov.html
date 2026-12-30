@@ -120,7 +120,7 @@ function govJump(o, target, refresh) {
   const send = () => S.govCrux === o.onb_id ? govSendFlow({ target: null }, o, refresh) : sec('gov-sec-docs');
   const map = {
     IDENTITY: () => go('admin', { tab: 'settings' }), DATES: () => o.joining_date_status === 'CONFIRMED' ? sec('gov-sec-record') : send(),
-    PARTICULARS: send, ROLE: () => S.govCrux === o.onb_id ? cruxRoleDlg(o, refresh) : sec('gov-sec-docs'), OSH: () => sec('gov-sec-salary'), COMP: send, PFTDS: send, POSITION: send, SIGNATORY: send, OPEN: () => sec('gov-sec-open')
+    PARTICULARS: send, ROLE: () => S.govCrux === o.onb_id ? cruxRoleDlg(o, refresh) : sec('gov-sec-docs'), OSH: () => sec('gov-sec-salary'), COMP: () => Number(o.comp_amount || 0) > 0 && (has('HR') || has('ADMIN') || has('FINANCE')) ? govSalaryDlg(o, refresh) : send(), PFTDS: send, POSITION: send, SIGNATORY: send, OPEN: () => sec('gov-sec-open')
   };
   (map[target] || (() => sec('gov-sec-docs')))();
 }
@@ -276,10 +276,12 @@ async function cruxRoleDlg(o, done) {
 /** Joining details, salary and the history – the same on the hire page for a CRUX Policy pack and for a kit already e-mailed. crux: the form can still change details. */
 function govCommonCards(d, o, refresh, done, crux) {
   const pkI = d.packages.find(x => x.audience === 'INTERNAL');
-  const rec = [['Joining date', o.joining_date ? fmtD(o.joining_date) : '—'], ['Salary', o.comp_amount ? o.comp_basis + ' ' + inr(o.comp_amount) : '—'], ['Reporting to', o.reporting_to], ['Personal e-mail', o.issue_email || o.personal_email], ['Gender', o.gender], ['Employee code', o.employee_code]];
+  const canSal = has('HR') || has('ADMIN') || has('FINANCE');
+  const salTxt = h('div', { class: 'row', style: 'gap:8px;align-items:center' }, h('span', {}, govCompText(o)), canSal ? h('button', { class: 'sm', id: 'gov-sal-change', onclick: () => govSalaryDlg(o, refresh, d.salary || false) }, o.comp_amount ? 'Change' : 'Enter salary') : null);
+  const rec = [['Joining date', o.joining_date ? fmtD(o.joining_date) : '—'], ['Salary', salTxt], ['Reporting to', o.reporting_to], ['Personal e-mail', o.issue_email || o.personal_email], ['Gender', o.gender], ['Employee code', o.employee_code]];
   return [h('span', { id: 'gov-sec-open' }),
     h('div', { class: 'card', id: 'gov-sec-record' }, h('div', { class: 'row' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Joining details'), crux ? h('button', { class: 'sm', onclick: e => govSendFlow(e, o, refresh) }, 'Edit') : null), kvTable(rec)),
-    h('details', { class: 'card', id: 'gov-sec-salary' }, h('summary', {}, h('b', {}, 'Salary structure'), d.salary ? h('span', { class: 'small muted' }, ' · CTC ' + inr(d.salary.ctc_annual || (d.salary.result || {}).ctc_annual) ) : null), govSalVersions(d.salary_versions, refresh)),
+    h('details', { class: 'card', id: 'gov-sec-salary' }, h('summary', {}, h('b', {}, 'Salary structure'), d.salary ? h('span', { class: 'small muted' }, ' · ' + govSalLine(d.salary)) : null), govSalVersions(d.salary_versions, refresh)),
     h('details', { class: 'card', id: 'gov-sec-register' }, h('summary', {}, h('b', {}, 'History – every version, e-mails and audit trail')),
       h('h3', {}, 'Packages'), table([{ l: 'Package', f: x => x.audience + ' v' + x.version }, { l: 'Status', f: x => badge(x.status) }, { l: 'E-mail', f: x => badge(x.email_status) }, { l: 'Sent', f: x => x.sent_at ? fmtDT(x.sent_at) + ' → ' + x.email_to : '' }, { l: 'Built', f: x => fmtDT(x.created_at) }], d.packages.slice(0, 30)),
       h('h3', {}, 'Documents'), table([{ l: 'Document', f: x => KIT_LABEL[x.type] || x.title }, { l: 'Ver', k: 'version' }, { l: 'Status', f: x => badge(x.superseded_by ? 'SUPERSEDED' : x.status) }, { l: 'Issued', f: x => fmtDT(x.issued_at) },
@@ -365,13 +367,13 @@ function govResolveFor(o, x, btn) {
   return h('div', { class: 'row', style: 'gap:6px' }, m ? btn(m[0], m[1], x) : null, h('button', { class: 'sm ghost', onclick: () => govResolveDlg(o, x.key, 'Close: ' + x.key, x, () => go('govemp', { id: o.onb_id }, true)) }, 'Close with evidence'));
 }
 function govResolveDlg(o, key, label, x, done) {
-  const v = h('input', { placeholder: key === 'JOINING_DATE' ? 'YYYY-MM-DD' : key === 'COMP_BASIS' ? 'CTC / GROSS / NET' : key === 'PF_PRIOR' ? 'Yes / No' : '' }), amt = h('input', { type: 'number', placeholder: 'Amount (₹ per year)', value: o.comp_amount || '' });
+  const v = h('input', { placeholder: key === 'JOINING_DATE' ? 'YYYY-MM-DD' : key === 'COMP_BASIS' ? 'CTC / GROSS / NET' : key === 'PF_PRIOR' ? 'Yes / No' : '' }), amt = h('input', { type: 'number', placeholder: 'Amount (₹)', value: o.comp_amount || '' }), per = h('select', {}, h('option', { value: 'YEAR' }, 'a year'), h('option', { value: 'MONTH' }, 'a month'));
   const em = h('input', { placeholder: 'Email of the reporting authority (optional)' }), ev = h('textarea', { placeholder: 'Evidence / authority: who confirmed it, how and when (e.g. "MD email to HR, 10-Dec-2026")' });
   const needsV = ['JOINING_DATE', 'COMP_BASIS', 'PERSONAL_EMAIL', 'REPORTING_TO', 'GENDER', 'PF_PRIOR'].indexOf(key) >= 0;
   const opts = key === 'JOINING_DATE' && (o.joining_date_evidence || []).length ? h('div', { class: 'row', style: 'gap:6px' }, o.joining_date_evidence.map(e => h('button', { class: 'sm', title: e.source, onclick: () => { v.value = e.date; } }, fmtD(e.date)))) : null;
-  modal(label, h('div', {}, x && x.text ? h('div', { class: 'alert info' }, x.text) : null, opts, needsV ? [h('label', { class: 'f' }, 'Value'), v] : null, key === 'COMP_BASIS' ? amt : null, key === 'REPORTING_TO' ? em : null,
+  modal(label, h('div', {}, x && x.text ? h('div', { class: 'alert info' }, x.text) : null, opts, needsV ? [h('label', { class: 'f' }, 'Value'), v] : null, key === 'COMP_BASIS' ? h('div', { class: 'row', style: 'gap:6px' }, amt, per) : null, key === 'REPORTING_TO' ? em : null,
     h('label', { class: 'f' }, 'Evidence (required)'), ev),
-    [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('gov.resolve', { id: o.onb_id, key: key, value: needsV ? v.value.trim() : undefined, amount: Number(amt.value) || undefined, email: em.value.trim(), evidence: ev.value.trim() }); c(); done(); }, 'Saved') }]);
+    [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('gov.resolve', { id: o.onb_id, key: key, value: needsV ? v.value.trim() : undefined, amount: Number(amt.value) || undefined, per: per.value, email: em.value.trim(), evidence: ev.value.trim() }); c(); done(); }, 'Saved') }]);
 }
 function govAcceptDlg(x, done) {
   const m = h('select', {}, [['SIGNED_COPY', 'Signed copy received'], ['EMAIL_CONFIRMATION', 'Email confirmation'], ['IN_PERSON', 'Signed in person'], ['E_SIGN', 'E-signature']].map(o => h('option', { value: o[0] }, o[1])));
@@ -379,6 +381,7 @@ function govAcceptDlg(x, done) {
   modal('Record acceptance – ' + x.type + ' v' + x.version, h('div', {}, h('label', { class: 'f' }, 'How'), m, h('label', { class: 'f' }, 'Date'), dt, h('label', { class: 'f' }, 'Evidence'), ref),
     [{ label: 'Cancel', fn: (e, c) => c() }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => { await call('gov.accept', { doc_id: x.doc_id, method: m.value, ref: ref.value.trim(), date: dt.value }); c(); done(); }, 'Acceptance recorded') }]);
 }
+function govSendFlowAgain(o, done) { call('gov.preflight', { id: o.onb_id }).then(nx => govSendDialog(o, nx, done)).catch(fail); }
 async function govSendFlow(e, o, done) {
   await act(e.target, async () => {
     govSendDialog(o, await call('gov.preflight', { id: o.onb_id }), done);
@@ -401,8 +404,11 @@ function govSendDialog(o, pf, done) {
         h('div', {}, h('b', {}, 'TDS (income tax at source)'), radio('tds', [{ value: 'YES', label: 'Yes' }, { value: 'NO', label: 'No', note: 'Only if declarations bring tax to nil' }], d.tds, v => { ans.tds = v; chk(); })))); }
     else if (d.type === 'date_input') box.appendChild(h('input', { type: 'date', oninput: x => { ans[d.key] = { key: d.key, value: x.target.value }; } }));
     else if (d.type === 'choice') { const sel = h('select', { onchange: x => { ans[d.key] = { key: d.key, value: x.target.value }; } }, h('option', { value: '' }, '– choose –'), (d.options || []).map(o => h('option', { value: o.value }, o.label))); box.appendChild(sel); }
-    else if (d.type === 'comp') { const amt = h('input', { type: 'number', min: 0, placeholder: 'Annual amount in ₹ (e.g. 360000)' }), cur = { b: 'CTC' }, upd = () => { ans[d.key] = { key: d.key, value: cur.b, amount: Number(amt.value) || 0 }; };
-      amt.oninput = upd; box.appendChild(h('div', { class: 'grid2' }, amt, radio(d.key + '_b', [{ value: 'CTC', label: 'Annual CTC' }, { value: 'GROSS', label: 'Annual gross' }, { value: 'NET', label: 'Annual take-home' }], 'CTC', v => { cur.b = v; upd(); }))); }
+    else if (d.type === 'comp') { const amt = h('input', { type: 'number', min: 0, placeholder: 'Amount in ₹' }), cur = { b: 'CTC', p: '' }, echo = h('div', { class: 'small muted' }), upd = () => {
+        const n = Number(amt.value) || 0, y = cur.p === 'MONTH' ? n * 12 : n; ans[d.key] = { key: d.key, value: cur.b, amount: n, per: cur.p };
+        echo.textContent = !n ? '' : !cur.p ? 'Choose "a month" or "a year".' : '= ' + inr(y) + ' a year · ' + inr(Math.round(y / 12)) + ' a month' + (y < 36000 ? ' – very low; is it the monthly figure?' : ''); };
+      amt.oninput = upd; box.appendChild(h('div', { class: 'grid2' }, h('div', {}, amt, radio(d.key + '_p', [{ value: 'MONTH', label: 'a month' }, { value: 'YEAR', label: 'a year' }], '', v => { cur.p = v; upd(); }), echo),
+        radio(d.key + '_b', [{ value: 'CTC', label: 'CTC' }, { value: 'GROSS', label: 'Gross' }, { value: 'NET', label: 'Take-home' }], 'CTC', v => { cur.b = v; upd(); }))); }
     else if (d.type === 'particulars') { const v = Object.assign({}, d.values || {}), out = () => { ans[d.key] = { key: d.key, value: Object.assign({}, v) }; dirty.add(d.key); };
       const fld = (k, label, attrs) => h('div', {}, h('label', { class: 'f' }, label), h('input', Object.assign({ value: v[k] || '', 'data-k': k, oninput: x => { v[k] = x.target.value.trim(); out(); } }, attrs || {})));
       const ocrNote = h('div', { class: 'small muted' }, 'Photo or PDF of Aadhaar / PAN / address proof / resume. Used once to fill the boxes – the file is not saved, and only the last 4 Aadhaar digits are kept.');
@@ -439,6 +445,8 @@ function govSendDialog(o, pf, done) {
   const decs = pf.decisions.length ? [h('h3', {}, 'Decisions needed (' + pf.decisions.length + ')'), pf.decisions.map(decisionUi)] : null;
   const todo = (pf.todo || []).length ? [h('h3', {}, 'Also needed – fixed outside this form (' + pf.todo.length + ')'), h('div', {}, pf.todo.map(t => h('div', { class: 'row', style: 'gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eef1f6' },
     h('span', { class: 'grow small' }, t.text), t.action ? h('button', { class: 'sm', onclick: () => { rm(); govJump(o, t.key, done); } }, t.action + ' →') : null)))] : null;
+  const salBtn = (has('HR') || has('ADMIN') || has('FINANCE')) && Number(o.comp_amount || 0) > 0 ? h('div', { class: 'row', style: 'gap:8px;align-items:center;margin:6px 0' }, h('span', { class: 'small' }, 'Salary: ' + govCompText(o)),
+    (pf.todo || []).some(t => t.key === 'COMP') ? null : h('button', { class: 'sm', type: 'button', id: 'gov-pack-sal', onclick: () => { rm(); govSalaryDlg(o, r => call('gov.preflight', { id: o.onb_id }).then(nx => govSendDialog((r && r.record) || o, nx, done)).catch(fail), null, () => govSendFlowAgain(o, done)); } }, 'Change the salary')) : null;
   const review = (pf.review || []).length ? h('details', { open: (!pf.decisions.length && !cx) || null }, h('summary', {}, h('b', {}, cx ? 'Change PF/TDS, who signs or the employee details' : 'Check before sending – change anything that is wrong')), (pf.review || []).map(decisionUi)) : null;
   const basis = [h('label', { class: 'f' }, 'Basis of these decisions'), ev];
   // what still blocks, each once: checks already listed under "Also needed" and their repeats in the blocker list are left out
@@ -461,8 +469,8 @@ function govSendDialog(o, pf, done) {
     pf.status === 'ALREADY_SENT' ? reason : null];
   const notes = (pf.warnings || []).length ? h('details', { class: 'small' }, h('summary', {}, 'Notes (' + pf.warnings.length + ')'), h('ul', {}, pf.warnings.map(w => h('li', {}, w)))) : null;
   // CRUX Policy: what will be sent comes first; the boxes to change details fold away once everything is answered
-  const body = cx ? h('div', {}, head, decs, todo, decs ? basis : null, blocking, role, lvl, prints, mail, review, review && !decs ? basis : null, notes)
-    : h('div', {}, head, decs, todo, review, basis, blocking, mail, notes);
+  const body = cx ? h('div', {}, head, salBtn, decs, todo, decs ? basis : null, blocking, role, lvl, prints, mail, review, review && !decs ? basis : null, notes)
+    : h('div', {}, head, salBtn, decs, todo, review, basis, blocking, mail, notes);
   const buttons = [{ label: 'Close', fn: (x, c) => { c(); done(); } }];
   if (pf.decisions.length || (pf.review || []).length) buttons.push({ label: cx ? (pf.decisions.length ? 'Save the answers' : 'Save changes') : pf.decisions.length ? 'Apply decisions and regenerate' : 'Apply changes and regenerate', cls: pf.decisions.length ? 'primary' : '', fn: (x, c) => act(x.target, async () => {
     const decisions = Object.keys(ans).filter(k => ans[k] && typeof ans[k] === 'object' && ans[k].key).map(k => ans[k]);
@@ -477,10 +485,60 @@ function govSendDialog(o, pf, done) {
       send: async v => { await call('gov.send', { id: o.onb_id, resend_reason: reason.value.trim() || undefined, cc_exact: v.cc }); toast('Sent to ' + pf.recipient); c(); done(); } }); }, 'Preview ready') });
   modal((cx ? 'Joining pack (CRUX Policy) – ' : 'Issue onboarding documents – ') + pf.employee, body, buttons);
 }
+const COMP_WORD = { NET: 'Take-home', GROSS: 'Gross', CTC: 'CTC' }, SAL_ST = { APPROVED: 'Approved', DRAFT: 'Draft – not approved', SUPERSEDED: 'Replaced' };
+/** The agreed salary in plain words: always a year and a month, so a monthly figure saved as yearly shows at once. */
+function govCompText(o) {
+  const a = Number(o.comp_amount || 0); if (!a) return '—';
+  return (COMP_WORD[o.comp_basis] || o.comp_basis) + ' ' + inr(a) + ' a year (' + inr(Math.round(a / 12)) + ' a month)';
+}
+function govSalLine(s) {
+  const r = s.result || {}, rc = r.reconciliation || {};
+  return rc.ctc_annual ? 'CTC ' + inr(rc.ctc_annual) + ' a year · gross ' + inr(Math.round(r.gross_monthly || 0)) + ' a month · take-home about ' + inr(Math.round(rc.take_home_monthly || 0)) + ' a month' : 'no result';
+}
+/**
+ * Change a hire's agreed salary in one window: what the amount is (take-home, gross or CTC), a month or a year (no default – the choice is made
+ * each time), the amount, from when, and why. It shows the result before saving; saving adds a new structure version and can approve it at once.
+ */
+async function govSalaryDlg(o, done, current, cancelled) {
+  if (current === null || current === undefined) { try { current = (await call('gov.employee', { id: o.onb_id })).salary; } catch (e) { current = null; } }
+  const had = Number(o.comp_amount || 0) > 0, st = { basis: had ? o.comp_basis : '', per: '', amount: '', eff: o.joining_date || today(), reason: '', approve: true };
+  const echo = h('div', { class: 'small muted', style: 'margin-top:4px' }), prev = h('div', { style: 'margin-top:10px' });
+  const radios = (name, opts, cur, on) => h('div', { class: 'row', style: 'gap:14px;flex-wrap:wrap' }, opts.map(op => h('label', { class: 'row', style: 'gap:6px' },
+    h('input', { type: 'radio', name: name, value: op[0], checked: cur === op[0] || null, onchange: () => { on(op[0]); } }), op[1])));
+  let timer = 0;
+  const annual = () => { const n = Number(st.amount || 0); return !(n > 0) || !st.per ? 0 : st.per === 'MONTH' ? n * 12 : n; };
+  const refreshEcho = () => {
+    const y = annual(); echo.textContent = !Number(st.amount) ? '' : !st.per ? 'Choose "a month" or "a year".' : '= ' + inr(y) + ' a year · ' + inr(Math.round(y / 12)) + ' a month' + (y && y < 36000 ? ' – this is very low; is it the monthly figure?' : '');
+    clearTimeout(timer); prev.innerHTML = ''; if (!y || !st.basis || y < 36000) return;
+    timer = setTimeout(async () => { try {
+      const base = current && current.inputs ? Object.assign({}, current.inputs) : {};
+      const r = await call('sal.preview', { input: Object.assign(base, { basis: st.basis, amount: y, state: o.work_state || base.state || 'MH', gender: o.gender || '', effective_from: st.eff }) }), rc = r.reconciliation || {};
+      prev.innerHTML = ''; prev.appendChild(kvTable([['Gross', inr(Math.round(r.gross_monthly)) + ' a month'], ['Take-home (estimate)', inr(Math.round(rc.take_home_monthly)) + ' a month'], ['CTC', inr(rc.ctc_annual) + ' a year']]));
+      if ((r.warnings || []).length) prev.appendChild(h('div', { class: 'small muted' }, r.warnings.join(' · ')));
+    } catch (e) { prev.innerHTML = ''; prev.appendChild(h('div', { class: 'alert warn small' }, e.message)); } }, 350);
+  };
+  const amt = h('input', { type: 'number', min: 0, placeholder: 'Amount in ₹', style: 'max-width:200px', oninput: e => { st.amount = e.target.value; refreshEcho(); } });
+  const body = h('div', {},
+    had ? h('div', { class: 'small muted', style: 'margin-bottom:8px' }, 'Now: ' + govCompText(o) + (current && (current.result || {}).gross_monthly ? ' · gross ' + inr(Math.round(current.result.gross_monthly)) + ' a month · take-home about ' + inr(Math.round((current.result.reconciliation || {}).take_home_monthly || 0)) + ' a month' : '')) : null,
+    h('label', { class: 'f' }, 'The amount is'), radios('sal_b', [['NET', 'Take-home (in hand)'], ['GROSS', 'Gross'], ['CTC', 'CTC (cost to company)']], st.basis, v => { st.basis = v; refreshEcho(); }),
+    h('label', { class: 'f' }, 'Per'), radios('sal_p', [['MONTH', 'a month'], ['YEAR', 'a year']], st.per, v => { st.per = v; refreshEcho(); }),
+    h('label', { class: 'f' }, 'Amount (₹)'), amt, echo,
+    h('label', { class: 'f' }, 'From'), h('input', { type: 'date', value: st.eff, style: 'max-width:200px', oninput: e => { st.eff = e.target.value; refreshEcho(); } }),
+    had ? [h('label', { class: 'f' }, 'Why it changes *'), h('input', { placeholder: 'e.g. Offer was ₹10,000 a month in hand – entered as a year by mistake', oninput: e => { st.reason = e.target.value; } })] : null,
+    h('label', { class: 'row', style: 'gap:6px;margin-top:10px' }, h('input', { type: 'checkbox', checked: true, onchange: e => { st.approve = e.target.checked; } }), 'Approve the new structure now (Payroll/HR)'),
+    prev);
+  modal((had ? 'Change salary – ' : 'Enter salary – ') + o.subject_name, body, [{ label: 'Cancel', fn: (e, c) => { c(); if (cancelled) cancelled(); } }, { label: 'Save', cls: 'primary', fn: (e, c) => act(e.target, async () => {
+    if (!st.basis) throw new Error('Choose take-home, gross or CTC.'); if (!st.per) throw new Error('Choose "a month" or "a year".');
+    const r = await call('gov.salaryChange', { id: o.onb_id, basis: st.basis, per: st.per, amount: Number(st.amount), effective_from: st.eff, reason: st.reason.trim(), approve: st.approve });
+    c(); toast('Salary saved – ' + govCompText(r.record));
+    if (r.pack_sent) modal('Send the joining pack again', h('p', {}, 'The joining pack already e-mailed to ' + o.subject_name + ' carries the old salary. Open the joining-details form and use "Send again" – give the salary change as the reason.'), [{ label: 'OK', cls: 'primary', fn: (x, cc) => cc() }]);
+    if (done) done(r);
+  }).catch(() => null) }]);
+}
 function govSalVersions(list, done) {
   if (!list.length) return h('div', { class: 'muted' }, 'No salary structure yet – use the Salary calculator tab and save it to this employee.');
   return h('div', {}, list.sort((a, b) => b.version - a.version).map(s => { const r = s.result, rc = r.reconciliation || {};
-    return h('details', { open: s === list[0] || null, style: 'margin-bottom:8px' }, h('summary', {}, h('b', {}, 'v' + s.version + ' · ' + s.basis + ' ' + inr(s.amount)), ' ', badge(s.status), (s.inputs && s.inputs.scenario ? ' · ' + s.inputs.scenario : '')),
+    return h('details', { open: s === list[0] || null, style: 'margin-bottom:8px' }, h('summary', {}, h('b', {}, 'v' + s.version + ' · ' + (COMP_WORD[s.basis] || s.basis) + ' ' + inr(s.amount) + ' a year'), ' ', badge(s.status, SAL_ST[s.status] || s.status), h('span', { class: 'small muted' }, ' · ' + govSalLine(s)), (s.inputs && s.inputs.scenario ? ' · ' + s.inputs.scenario : '')),
       govSalResult(r), s.status === 'DRAFT' && (has('FINANCE') || has('HR') || has('ADMIN')) ? h('button', { class: 'sm primary', onclick: e => act(e.target, async () => {
         const unver = (r.rules_used || []).filter(x => x.status !== 'VERIFIED'); let note;
         if (unver.length) { note = await ask('Approve with unverified rules?', unver.map(x => x.code + ' (' + x.jurisdiction + ')').join(', ') + ' are not verified. Record why it is safe to approve:'); if (!note) return; }
@@ -503,22 +561,24 @@ function govSalResult(r) {
 
 /* ---------- Salary calculator ---------- */
 async function govSalary(p) {
-  const m = { basis: 'CTC', amount: '', state: 'KA', gender: '', effective_from: today(), basic_pct: 50, hra_pct: 40, gratuity_in_ctc: true, pf_for_excluded: true, pf_prior_member: '' };
+  const m = { basis: 'CTC', amount: '', per: '', state: 'KA', gender: '', effective_from: today(), basic_pct: 50, hra_pct: 40, gratuity_in_ctc: true, pf_for_excluded: true, pf_prior_member: '' };
   const out = h('div', {}), emps = await quiet(readCall('gov.employees')) || [];
   const inp = (k, a) => h('input', Object.assign({ value: m[k], oninput: e => { m[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; } }, a || {}));
   const sel = (k, opts) => h('select', { onchange: e => { m[k] = e.target.value; } }, opts.map(o => h('option', { value: o[0], selected: m[k] === o[0] || null }, o[1])));
-  const input = () => ({ basis: m.basis, amount: Number(m.amount), state: m.state, gender: m.gender, effective_from: m.effective_from, basic_pct: Number(m.basic_pct) / 100, hra_pct: Number(m.hra_pct) / 100,
+  const yearly = () => { const n = Number(m.amount); if (!(n > 0)) throw new Error('Enter the amount.'); if (!m.per) throw new Error('Choose whether the amount is a month or a year.'); return m.per === 'MONTH' ? n * 12 : n; };
+  const input = () => ({ basis: m.basis, amount: yearly(), state: m.state, gender: m.gender, effective_from: m.effective_from, basic_pct: Number(m.basic_pct) / 100, hra_pct: Number(m.hra_pct) / 100,
     gratuity_in_ctc: !!m.gratuity_in_ctc, pf_for_excluded: !!m.pf_for_excluded, pf_prior_member: m.pf_prior_member });
   const empSel = h('select', {}, h('option', { value: '' }, '— save to employee —'), emps.map(e => h('option', { value: e.onb_id }, e.name + ' · ' + e.designation)));
   return h('div', {}, h('div', { class: 'card' }, h('div', { class: 'grid3g' },
-    h('div', {}, h('label', { class: 'f' }, 'Amount is'), sel('basis', [['CTC', 'Annual CTC'], ['GROSS', 'Annual gross salary'], ['NET', 'Annual take-home']])), h('div', {}, h('label', { class: 'f' }, 'Amount (₹ per year)'), inp('amount', { type: 'number' })),
+    h('div', {}, h('label', { class: 'f' }, 'Amount is'), sel('basis', [['CTC', 'CTC'], ['GROSS', 'Gross salary'], ['NET', 'Take-home']])), h('div', {}, h('label', { class: 'f' }, 'Amount (₹)'), inp('amount', { type: 'number' })),
+    h('div', {}, h('label', { class: 'f' }, 'Per'), sel('per', [['', 'Choose…'], ['MONTH', 'a month'], ['YEAR', 'a year']])),
     h('div', {}, h('label', { class: 'f' }, 'Work state'), sel('state', [['KA', 'Karnataka'], ['MH', 'Maharashtra']])), h('div', {}, h('label', { class: 'f' }, 'Gender (PT slab)'), sel('gender', [['', 'Not given'], ['M', 'Male'], ['F', 'Female']])),
     h('div', {}, h('label', { class: 'f' }, 'Effective from'), inp('effective_from', { type: 'date' })), h('div', {}, h('label', { class: 'f' }, 'Basic % of gross'), inp('basic_pct', { type: 'number' })),
     h('div', {}, h('label', { class: 'f' }, 'HRA % of basic'), inp('hra_pct', { type: 'number' })), h('div', {}, h('label', { class: 'f' }, 'PF member before (UAN)?'), sel('pf_prior_member', [['', 'Unknown'], ['YES', 'Yes'], ['NO', 'No']])),
     h('div', {}, h('label', { class: 'row' }, inp('gratuity_in_ctc', { type: 'checkbox', checked: m.gratuity_in_ctc }), ' Gratuity provision inside CTC'), h('label', { class: 'row' }, inp('pf_for_excluded', { type: 'checkbox', checked: m.pf_for_excluded }), ' Deduct PF even above the ceiling'))),
     h('div', { class: 'row', style: 'gap:6px;margin-top:10px' }, h('button', { class: 'primary', onclick: e => act(e.target, async () => { out.innerHTML = ''; out.appendChild(govSalResult(await call('sal.preview', { input: input() }))); }) }, 'Calculate'),
-      empSel, h('button', { onclick: e => act(e.target, async () => { if (!empSel.value) throw new Error('Choose the employee.'); await call('sal.save', { onb_id: empSel.value, input: input() }); go('govemp', { id: empSel.value }); }, 'Saved as a new DRAFT version') }, 'Save to employee (draft)'))),
-    out, h('div', { class: 'small muted' }, 'Rates come from the Statutory rules master (effective-dated, with sources). The employee sees only the final approved breakup; the full calculation goes to the internal payroll sheet.'));
+      empSel, h('button', { onclick: e => act(e.target, async () => { if (!empSel.value) throw new Error('Choose the employee.'); if (yearly() < 36000) throw new Error('That is under ₹3,000 a month – check "a month" / "a year".'); await call('sal.save', { onb_id: empSel.value, input: input() }); go('govemp', { id: empSel.value }); }, 'Saved as a new DRAFT version') }, 'Save to employee (draft)'))),
+    out, h('div', { class: 'small muted' }, 'To change a hire\'s agreed salary, use "Change" on the Salary row of their joining details. A draft saved here becomes their salary only when it is approved. ', 'Rates come from the Statutory rules master (effective-dated, with sources). The employee sees only the final approved breakup; the full calculation goes to the internal payroll sheet.'));
 }
 
 /* ---------- Statutory rules ---------- */
@@ -762,18 +822,20 @@ VIEWS.journey = async p => {
 /* ---------- New MD-directed hire ---------- */
 async function govMdForm() {
   const m = { requesting_authority: 'Mr. Virendra Pal, Managing Director', requesting_authority_email: '', override_reason: 'Management-directed recruitment exception: direct requirement initiated by the Managing Director.', instruction_ref: '',
-    name: '', designation: '', department: '', location: '', state: 'KA', gender: '', joining_date: '', comp_basis: 'CTC', comp_amount: '', personal_email: '', official_email: '', reporting_to: '', reporting_to_email: '' };
+    name: '', designation: '', department: '', location: '', state: 'KA', gender: '', joining_date: '', comp_basis: 'CTC', comp_amount: '', comp_per: '', personal_email: '', official_email: '', reporting_to: '', reporting_to_email: '' };
   const f = (k, l, a) => h('div', {}, h('label', { class: 'f' }, l), h(a && a.ta ? 'textarea' : 'input', Object.assign({ value: m[k], oninput: e => { m[k] = e.target.value; } }, a || {})));
   const sel = (k, l, opts) => h('div', {}, h('label', { class: 'f' }, l), h('select', { onchange: e => { m[k] = e.target.value; } }, opts.map(o => h('option', { value: o[0], selected: m[k] === o[0] || null }, o[1]))));
   return h('div', { class: 'card' }, h('div', { class: 'alert info' }, 'Records a management-directed direct requirement: the requisition, department, screening, shortlisting, interview and offer stages are recorded as "Bypassed — MD-directed direct onboarding", hiring is closed, and an employee governance record is opened. Statutory, compensation, consent, identity and acceptance steps are NOT bypassed. Leave unknown fields blank – they are listed as open issues, never guessed.'),
     h('h3', {}, 'Management override'), h('div', { class: 'grid2' }, f('requesting_authority', 'Requesting authority'), f('requesting_authority_email', 'Their email'), f('override_reason', 'Reason', { ta: true }), f('instruction_ref', 'Instruction reference (email/date/note – leave blank if none)', { ta: true })),
     h('h3', {}, 'Employee'), h('div', { class: 'grid3g' }, f('name', 'Full name'), f('designation', 'Designation (the role is matched in CRUX Policy on the hire page)'), f('department', 'Department'), f('location', 'Base location'),
       sel('state', 'Work state', [['KA', 'Karnataka'], ['MH', 'Maharashtra']]), sel('gender', 'Gender (PT slab)', [['', 'Not given'], ['M', 'Male'], ['F', 'Female']]), f('joining_date', 'Effective joining date', { type: 'date' }),
-      sel('comp_basis', 'Compensation basis', [['CTC', 'Annual CTC'], ['GROSS', 'Annual gross'], ['CONFLICT', 'Not confirmed']]), f('comp_amount', 'Amount (₹ per year)', { type: 'number' }), f('personal_email', 'Personal email'), f('official_email', 'Official email'),
+      sel('comp_basis', 'Salary is', [['CTC', 'CTC'], ['GROSS', 'Gross'], ['NET', 'Take-home'], ['CONFLICT', 'Not confirmed']]), f('comp_amount', 'Amount (₹)', { type: 'number' }),
+      sel('comp_per', 'Per', [['', 'Choose…'], ['MONTH', 'a month'], ['YEAR', 'a year']]), f('personal_email', 'Personal email'), f('official_email', 'Official email'),
       f('reporting_to', 'Reporting authority'), f('reporting_to_email', 'Reporting authority email')),
     h('button', { class: 'primary', style: 'margin-top:12px', onclick: e => act(e.target, async () => {
+      if (Number(m.comp_amount) > 0 && m.comp_basis !== 'CONFLICT' && !m.comp_per) throw new Error('Say whether the amount is a month or a year.');
       const r = await call('gov.mdDirect', { requesting_authority: m.requesting_authority, requesting_authority_email: m.requesting_authority_email, override_reason: m.override_reason, instruction_ref: m.instruction_ref || 'No written instruction attached at creation.',
-        employee: { name: m.name, designation: m.designation, department: m.department, location: m.location, state: m.state, gender: m.gender, joining_date: m.joining_date, comp_basis: m.comp_basis, comp_amount: Number(m.comp_amount) || 0,
+        employee: { name: m.name, designation: m.designation, department: m.department, location: m.location, state: m.state, gender: m.gender, joining_date: m.joining_date, comp_basis: m.comp_basis, comp_amount: Number(m.comp_amount) || 0, comp_per: m.comp_per || 'YEAR',
           personal_email: m.personal_email, official_email: m.official_email, reporting_to: m.reporting_to, reporting_to_email: m.reporting_to_email },
         discrepancies: [].concat(m.joining_date ? [] : [{ key: 'JOINING_DATE_CONFLICT', text: 'Effective joining date not given.' }], m.personal_email ? [] : [{ key: 'PERSONAL_EMAIL_MISSING', text: 'Personal email not recorded.' }],
           m.reporting_to ? [] : [{ key: 'REPORTING_TO', text: 'Reporting authority not recorded.' }], m.comp_basis === 'CONFLICT' ? [{ key: 'COMP_BASIS_CONFLICT', text: 'Compensation basis not confirmed.' }] : []) });

@@ -74,6 +74,7 @@ const API_ = {
   'journey.get': { fn: (ctx, a) => journeyGet_(ctx, a) },
   'sal.preview': { fn: (ctx, a) => salPreview_(ctx, a.input) },
   'sal.save': { w: true, fn: (ctx, a) => salSave_(ctx, a) },
+  'gov.salaryChange': { w: true, fn: (ctx, a) => govSalaryChange_(ctx, a) },
   'sal.approve': { w: true, fn: (ctx, a) => salApprove_(ctx, a.id, a.note) },
   'sal.list': { fn: (ctx, a) => salList_(ctx, a.id) },
   'stat.list': { fn: ctx => statList_(ctx) },

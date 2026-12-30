@@ -31,6 +31,7 @@ function mdDirectCreate_(ctx, a) {
   if (!str_(a.override_reason)) throw new Error('Record the reason for the management override.');
   if (!name || !desig) throw new Error('Employee name and designation are required.');
   if (e.personal_email && !isEmail_(e.personal_email)) throw new Error('Personal email is not valid.');
+  if (num_(e.comp_amount) > 0 && str_(e.comp_basis).toUpperCase() !== 'CONFLICT') e.comp_amount = govAnnual_(e.comp_amount, e.comp_per || 'YEAR');
   return withLock_(() => {
     const dup = readAll_('Onboarding').find(o => o.status !== 'CANCELLED' && String(o.subject_name).toLowerCase() === name.toLowerCase() && String(o.designation).toLowerCase() === desig.toLowerCase());
     if (dup) throw new Error('A record already exists for ' + name + ' (' + dup.onb_id + '). Not created again.');
@@ -129,13 +130,13 @@ function govResolve_(ctx, onbId, a) {
     const o = onbRow_(onbId), patch = {}, disc = govDisc_(o), before = {};
     if (key === 'JOINING_DATE') { if (!/^\d{4}-\d{2}-\d{2}$/.test(str_(a.value))) throw new Error('Date must be YYYY-MM-DD.'); before.v = o.joining_date; Object.assign(patch, { joining_date: a.value, joining_date_status: 'CONFIRMED' }); }
     else if (key === 'COMP_BASIS') { const b = str_(a.value).toUpperCase(); if (['CTC', 'GROSS', 'NET'].indexOf(b) < 0) throw new Error('Choose CTC, GROSS or NET.'); before.v = o.comp_basis + ' ' + o.comp_amount;
-      Object.assign(patch, { comp_basis: b, comp_amount: num_(a.amount) || num_(o.comp_amount), comp_status: 'AGREED_PENDING_PAYROLL' }); }
+      Object.assign(patch, { comp_basis: b, comp_amount: num_(a.amount) ? govAnnual_(a.amount, a.per) : num_(o.comp_amount), comp_status: 'AGREED_PENDING_PAYROLL' }); }
     else if (key === 'PERSONAL_EMAIL') { if (!isEmail_(a.value)) throw new Error('Not a valid email.'); before.v = o.personal_email; Object.assign(patch, { personal_email: String(a.value).toLowerCase(), subject_email: String(a.value).toLowerCase() }); }
     else if (key === 'REPORTING_TO') { before.v = o.reporting_to; Object.assign(patch, { reporting_to: str_(a.value, 200), reporting_to_email: str_(a.email, 120).toLowerCase() }); }
     else if (key === 'GENDER') { before.v = o.gender; const g = str_(a.value, 10).toUpperCase().charAt(0); if (['M', 'F'].indexOf(g) < 0) throw new Error('Choose male or female.'); patch.gender = g; }
     else if (key === 'WORK_STATE') { const st = str_(a.value, 5).toUpperCase(); if (!GOV_STATES_.some(x => x[0] === st)) throw new Error('Choose the state of work.'); before.v = o.work_state; patch.work_state = st; }
-    else if (key === 'COMP') { const b = str_(a.value).toUpperCase(), amt = num_(a.amount); if (['CTC', 'GROSS', 'NET'].indexOf(b) < 0) throw new Error('Choose whether the amount is CTC, gross or take-home.');
-      if (!(amt > 0)) throw new Error('Enter the agreed annual amount.'); before.v = o.comp_basis + ' ' + o.comp_amount; Object.assign(patch, { comp_basis: b, comp_amount: amt, comp_status: 'AGREED_PENDING_PAYROLL' }); a = Object.assign({}, a, { value: b + ' ₹' + amt }); }
+    else if (key === 'COMP') { const b = str_(a.value).toUpperCase(); if (['CTC', 'GROSS', 'NET'].indexOf(b) < 0) throw new Error('Choose whether the amount is CTC, gross or take-home.');
+      const amt = govAnnual_(a.amount, a.per); before.v = o.comp_basis + ' ' + o.comp_amount; Object.assign(patch, { comp_basis: b, comp_amount: amt, comp_status: 'AGREED_PENDING_PAYROLL' }); a = Object.assign({}, a, { value: b + ' ₹' + amt + ' a year' }); }
     else if (key === 'PF_PRIOR') { before.v = o.pf_prior_member; patch.pf_prior_member = /^y/i.test(a.value) ? 'YES' : 'NO'; }
     else if (key === 'RECORDS_DONE') { before.v = o.stage_records; patch.stage_records = 'DONE'; }
     else if (key === 'POSITION') { const v = a.value || {}; before.v = o.department; if (str_(v.department)) patch.department = str_(v.department, 120);
@@ -153,6 +154,50 @@ function govResolve_(ctx, onbId, a) {
     if (key === 'COMP' || (key === 'WORK_STATE' && !salCurrent_(onbId))) { try { if (num_(onbRow_(onbId).comp_amount)) govSalFromRecord_(ctx, onbId); } catch (e) { console.error('salary', e); } }
     audit_(ctx, 'GOV_RESOLVED', 'Onboarding', onbId, o.req_id, key, String(before.v === undefined ? '' : before.v).slice(0, 200), String(a.value === undefined ? 'resolved' : a.value).slice(0, 200), evidence);
     return govEmployee_(ctx, onbId);
+  });
+}
+
+/**
+ * The agreed salary is kept as a yearly figure. One given "a month" is multiplied by 12. A yearly figure under ₹36,000 (₹3,000 a month) is refused:
+ * it is almost always a monthly salary typed into a yearly box (25-Dec: ₹10,000 a month saved as ₹10,000 a year gave a ₹929 gross).
+ */
+var SAL_MIN_ANNUAL_ = 36000;
+function govAnnual_(amount, per) {
+  const amt = Math.round(num_(amount)), monthly = String(per || '').toUpperCase() === 'MONTH';
+  if (!(amt > 0)) throw new Error('Enter the amount.');
+  const annual = monthly ? amt * 12 : amt, f = n => Number(n).toLocaleString('en-IN');
+  if (annual < SAL_MIN_ANNUAL_) throw new Error('₹' + f(amt) + ' a ' + (monthly ? 'month' : 'year') + ' is only ₹' + f(Math.round(annual / 12)) + ' a month – ' + (monthly ? 'check the amount.' : 'if ₹' + f(amt) + ' is the monthly figure, choose "a month".'));
+  return annual;
+}
+/**
+ * HR changes a hire's agreed salary: the amount, what it is (take-home, gross or CTC) and whether it is a month or a year. It is saved as a new
+ * salary-structure version (earlier versions kept; PF/TDS choices carried over), the record's agreed salary is updated, open salary questions are
+ * closed, and – when asked – it is approved at once. a: { id, basis, amount, per: 'MONTH' | 'YEAR', effective_from, reason, approve }
+ */
+function govSalaryChange_(ctx, a) {
+  requireRole_(ctx, ['HR', 'ADMIN', 'FINANCE']);
+  a = a || {};
+  const o0 = onbRow_(a.id), basis = str_(a.basis, 10).toUpperCase();
+  if (o0.status === 'CANCELLED') throw new Error('This onboarding was cancelled.');
+  if (['NET', 'GROSS', 'CTC'].indexOf(basis) < 0) throw new Error('Choose whether the amount is take-home, gross or CTC.');
+  if (['MONTH', 'YEAR'].indexOf(String(a.per || '').toUpperCase()) < 0) throw new Error('Choose whether the amount is a month or a year.');
+  const annual = govAnnual_(a.amount, a.per), reason = str_(a.reason, 300), had = num_(o0.comp_amount) > 0;
+  if (had && !reason) throw new Error('Give the reason for the change – it goes in the history.');
+  const eff = /^\d{4}-\d{2}-\d{2}$/.test(str_(a.effective_from)) ? a.effective_from : (o0.joining_date || today_());
+  return withLock_(() => {
+    const o = onbRow_(a.id), cur = salCurrent_(o.onb_id), before = had ? o.comp_basis + ' ₹' + num_(o.comp_amount) + ' a year' : '';
+    const input = Object.assign({}, cur ? J_(cur.inputs, {}) : {}, { basis: basis, amount: annual, state: o.work_state || 'MH', gender: o.gender, effective_from: eff, pf_prior_member: o.pf_prior_member || '' });
+    delete input.scenario;
+    const chk = salaryCompute_(input), rc = chk.reconciliation || {}; // checked before anything is written
+    if (a.approve && !(rc.check_ctc && rc.check_components)) throw new Error('The new structure does not reconcile – save it without "Approve now" and check it in the salary structure.');
+    const sv = salSave_(ctx, { onb_id: o.onb_id, input: input });
+    const disc = govDisc_(o), stamp = basis + ' ₹' + annual + ' a year – changed by ' + (ctx.user && ctx.user.name || ctx.email) + ' on ' + d_(now_()) + (reason ? ' (' + reason + ')' : '');
+    disc.forEach(d => { if (!d.resolved && (d.key === 'COMP_MISSING' || d.key === 'COMP_BASIS_CONFLICT')) Object.assign(d, { resolved: true, resolution: stamp, resolved_by: ctx.email, resolved_at: now_() }); });
+    writeRow_('Onboarding', o, { comp_basis: basis, comp_amount: annual, comp_status: 'AGREED_PENDING_PAYROLL', discrepancies: JSON.stringify(disc), updated_at: now_() });
+    audit_(ctx, 'COMP_CHANGED', 'Onboarding', o.onb_id, o.req_id, 'comp', before, basis + ' ₹' + annual + ' a year', reason || 'Salary recorded');
+    if (a.approve) salApprove_(ctx, sv.sal_id, reason || 'Approved when the salary was entered by ' + (ctx.user && ctx.user.name || ctx.email));
+    const cm = cruxMode_(onbRow_(o.onb_id));
+    return Object.assign(govEmployee_(ctx, o.onb_id), { pack_sent: cm && !!cruxPack_(onbRow_(o.onb_id)).sent_at });
   });
 }
 
@@ -199,11 +244,12 @@ function govFinalise_(ctx, onbId, a) {
   const ev = str_(a.evidence, 500) || ('Decided by ' + ctx.user.name + ' in the issue dialog on ' + d_(now_()));
   (a.decisions || []).forEach(d => {
     const key = { JOINING_DATE_CONFLICT: 'JOINING_DATE', JOINING_DATE_MISSING: 'JOINING_DATE', COMP_BASIS_CONFLICT: 'COMP_BASIS', COMP_MISSING: 'COMP', PERSONAL_EMAIL_MISSING: 'ISSUE_TO' }[d.key] || d.key;
-    govResolve_(ctx, onbId, { key: key, value: d.value, amount: d.amount, email: d.email, evidence: str_(d.evidence, 500) || ev, close: d.key });
+    govResolve_(ctx, onbId, { key: key, value: d.value, amount: d.amount, per: d.per, email: d.email, evidence: str_(d.evidence, 500) || ev, close: d.key });
     if (key === 'JOINING_DATE' || key === 'POSITION') { try { withLock_(() => reqSyncFromOnb_(ctx, onbRow_(onbId).req_id)); } catch (e) { console.error(e); } }
   });
   let o = onbRow_(onbId), sal = salCurrent_(onbId);
-  const ci = sal ? J_(sal.inputs, {}) : {}, up = v => String(v || '').toUpperCase(), wasApproved = sal && sal.status === 'APPROVED';
+  const n0 = salLatest_(onbId), ci = sal ? J_(sal.inputs, {}) : {}, up = v => String(v || '').toUpperCase();
+  const wasApproved = sal && sal.status === 'APPROVED' && (!n0 || n0.sal_id === sal.sal_id); // a newer salary still waiting for approval is not approved by a PF/TDS change
   if (sal && ((a.pf_applicable && up(a.pf_applicable) !== up(ci.pf_applicable)) || (a.tds_deduct && up(a.tds_deduct) !== up(ci.tds_deduct)) || (o.comp_basis && o.comp_basis !== 'CONFLICT' && o.comp_basis !== sal.basis))) {
     const base = readAll_('Salary_Structures').filter(s => s.onb_id === onbId && s.basis === o.comp_basis).sort((x, y) => num_(y.version) - num_(x.version))[0] || sal;
     const inp = Object.assign({}, J_(base.inputs, {}), { basis: o.comp_basis, amount: num_(o.comp_amount) || num_(base.amount), state: o.work_state, gender: o.gender,
@@ -214,6 +260,7 @@ function govFinalise_(ctx, onbId, a) {
     sal = readAll_('Salary_Structures').filter(s => s.onb_id === onbId).sort((x, y) => num_(y.version) - num_(x.version))[0];
   }
   // A PF/TDS choice made here must reach the letter: the new structure replaces an approved one at once (same pay, new option), otherwise it is approved only when HR ticks approval.
+  const newest = salLatest_(onbId); if (a.approve_salary && newest && newest.status === 'DRAFT') sal = newest; // a salary changed after approval: approve the newest version
   if (sal && sal.status !== 'APPROVED' && (a.approve_salary || wasApproved)) salApprove_(ctx, sal.sal_id, str_(a.approval_note, 300) || (wasApproved ? 'PF/TDS choice changed in the joining-details form by ' + ctx.user.name + '; replaces the approved structure' : 'Approved in the joining-details form by ' + ctx.user.name));
   return govPreflight_(ctx, onbId);
 }

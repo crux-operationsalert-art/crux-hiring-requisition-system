@@ -489,6 +489,61 @@ ok('L4. Every CRUX Policy role can be looked at: KRAs and KPIs, the documents re
 { const o = X.onbRow_(CF), t = X.onbTally_(o); X.writeRow_('Onboarding', o, { percent: 3 }); X.finish_();
   const fx = X.DATA_FIXES_.find(f => f.id === '2026-12-25-v'), out = X.withLock_(() => fx.run({ email: 'system', sub: '', user: { name: 'System' } })); X.finish_();
   ok('L5. The one-time correction recalculates the stored percentage of open onboardings (completed ones are left alone)', /→/.test(out) && num(X.onbRow_(CF).percent) === t.percent && t.percent > 3, out); }
+// 30-Dec: a monthly take-home of ₹10,000 was typed into the yearly box (gross ₹929 a month) and there was no way to change the salary
+{ const sp = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'New post', employee: { name: 'Test Salary Fix', designation: 'MIS Analyst', department: 'Operations', location: 'Mumbai',
+    personal_email: 'salary.fix@example.com', joining_date: '2027-01-12', comp_basis: 'NET', comp_amount: 10000, comp_per: 'MONTH', state: 'MH', gender: 'F' } });
+  const SP = sp.record.onb_id;
+  ok('SC0. A salary given "a month" is kept as a year (₹10,000 a month → ₹1,20,000); a tiny yearly figure is refused when the record is made',
+    num(X.onbRow_(SP).comp_amount) === 120000 && /if ₹5,000 is the monthly figure, choose "a month"/.test(err(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'x', employee: { name: 'Test Tiny Pay', designation: 'MIS Analyst', comp_basis: 'CTC', comp_amount: 5000, comp_per: 'YEAR' } })) &&
+    !rows('Onboarding').some(o => o.subject_name === 'Test Tiny Pay'), String(X.onbRow_(SP).comp_amount));
+  // the live case as it was: ₹10,000 saved as a year and approved
+  X.writeRow_('Onboarding', X.onbRow_(SP), { comp_amount: 10000 }); X.finish_();
+  const bad = call(hr, 'sal.save', { onb_id: SP, input: { basis: 'NET', amount: 10000, state: 'MH', gender: 'F', effective_from: '2027-01-12', pf_applicable: 'NO', tds_deduct: 'YES' } });
+  call(hr, 'sal.approve', { id: bad.sal_id, note: 'TEST' });
+  const pfB = call(hr, 'gov.preflight', { id: SP }), cB = pfB.audit.checks.find(c => c.key === 'COMP');
+  ok('SC1. A salary that is really a monthly figure saved as yearly stops the pack: the salary check says so and offers "Change the salary"',
+    !cB.ok && /gross is only ₹\d{3} a month – the salary looks like a monthly figure saved as yearly/.test(cB.note) && pfB.status === 'BLOCKED' &&
+    pfB.todo.some(t => t.key === 'COMP' && t.action === 'Change the salary'), JSON.stringify(cB));
+  const nS0 = rows('Salary_Structures').length, log0 = rows('Activity_Log').length;
+  ok('SC2. Changing the salary needs: take-home/gross/CTC, a month or a year, a sensible amount and a reason; requesters cannot; nothing is written when refused',
+    /month or a year/.test(err(hr, 'gov.salaryChange', { id: SP, basis: 'NET', amount: 10000, reason: 'x' })) &&
+    /take-home, gross or CTC/.test(err(hr, 'gov.salaryChange', { id: SP, per: 'MONTH', amount: 10000, reason: 'x' })) &&
+    /if ₹10,000 is the monthly figure, choose "a month"/.test(err(hr, 'gov.salaryChange', { id: SP, basis: 'NET', per: 'YEAR', amount: 10000, reason: 'x' })) &&
+    /check the amount/.test(err(hr, 'gov.salaryChange', { id: SP, basis: 'NET', per: 'MONTH', amount: 2000, reason: 'x' })) &&
+    /reason for the change/.test(err(hr, 'gov.salaryChange', { id: SP, basis: 'NET', per: 'MONTH', amount: 10000 })) &&
+    /permission|restricted|HR/.test(err(bm, 'gov.salaryChange', { id: SP, basis: 'NET', per: 'MONTH', amount: 10000, reason: 'x' })) &&
+    rows('Salary_Structures').length === nS0 && num(X.onbRow_(SP).comp_amount) === 10000 && rows('Activity_Log').length === log0);
+  const ch = call(hr, 'gov.salaryChange', { id: SP, basis: 'NET', per: 'MONTH', amount: 10000, reason: 'Offer is ₹10,000 a month in hand – had been entered as a year', approve: true });
+  const vs = rows('Salary_Structures').filter(s => s.onb_id === SP).sort((a, b) => num(b.version) - num(a.version)), r1 = JSON.parse(vs[0].result), in1 = JSON.parse(vs[0].inputs);
+  const lg = rows('Activity_Log').filter(l => l.action === 'COMP_CHANGED' && l.entity_id === SP).pop() || {}, pfG = call(hr, 'gov.preflight', { id: SP });
+  ok('SC3. HR changes it in one step: the record says take-home ₹1,20,000 a year, a new approved structure (the old one kept as replaced) with about ₹10,000 a month in hand, PF/TDS choices carried over, the change and its reason in the history; the salary check passes',
+    ch.record.comp_basis === 'NET' && num(ch.record.comp_amount) === 120000 && ch.record.comp_status === 'APPROVED' && ch.pack_sent === false &&
+    vs[0].status === 'APPROVED' && vs[1].status === 'SUPERSEDED' && vs[1].sal_id === bad.sal_id && num(vs[0].amount) === 120000 && r1.gross_monthly > 10000 &&
+    Math.abs(r1.reconciliation.take_home_monthly - 10000) < 300 && in1.pf_applicable === 'NO' && in1.tds_deduct === 'YES' &&
+    lg.old_value === 'NET ₹10000 a year' && lg.new_value === 'NET ₹120000 a year' && /entered as a year/.test(lg.details) &&
+    pfG.audit.checks.find(c => c.key === 'COMP').ok && !pfG.todo.some(t => t.key === 'COMP'), JSON.stringify([ch.record.comp_amount, r1.gross_monthly, r1.reconciliation.take_home_monthly, lg]));
+  // a change saved without approval: the pack waits for it (it would otherwise carry the older approved pay)
+  call(hr, 'gov.salaryChange', { id: SP, basis: 'NET', per: 'MONTH', amount: 11000, reason: 'Revised before joining' });
+  const pfW = call(hr, 'gov.preflight', { id: SP }), cW = pfW.audit.checks.find(c => c.key === 'COMP'), dW = pfW.decisions.find(d => d.key === 'SAL_APPROVE') || {};
+  ok('SC4. A change saved without "Approve now" holds the pack: the check names the waiting version and the form asks to approve it',
+    !cW.ok && /changed salary \(structure v\d+\) is not approved yet – the pack would carry v\d+/.test(cW.note) && /Approve the changed salary – structure v\d+: NET ₹1,32,000 a year/.test(dW.text) &&
+    dW.sal_id === rows('Salary_Structures').filter(s => s.onb_id === SP).sort((a, b) => num(b.version) - num(a.version))[0].sal_id, JSON.stringify([cW, dW]));
+  const pfA = call(hr, 'gov.finalise', { id: SP, evidence: 'TEST', decisions: [], approve_salary: true }), vA = rows('Salary_Structures').filter(s => s.onb_id === SP).sort((a, b) => num(b.version) - num(a.version));
+  ok('SC5. Approving it in the form approves the newest version and the check passes again', vA[0].status === 'APPROVED' && num(vA[0].amount) === 132000 && vA[1].status === 'SUPERSEDED' &&
+    pfA.audit.checks.find(c => c.key === 'COMP').ok, JSON.stringify(vA.map(v => v.version + ':' + v.status)));
+  // a draft from the salary calculator, approved later, becomes the agreed salary on the record
+  const dc = call(hr, 'sal.save', { onb_id: SP, input: { basis: 'GROSS', amount: 180000, state: 'MH', gender: 'F', effective_from: '2027-01-12' } });
+  const o0 = X.onbRow_(SP); call(hr, 'sal.approve', { id: dc.sal_id, note: 'TEST' }); const o1 = X.onbRow_(SP);
+  ok('SC6. Approving a structure makes it the agreed salary on the record (no more old figure left behind), with the change in the history',
+    o0.comp_basis === 'NET' && num(o0.comp_amount) === 132000 && o1.comp_basis === 'GROSS' && num(o1.comp_amount) === 180000 &&
+    rows('Activity_Log').some(l => l.action === 'COMP_CHANGED' && l.entity_id === SP && /From approved salary structure v\d+/.test(l.details)));
+  // the joining-details question for a missing salary takes a month or a year too
+  const nm = call(hr, 'gov.mdDirect', { requesting_authority: 'MD', override_reason: 'New post', employee: { name: 'Test No Pay Yet', designation: 'MIS Analyst', department: 'Operations', location: 'Mumbai', personal_email: 'no.pay@example.com', joining_date: '2027-01-15', state: 'MH', gender: 'M' } });
+  const NM = nm.record.onb_id;
+  const eM = err(hr, 'gov.finalise', { id: NM, evidence: 'TEST', decisions: [{ key: 'COMP_MISSING', value: 'CTC', amount: 25000, per: 'YEAR' }] });
+  call(hr, 'gov.finalise', { id: NM, evidence: 'TEST', decisions: [{ key: 'COMP_MISSING', value: 'CTC', amount: 25000, per: 'MONTH' }] });
+  ok('SC7. The salary question in the joining-details form: "a month" is multiplied by 12; ₹25,000 "a year" is refused as a likely monthly figure',
+    /if ₹25,000 is the monthly figure, choose "a month"/.test(eM) && num(X.onbRow_(NM).comp_amount) === 300000 && X.onbRow_(NM).comp_basis === 'CTC', eM + ' ' + X.onbRow_(NM).comp_amount); }
 }
 
 console.log(results.join('\n'));
